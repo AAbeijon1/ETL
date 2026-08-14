@@ -1,0 +1,1647 @@
+# Diagrama de Entendimiento Completo del Sistema ETL
+
+## 1. PUNTOS DE ENTRADA (Entry Points)
+
+El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecución según los argumentos recibidos:
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                                  PUNTOS DE ENTRADA DEL SISTEMA                                    │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ENTRY POINT 1: CRON (scheduler.py)                                                       │    │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐  │    │
+│  │  │  $ python scheduler.py                                                              │  │    │
+│  │  │  $ python scheduler.py --dry-run    (modo simulación, no ejecuta nada)               │  │    │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
+│  │  Archivo: /srv/etl/scheduler.py                                                           │    │
+│  │  Disparador: cron * * * * * (cada 60 segundos)                                            │    │
+│  │                                                                                           │    │
+│  ├───────────────────────────────────────────────────────────────────────────────────────────┤    │
+│  │  ENTRY POINT 2: CLI DIRECTO (main.py)                                                     │    │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐  │    │
+│  │  │  $ python main.py                           → Todos los tableros, todas las fuentes  │  │    │
+│  │  │  $ python main.py sap                       → Solo fuente SAP                        │  │    │
+│  │  │  $ python main.py sheets                    → Solo fuente Google Sheets              │  │    │
+│  │  │  $ python main.py siomaa                    → Solo fuente Siomaa API                 │  │    │
+│  │  │  $ python main.py depc                      → Solo fuente DEPC API                   │  │    │
+│  │  │  $ python main.py sqlserver                 → Solo fuente SQL Server                 │  │    │
+│  │  │  $ python main.py sqlite                    → Solo fuente SQLite                     │  │    │
+│  │  │  $ python main.py ventas                    → Tablero específico "ventas"             │  │    │
+│  │  │  $ python main.py contables sap             → Tablero, solo fuente SAP               │  │    │
+│  │  │  $ python main.py contables sap incremental → Tablero, modo incremental              │  │    │
+│  │  │  $ python main.py ventas "DocDate"          → Tablero, filtro por nombre de query    │  │    │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
+│  │  Archivo: /srv/etl/main.py → lib/etl_cli.py::run()                                        │    │
+│  │                                                                                           │    │
+│  ├───────────────────────────────────────────────────────────────────────────────────────────┤    │
+│  │  ENTRY POINT 3: VALIDADOR (main_validador.py)                                             │    │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐  │    │
+│  │  │  $ python main_validador.py                  → Todos los tableros                    │  │    │
+│  │  │  $ python main_validador.py ventas           → Tablero específico                    │  │    │
+│  │  │  $ python main_validador.py sap              → Filtra por fuente SAP                 │  │    │
+│  │  │  $ python main_validador.py sheets           → Filtra por fuente Sheets              │  │    │
+│  │  │  $ python main_validador.py siomaa           → Filtra por fuente Siomaa              │  │    │
+│  │  │  $ python main_validador.py depc             → Filtra por fuente DEPC                │  │    │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
+│  │  Archivo: /srv/etl/main_validador.py                                                       │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+> **NOTA (2026-08-03, análisis exhaustivo):** La lista de fuentes del CLI es:
+> `sap`, `sheets`, `siomaa`, `depc`, `sqlserver`, `sqlite`, `cifs` (share SMB) y `sap_incremental`
+> (verificado en `lib/etl_cli.py`). El flag `use_checkpoint` aparece en los config.json de
+> algunos tableros pero **NO está implementado** (no hay lógica que lo lea).
+
+---
+
+## 2. DIAGRAMA DE DETECCIÓN DEL MOTOR (Árbol de Decisión Completo)
+
+### 2.1 Entry Point: CRON → scheduler.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                         DETECCIÓN DEL MOTOR: SCHEDULER.PY                                         │
+│                         (Ejecutado por cron * * * * * cada 60s)                                   │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  INICIO: scheduler.py::main()                                                              │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ ¿--dry-run en sys.argv?                                                                  │
+│    │     ├─▶ SÍ → salta check_lock(), no escribe lock, ejecuta en seco                          │
+│    │     └─▶ NO → continúa                                                                      │
+│    │                                                                                             │
+│    ├─▶ check_lock() → LOCK_FILE = .locks/etl_scheduler.lock                                     │
+│    │     ├─▶ ¿Lock file existe?                                                                 │
+│    │     │     ├─▶ NO → lock libre, continuar                                                    │
+│    │     │     └─▶ SÍ → leer contenido "{PID}|{timestamp}"                                      │
+│    │     │           ├─▶ ¿PID sigue vivo? (os.kill(pid, 0))                                     │
+│    │     │           │     ├─▶ SÍ → bloquear SIEMPRE → "Otro scheduler ejecutándose" → EXIT(0)          │
+│    │     │           │     └─▶ NO → "Proceso muerto, eliminando lock..." → unlink, continuar    │
+│    │     │           ├─▶ NOTA (fix P3 2026-07-31): la expiración por edad (>60 min)                                                │
+│    │     │           │     └─▶ ya NO existe: con PID vivo se bloquea SIEMPRE; la edad solo                                            │
+│    │     │           └─▶ ¿Formato inválido? → unlink, continuar                                 │
+│    │                                                                                             │
+│    ├─▶ acquire_lock() → escribe "{PID}|{timestamp}" en .locks/etl_scheduler.lock               │
+│    │                                                                                             │
+│    ├─▶ load_state() → lee .locks/scheduler_state.json                                           │
+│    │     └─▶ ¿Archivo existe y es JSON válido?                                                  │
+│    │           ├─▶ SÍ → carga timestamps de última ejecución por pipeline                        │
+│    │           └─▶ NO → inicializa todo a 0.0                                                    │
+│    │                                                                                             │
+│    ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 33 pipelines — ver NOTA al final del bloque):                                             │
+│    │     ├── 1.  contables_inc       (300s,   prio=1, ventana=24/7)                             │
+│    │     ├── 2.  sheets              (1800s,  prio=2, ventana=24/7)                             │
+│    │     ├── 3.  contables_siomaa    (600s,   prio=2, ventana=24/7)                             │
+│    │     ├── 4.  stockmotos          (600s,   prio=2, ventana=24/7)                             │
+│    │     ├── 5.  asignaciones_magny  (600s,   prio=2, ventana=24/7)                             │
+│    │     ├── 6.  crediticios         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 7.  ventas_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 8.  transportes_inc     (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 9.  transportes_sqlserver (3600s, prio=3, ventana=24/7)                    │    │
+│    │     ├── 10. transportes_sqlite    (3600s, prio=3, ventana=24/7)                    │    │
+│    │     ├── 11. calidad_inc         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 12. vendedores_inc      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 13. unificacion_inc     (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 14. series_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 15. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 16. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 17. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
+│    │     ├── 18. siomaa              (86400s, prio=5, ventana=00:00-06:00)                      │
+│    │     ├── 19. carros              (14400s, prio=3, ventana=24/7)                             │
+│    │     ├── 20. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 21. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 22. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 23. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
+│    │     ├── 24. bicicletas_inc      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 25. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 26. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 27. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 28. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 29. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
+│    │     ├── 30. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 31. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 32. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 33. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
+│    │     └── 34. contables_depc      (14400s, prio=3, ventana=24/7)                             │
+│    │                                                                                             │
+│    │     ├─▶ ¿last == 0.0 O (now - last) >= intervalo?                                          │
+│    │     │     └─▶ SÍ → pipeline "due" (pendiente de ejecución)                                 │
+│    │     │           ├─▶ ¿Está dentro de su ventana horaria? (in_window())                       │
+│    │     │           │     ├─▶ SÍ → agregar a lista due[]                                       │
+│    │     │           │     └─▶ NO → agregar a lista skipped[] (diferido)                        │
+│    │     │     └─▶ NO → pasar al siguiente pipeline                                              │
+│    │                                                                                             │
+│    ├─▶ ¿due[] está vacío?                                                                       │
+│    │     ├─▶ SÍ → log("Nada pendiente [y N fuera de ventana]") → EXIT                           │
+│    │     └─▶ NO → ordenar due[] por prioridad ascendente                                        │
+│    │                                                                                             │
+│    ├─▶ task = due[0] (el de menor prioridad numérica = más prioritario)                         │
+│    │                                                                                             │
+│    ├─▶ run_shell(task["cmd"], task["log"], timeout=task.get("timeout", 3600)) → Popen + wait(timeout) + killpg                     │
+│    │     │                                                                                       │
+│    │     │  Comandos que ejecuta (cada uno es una llamada a main.py):                            │
+│    │     │  ┌───────────────────────────────────────────────────────────────────────────────┐   │
+│    │     │  │ contables_inc       → python main.py contables sap incremental  → cron_inc.log│   │
+│    │     │  │ sheets              → python main.py sheets                     → cron_sheets.log│   │
+│    │     │  │ contables_siomaa    → python main.py contables siomaa           → cron_siomaa.log│   │
+│    │     │  │ stockmotos          → python scripts/stockmotos_runner.py       → cron_stockmotos.log│   │
+│    │     │  │ asignaciones_magny  → python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log│   │
+│    │     │  │ crediticios         → python main.py crediticios                → cron_crediticios.log│   │
+│    │     │  │ ventas_inc          → python main.py ventas sap incremental     → cron_ventas.log│   │
+│    │     │  │ transportes_inc     → python main.py transportes sap incremental→ cron_transportes.log│   │
+│    │     │  │ transportes_sqlserver → python main.py transportes sqlserver  → cron_transportes_sqlserver.log│   │
+│  │  │  │ transportes_sqlite    → python main.py transportes sqlite     → cron_transportes_sqlite.log│   │
+│    │     │  │ calidad_inc         → python main.py calidad sap incremental    → cron_calidad.log│   │
+│    │     │  │ vendedores_inc      → python main.py vendedores sap             → cron_vendedores.log│   │
+│    │     │  │ unificacion_inc     → python main.py unificacion sap            → cron_unificacion.log│   │
+│    │     │  │ series_inc          → python main.py series_retenidas_y_en_proceso sap → cron_series.log│   │
+│    │     │  │ repuestos_inc       → python main.py repuestos sap              → cron_repuestos.log│   │
+│    │     │  │ compras_inc         → python main.py compras sap                → cron_compras.log│   │
+│    │     │  │ sap_full            → python main.py sap                        → cron_sap.log│   │
+│    │     │  │ siomaa              → python main.py siomaa                     → cron_siomal.log│   │
+│    │     │  │ carros              → python main.py carros depc                → cron_carros.log│   │
+│    │     │  │ contables_depc      → python main.py contables depc             → cron_contables_depc.log│   │
+│    │     │  │ transporteplanta    → python main.py transporteplanta           → cron_transporteplanta.log│   │
+│    │     │  │ gestioncompras      → python main.py gestioncompras             → cron_gestioncompras.log│   │
+│    │     │  │ asignaciones        → python main.py asignaciones               → cron_asignaciones.log│   │
+│    │     │  │ biciscargapedidos_inc→ python main.py biciscargapedidos         → cron_biciscargapedidos.log│   │
+│    │     │  │ bicicletas_inc      → python main.py bicicletas sap incremental → cron_bicicletas.log│   │
+│    │     │  │ lys_inc             → python main.py lys sap incremental        → cron_lys.log│   │
+│    │     │  │ tiers_inc           → python main.py tiers sap incremental      → cron_tiers.log│   │
+│    │     │  │ vinnes_inc          → python main.py vinnes sap incremental     → cron_vinnes.log│   │
+│    │     │  │ siomaavs_inc        → python main.py siomaavs siomaa incremental → cron_siomaavs.log│   │
+│    │     │  │ finanzas_sheets     → python main.py finanzas sheets            → cron_finanzas.log│   │
+│    │     │  │ javi_benelli/motomel/suzuki/morbidelli → python main.py javi cifs <marca> → cron_javi.log│   │
+│    │     │  └───────────────────────────────────────────────────────────────────────────────┘   │
+│    │                                                                                             │
+│    ├─▶ save_state() → actualiza timestamp en .locks/scheduler_state.json (solo si NOT DRY_RUN)                        │
+│    │                                                                                             │
+│    ├─▶ sleep(REST_SECONDS=30) → respira 30 segundos (solo si NOT DRY_RUN)                                             │
+│    │                                                                                             │
+│    └─▶ release_lock() → elimina .locks/etl_scheduler.lock                                      │
+│                                                                                                   │
+│  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
+│  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
+│  El próximo tick (60s después) tomará el siguiente pipeline due.
+│  ⚠ ACTUALIZADO 2026-08-03: la lista de pipelines de arriba ya refleja las 33 entradas        │
+│  reales de scheduler.py::SCHEDULE (verificadas en el código; se agregaron contables_siomaa,   │
+│  stockmotos, asignaciones_magny, bicicletas_inc, lys_inc, tiers_inc, vinnes_inc, siomaavs_inc,│
+│  finanzas_sheets y los 4 javi_cifs). 2026-08-03: + transportes_sqlserver (solo fuente sqlserver) y + transportes_sqlite (solo fuente sqlite de transportes, 2ª migración con nombres union.db). 2026-08-13: + contables_depc (34º, full DEPC Pedidos en DB contables, mismo ritmo que carros). El código manda.                                          │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 2.2 Entry Point: CLI → main.py → lib/etl_cli.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                          DETECCIÓN DEL MOTOR: ETL_CLI.PY::RUN()                                    │
+│                          (main.py → lib/etl_cli.py)                                               │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  INICIO: run() → recibe sys.argv[1:] como args                                            │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ PASO 1: DETECTAR FILTRO PRINCIPAL Y MODO INCREMENTAL                                     │
+│    │     │                                                                                       │
+│    │     ├─▶ ¿len(args) >= 3 AND args[2].lower() == 'incremental'?                              │
+│    │     │     ├─▶ SÍ → incremental_mode = True                                                  │
+│    │     │     │        ¿filter_arg == 'sap'?                                                    │
+│    │     │     │          ├─▶ SÍ → filter_arg = 'sap_incremental' (lock separado)                │
+│    │     │     │          └─▶ NO → filter_arg se queda igual                                     │
+│    │     │     └─▶ NO → incremental_mode = False                                                 │
+│    │     │                                                                                       │
+│    │     ├─▶ filter_arg = args[0].lower() si args existe, sino None                              │
+│    │     │                                                                                       │
+│    │     └─▶ ¿filter_arg está en LOCK_MAP?                                                       │
+│    │           ├─▶ SÍ → lock_file = LOCK_MAP[filter_arg]                                        │
+│    │           │        check_lock(lock_file):                                                   │
+│    │           │          ├─▶ ¿Lock existe y PID vivo? → bloquear SIEMPRE → EXIT(0) [SKIP]      │
+│    │           │          ├─▶ ¿PID muerto? → unlink y continuar (la edad ya no decide,          │
+│    │           │          │    fix P3 2026-07-31)                                                │
+│    │           │          ├─▶ ¿Formato inválido? → unlink y continuar                            │
+│    │           │          └─▶ ¿No existe? → continuar                                            │
+│    │           │        acquire_lock: escribe "{PID}|{timestamp}"                                │
+│    │           └─▶ NO → lock_file = None (sin lock para tablero específico)                      │
+│    │                                                                                             │
+│    ├─▶ PASO 2: DETERMINAR source_filter                                                         │
+│    │     │                                                                                       │
+│    │     └── ¿filter_arg in ['sap','sheets','siomaa','depc','sqlserver','sqlite','cifs','sap_incremental']?│
+│    │           ├─▶ SÍ → source_filter = filter_arg (o 'sap' si filter_arg=='sap_incremental')   │
+│    │           └─▶ NO → source_filter = None                                                     │
+│    │                                                                                             │
+│    ├─▶ PASO 3: DETERMINAR LISTA DE TABLEROS A PROCESAR                                          │
+│    │     │                                                                                       │
+│    │     ├─▶ ¿args está vacío? → tableros = TODOS los directorios en tableros/                  │
+│    │     │                                                                                       │
+│    │     ├─▶ ¿filter_arg es un nombre de fuente conocido?                                        │
+│    │     │     ('sap','sheets','siomaa','depc','sqlserver','sqlite','cifs','sap_incremental')    │
+│    │     │     └─▶ tableros = filter_tableros_by_source(source_filter)                          │
+│    │     │           └─▶ Busca en cada tablero/config.json la clave que coincida:               │
+│    │     │                 sap       → si tiene "queries"                                        │
+│    │     │                 sheets    → si tiene "google_sheets"                                  │
+│    │     │                 siomaa    → si tiene "siomaa_queries" o tablero="siomaa"/"siomaavs"   │
+│    │     │                 depc      → si tiene "depc_queries"                                   │
+│    │     │                 sqlserver → si tiene "sqlserver_queries"                              │
+│    │     │                 sqlite    → si tiene "sqlite_queries"                                 │
+│    │     │                 cifs      → si tiene "cifs_queries"                                   │
+│    │     │                                                                                       │
+│    │     ├─▶ ¿filter_arg es un directorio de tablero?                                            │
+│    │     │     └─▶ tableros = [filter_arg] (un solo tablero)                                    │
+│    │     │           ├─▶ ¿len(args) >= 2?                                                        │
+│    │     │           │     ├─▶ SÍ → second_arg = args[1].lower()                                │
+│    │     │           │     │     ├─▶ ¿second_arg es fuente? → source_filter = second_arg         │
+│    │     │           │     │     └─▶ ¿NO es fuente? → query_filter = second_arg                 │
+│    │     │           │     └─▶ NO → sin filtro adicional                                        │
+│    │     │                                                                                       │
+│    │     └─▶ ¿No es ninguna de las anteriores?                                                   │
+│    │           └─▶ tableros = args (múltiples tableros por nombre)                              │
+│    │                                                                                             │
+│    ├─▶ PASO 4: PARA CADA TABLERO → _run_tablero()                                               │
+│    │     │                                                                                       │
+│    │     └─▶ _run_tablero(tablero_name, source_filter, query_filter, incremental_mode):         │
+│    │           │                                                                                 │
+│    │           ├─▶ 1. load_tablero_config() → lee tableros/<nombre>/config.json                 │
+│    │           │     ├─▶ ¿Archivo no existe? → return (salta)                                   │
+│    │           │     └─▶ ¿Existe? → carga JSON (intenta utf-8, fallback latin-1)                │
+│    │           │                                                                                 │
+│    │           ├─▶ 2. get_pg_engine() → crea SQLAlchemy engine para la DB                        │
+│    │           │     ├─▶ Lee variables de conf/postgre.env                                       │
+│    │           │     └─▶ engine = postgresql+psycopg2://user:pass@host:port/<tablero_name>      │
+│    │           │     ¿engine es None? → return (salta tablero)                                   │
+│    │           │                                                                                 │
+│    │           ├─▶ 3. Extraer configuraciones del JSON:                                          │
+│    │           │     ├─▶ google_sheets = config.get("google_sheets", [])                        │
+│    │           │     ├─▶ queries = config.get("queries", [])        ← SAP queries               │
+│    │           │     ├─▶ siomaa_queries = config.get("siomaa_queries", [])                      │
+│    │           │     ├─▶ depc_queries = config.get("depc_queries", [])                          │
+│    │           │     ├─▶ sqlserver_queries = config.get("sqlserver_queries", [])                │
+│    │           │     ├─▶ sqlite_queries = config.get("sqlite_queries", [])                      │
+│    │           │     └─▶ cifs_queries = config.get("cifs_queries", [])                          │
+│    │           │                                                                                 │
+│    │           ├─▶ 4. DETECTAR QUÉ PIPELINES EJECUTAR (orden fijo):                             │
+│    │           │                                                                                 │
+│    │           │     ┌──────────────────────────────────────────────────────────────────────┐   │
+│    │           │     │  ORDEN DE PROCESAMIENTO:                                               │   │
+│    │           │     │                                                                         │   │
+│    │           │     │  1º GOOGLE SHEETS (si google_sheets existe Y source_filter es           │   │
+│    │           │     │     None o 'sheets')                                                    │   │
+│    │           │     │     └─▶ process_sheets_tablero()                                        │   │
+│    │           │     │     └─▶ ¿source_filter == 'sheets'? → return (no sigue)                │   │
+│    │           │     │                                                                         │   │
+│    │           │     │  2º SIOMAA (si siomaa_queries existe Y source_filter es                 │   │
+│    │           │     │     None o 'siomaa')                                                    │   │
+│    │           │     │     └─▶ process_siomal_tablero()                                        │   │
+│    │           │     │     └─▶ ¿source_filter == 'siomaa' Y no hay más queries? → return      │   │
+│    │           │     │                                                                         │   │
+│    │           │     │  3º DEPC (si depc_queries existe Y source_filter es                     │   │
+│    │           │     │     None o 'depc')                                                      │   │
+│    │           │     │     └─▶ process_depc_tablero()                                          │   │
+│    │           │     │     └─▶ ¿source_filter == 'depc'? → return                              │   │
+│    │           │     │                                                                         │   │
+│    │           │     │  4º SQL SERVER (si sqlserver_queries existe Y source_filter es          │   │
+│    │           │     │     None o 'sqlserver')                                                 │   │
+│    │           │     │     └─▶ process_sqlserver_tablero()                                     │   │
+│    │           │     │     └─▶ ¿source_filter == 'sqlserver'? → return                         │   │
+│    │           │     │                                                                         │   │
+│    │           │     │  5º SQLite (si sqlite_queries existe Y source_filter es                 │   │
+│    │           │     │     None o 'sqlite')                                                    │   │
+│    │           │     │     └─▶ process_sqlite_tablero()                                        │   │
+│    │           │     │     └─▶ ¿source_filter == 'sqlite'? → return                            │   │
+│    │           │     │                                                                         │   │
+│    │           │     │  6º CIF (si cifs_queries existe Y source_filter es None o 'cifs')       │   │
+│    │           │     │     └─▶ process_cifs_tablero()  (exporta TXT a share SMB)              │   │
+│    │           │     │     └─▶ ¿source_filter == 'cifs'? → return                             │   │
+│    │           │     │                                                                         │   │
+│    │           │     │  7º SAP (si queries existe Y source_filter es None o 'sap')             │   │
+│    │           │     │     └─▶ process_sap_tablero()  ← EL MÁS PESADO, SE EJECUTA ÚLTIMO      │   │
+│    │           │     └──────────────────────────────────────────────────────────────────────┘   │
+│    │           │                                                                                 │
+│    │           └─▶ NOTA: Si todas las listas están vacías → return (salta tablero)              │
+│    │                                                                                             │
+│    └─▶ Al terminar todos los tableros:                                                          │
+│          ├─▶ Mostrar duración total                                                              │
+│          ├─▶ ¿lock_file existe? → unlink (libera lock)                                          │
+│          └─▶ EXIT(0)                                                                             │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 3. DIAGRAMA DE CADA PIPELINE (Flujo Interno)
+
+### 3.1 Pipeline SAP → process_sap_tablero() en lib/etl_sap.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                     PIPELINE SAP: process_sap_tablero()                                           │
+│                     (lib/etl_sap.py:23)                                                          │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ENTRADA: engine, config, tablero_name, query_filter=None, incremental_mode=False          │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ PASO 1: RECOLECTAR expected_tables                                                       │
+│    │     ├─▶ De queries[]: extraer table_name (o clean_name(query))                             │
+│    │     ├─▶ De siomaa_queries[]: igual                                                         │
+│    │     ├─▶ De sqlite_queries[]: igual                                                         │
+│    │     └─▶ De google_sheets[]: descubre hojas via API de Google Drive y agrega nombres        │
+│    │                                                                                             │
+│    ├─▶ PASO 2: SINCRONIZAR ESQUEMA (sync_database_tables)                                       │
+│    │     ├─▶ ¿expected_tables no vacío Y NO hay google_sheets?                                   │
+│    │     │     └─▶ sync_database_tables(engine, expected_tables):                                │
+│    │     │           ├─▶ Obtiene lista de tablas existentes en PostgreSQL                        │
+│    │     │           └─▶ Por cada tabla que NO esté en expected_tables → DROP TABLE CASCADE     │
+│    │     │                                                                                       │
+│    │     └─▶ ¿Hay google_sheets? → NO elimina tablas de GS (las preserva)                       │
+│    │                                                                                             │
+    │    ├─▶ PASO 3: load_local_transformer(tablero_name) → busca transformer.py local               │
+    │    │                                                                                             │
+    │    ├─▶ PASO 3b: PRE-SCAN "sincro_date" (2026-08-10)                                             │
+    │    │     ├─▶ sincro_tables = [] (junto a total_queries/total_rows/errors, ANTES del try)       │
+    │    │     └─▶ Por cada q en queries[]: si query.strip().lower()=="sincro_date" →                 │
+    │    │           sincro_tables.append(table_name)  ⚠ garantiza escritura aun si falla antes     │
+    │    │                                                                                             │
+    │    ├─▶ PASO 4: POR CADA QUERY en queries[]                                                      │
+│    │   │                                                                                         │
+│    │   ├─▶ DETECTAR TIPO DE QUERY:                                                              │
+│    │   │     │                                                                                   │
+│    │   │     ├─▶ ¿Tiene clave "querygsheet_sap"?                                                 │
+│    │   │     │     ├─▶ Extrae query_name, folder_id (gsheet), file_name                          │
+│    │   │     │     ├─▶ ¿query_filter aplica? → skip si no coincide                              │
+│    │   │     │     ├─▶ Por cada empresa (LESA,RUTA6,MELL,MMSA):                                  │
+│    │   │     │     │     ├─▶ get_query_from_manager() → obtiene SQL del Query Manager           │
+│    │   │     │     │     │     ├─▶ Busca en OUQR (queries compartidas)                          │
+│    │   │     │     │     │     └─▶ Si no, busca en OWTR (queries personales)                    │
+│    │   │     │     │     ├─▶ execute_query_to_df_chunks() → fetch SAP en chunks de 5000        │
+│    │   │     │     │     ├─▶ transform_global() → agrega CompanyDB, normaliza fechas            │
+│    │   │     │     │     └─▶ local_transform() si existe                                         │
+│    │   │     │     ├─▶ Concatena chunks de todas las empresas en df_full                         │
+│    │   │     │     ├─▶ Reindexa columnas para que coincidan todas las empresas                  │
+│    │   │     │     ├─▶ Unifica con pd.concat()                                                   │
+│    │   │     │     ├─▶ Upload a Google Sheets: upload_dataframe_to_gsheet()                      │
+│    │   │     │     │     └─▶ NO crea tabla en PostgreSQL (solo exporta)                         │
+│    │   │     │     ├─▶ ¿"save_json": true? (opcional, default OFF)                               │
+│    │   │     │     │     └─▶ upload_json_to_drive(final_df, folder_id, file_name)               │
+│    │   │     │     │           → sube "<file_name>.json" a la MISMA carpeta Drive                │
+│    │   │     │     │             (reutiliza función runners; log_export_ok; default OFF)         │
+│    │   │     │     └─▶ CONTINUE (siguiente query)                                               │
+│    │   │     │                                                                                   │
+│    │   │     ├─▶ ¿Tiene clave "queryexcel_sap"?                                                  │
+│    │   │     │     ├─▶ Mismo flujo que querygsheet_sap pero:                                     │
+│    │   │     │     ├─▶ Upload a Drive como Excel: upload_to_drive()                              │
+│    │   │     │     │     └─▶ ⚠ Requiere carpeta en Shared Drive (SA no tiene quota My Drive)   │
+│    │   │     │     └─▶ ❌ 403 si folder está en My Drive → fallback local en exports/drive/      │
+│    │   │     │           ╔═══════════════════════════════════════════════════════════════════╗    │
+│    │   │     │           ║ FIX 2026-07: folder_id movido de My Drive (SA) a Shared Drive    ║    │
+│    │   │     │           ║ → upload_to_drive() ahora funciona correctamente                 ║    │
+│    │   │     │           ╚═══════════════════════════════════════════════════════════════════╝    │
+│    │   │     │                                                                                   │
+    │    │   │     ├─▶ ¿query.strip().lower() == "sincro_date"? (2026-08-10)                          │
+    │    │   │     │     └─▶ LOG "[SINCRO_DATE]..." + CONTINUE (marcador, NO es query SAP)           │
+    │    │   │     │                                                                                   │
+    │    │   │     └─▶ ¿Tiene clave "query" o es string? → FLUJO NORMAL SAP → PG                     │
+│    │   │           │                                                                             │
+│    │   │           ├─▶ ¿query_filter Y no match? → SKIP                                         │
+│    │   │           │                                                                             │
+│    │   │           ├─▶ ¿MODO INCREMENTAL?                                                        │
+│    │   │           │     ├─▶ ¿query NO es dict O dict sin "incremental"?                         │
+│    │   │           │     │     └─▶ SKIP (solo queries con config incremental)                    │
+│    │   │           │     └─▶ ¿query es dict CON "incremental"? → continúa                        │
+│    │   │           │                                                                             │
+│    │   │           ├─▶ OBTENER ESQUEMA DE COLUMNAS:                                              │
+│    │   │           │     ├─▶ get_all_columns() por cada empresa                                  │
+│    │   │           │     └─▶ all_cols = unión de todas las columnas + "CompanyDB"               │
+│    │   │           │     ¿len(all_cols) <= 1? → SKIP (sin columnas encontradas)                  │
+│    │   │           │                                                                             │
+│    │   │           ├─▶ PREPARAR TABLA EN POSTGRESQL:                                             │
+│    │   │           │     ├─▶ ¿MODO INCREMENTAL?                                                  │
+│    │   │           │     │     ├── ¿Tabla existe? → la deja (append)                             │
+│    │   │           │     │     └── ¿Tabla NO existe? → CREATE TABLE vacía (fuera de transacción) │
+│    │   │           │     │           ┌─────────────────────────────────────────────────────┐     │
+│    │   │           │     │           │  ⚠ RIESGO: tabla vacía visible antes de cargar datos│     │
+│    │   │           │     │           └─────────────────────────────────────────────────────┘     │
+│    │   │           │     └─▶ ¿MODO FULL?                                                         │
+│    │   │           │           ├─▶ ¿Tabla existe? → DROP TABLE IF EXISTS CASCADE                │
+│    │   │           │           └─▶ CREATE TABLE vacía (fuera de transacción)                     │
+│    │   │           │                                                                             │
+│    │   │           ├─▶ INICIAR TRANSACCIÓN (with engine.begin() as connection):                 │
+│    │   │           │     │                                                                       │
+│    │   │           │     ├─▶ ¿MODO INCREMENTAL CON date_column?                                  │
+│    │   │           │     │     └─▶ DELETE FROM tabla WHERE date_column BETWEEN :s AND :e        │
+│    │   │           │     │           (limpia duplicados del rango incremental)                   │
+│    │   │           │     │           ⚠ (2026-08-13) date_column DEBE coincidir con el filtro de │
+│    │   │           │     │             fechas de la query SAP ([%0]/[%1]): el DELETE usa          │
+│    │   │           │     │             date_column literal. Caso contables "Trazabilidad          │
+│    │   │           │     │             Entregas / FC - Motos" → corregido a "Fecha Entrega"      │
+│    │   │           │     │             (ver Sección 7)                                            │
+│    │   │           │     │                                                                       │
+│    │   │           │     └─▶ POR CADA EMPRESA (LESA, RUTA6, MELL, MMSA):                        │
+│    │   │           │           ├─▶ get_query_from_manager(empresa, query_name)                  │
+│    │   │           │           │     ├─▶ Busca en OUQR (tabla compartida)                       │
+│    │   │           │           │     └─▶ Si no, busca en OWTR (tabla personal) + WARNING        │
+│    │   │           │           ├─▶ ¿query_sql es None? → SKIP (siguiente empresa)               │
+│    │   │           │           ├─▶ execute_query_to_df_chunks(empresa, query_sql,               │
+│    │   │           │           │     chunk_size=5000, start_date, end_date)                     │
+│    │   │           │           │     ├─▶ Reemplaza parámetros [%0]→start_date, [%1]→end_date    │
+│    │   │           │           │     ├─▶ [%2]→"100000", [%3]→"999999" (rangos cuentas)          │
+│    │   │           │           │     ├─▶ Otros [%N]→"DEFAULT"                                   │
+│    │   │           │           │     ├─▶ fetchmany(5000) en loop                                │
+│    │   │           │           │     └─▶ yield df_chunk (generator)                             │
+│    │   │           │           ├─▶ POR CADA CHUNK:                                               │
+│    │   │           │           │     ├─▶ ¿chunk vacío? → continuar                              │
+│    │   │           │           │     ├─▶ df_chunk['CompanyDB'] = empresa                        │
+│    │   │           │           │     ├─▶ transform_global() → normaliza fechas                  │
+│    │   │           │           │     ├─▶ local_transform() si existe                             │
+│    │   │           │           │     ├─▶ dedup columnas: df.loc[:, ~df.columns.duplicated()]    │
+│    │   │           │           │     │     (fix 2026-08-10: 'DiscPrcnt' duplicada en RUTA6 →    │
+│    │   │           │           │     │      evita ValueError 'cannot reindex on an axis with    │
+│    │   │           │           │     │      duplicate labels'; mismo patrón líneas 122/174)     │
+│    │   │           │           │     ├─▶ reindex(columns=all_cols) → alinea columnas            │
+│    │   │           │           │     └─▶ to_sql(if_exists='append', method=psql_insert_copy)    │
+│    │   │           │           │           └─▶ psql_insert_copy = COPY FROM STDIN (CSV via IO)  │
+│    │   │           │           ├─▶ sleep(0.5) entre empresas                                    │
+│    │   │           │           └─▶ empresa_rows[empresa] = total_filas                          │
+│    │   │           │                                                                             │
+│    │   │           └─▶ FIN TRANSACCIÓN (commit automático al salir de with)                     │
+│    │   │                 ¿Excepción? → ROLLBACK automático + raise                               │
+│    │   │                                                                                         │
+│    │   ├─▶ sleep(1.5) entre queries                                                              │
+    │    │   └─▶ gc.collect() → limpia memoria                                                         │
+    │    │                                                                                             │
+    │    ├─▶ FINALLY (2026-08-10): ¿sincro_tables no vacío?                                          │
+    │    │     └─▶ Por cada tabla (dict.fromkeys):                                                    │
+    │    │           ├─▶ CREATE TABLE IF NOT EXISTS "T" ("sincro_date" TIMESTAMP)                     │
+    │    │           ├─▶ DELETE FROM "T"                                                              │
+    │    │           └─▶ INSERT INTO "T" ("sincro_date") VALUES (CURRENT_TIMESTAMP)                   │
+    │    │           ⚠ try/except interno solo loguea (no enmascara excepción previa; ésta se         │
+    │    │             re-propaga); la tabla se escribe IGUAL si la corrida falla                     │
+    │    │           ⚠ No-op para tableros sin entry "sincro_date" en config                          │
+    │    │                                                                                             │
+    │    └─▶ RETORNA: {'queries': N, 'rows': N, 'errors': []}                                        │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.2 Pipeline Google Sheets → process_sheets_tablero() en lib/etl_sheets.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                    PIPELINE GOOGLE SHEETS: process_sheets_tablero()                               │
+│                    (lib/etl_sheets.py:59)                                                        │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ENTRADA: engine, config, tablero_name                                                     │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ google_sheets = config.get("google_sheets", [])                                          │
+│    ├─▶ ¿Lista vacía? → return                                                                   │
+│    │                                                                                             │
+│    └─▶ POR CADA sheet_config en google_sheets[]:                                                 │
+│          │                                                                                       │
+│          ├─▶ DETECTAR TIPO:                                                                      │
+│          │     │                                                                                 │
+│          │     ├─▶ ¿Tiene "queryexcel_sheets"? (exportar Excel a Drive)                          │
+│          │     │     ├─▶ fetch_sheet_dataframe_direct() → obtiene datos del sheet               │
+│          │     │     ├── upload_to_drive() → sube como Excel a Google Drive                      │
+│          │     │     │     └─▶ ⚠ Requiere carpeta en Shared Drive (SA no tiene quota My Drive)  │
+│          │     │     └─▶ ❌ 403 si folder está en My Drive → fallback local en exports/drive/    │
+│          │     │           ╔═══════════════════════════════════════════════════════════════════╗  │
+│          │     │           ║ FIX 2026-07: folder_id movido de My Drive (SA) a Shared Drive  ║  │
+│          │     │           ║ → upload_to_drive() ahora funciona correctamente               ║  │
+│          │     │           ╚═══════════════════════════════════════════════════════════════════╝  │
+│          │     │                                                                                 │
+│          │     └─▶ ¿Tiene "document_id"? → FLUJO NORMAL SHEETS → PG                            │
+│          │           │                                                                           │
+│          │           ├─▶ DESCUBRIR HOJAS: discover_all_hojas_from_spreadsheet()                 │
+│          │           │     ├─▶ Obtiene access_token (OAuth2 o Service Account)                   │
+│          │           │     ├─▶ Detecta mimeType del archivo:                                     │
+│          │           │     │     ├─▶ "folder" → busca archivos dentro (recursivo)               │
+│          │           │     │     ├─▶ "spreadsheet" → lista hojas via Sheets API v4              │
+│          │           │     │     ├─▶ "xlsx/xls" → descarga Excel, parsea con pandas             │
+│          │           │     │     └─▶ "csv" → trata como una sola hoja                           │
+│          │           │     └─▶ Retorna lista de {document_id, tabla(nombre), hoja(nombre)}      │
+│          │           │                                                                           │
+│          │           └─▶ POR CADA hoja descubierta:                                              │
+│          │                 │                                                                     │
+│          │                 ├─▶ clean_name(hoja['tabla']) → nombre de tabla PostgreSQL            │
+│          │                 ├─▶ get_columns_direct() → obtiene columnas de la hoja               │
+│          │                 │     ├─▶ Detecta mimeType                                           │
+│          │                 │     │     ├─▶ Excel: _detect_header_row() + pandas                 │
+│          │                 │     │     ├─▶ CSV: detecta separador (; o ,)                        │
+│          │                 │     │     └─▶ Sheets API: range_encoded + !1:1                     │
+│          │                 │     └─▶ Retorna set de nombres de columna                          │
+│          │                 │                                                                     │
+│          │                 ├─▶ clean_columns(raw_cols):                                          │
+│          │                 │     ├─▶ Convierte fechas a "ene-24", "feb-24", etc.                │
+│          │                 │     ├─▶ Limpia strings, maneja NaN → "unnamed"                     │
+│          │                 │     └─▶ Deduplica columnas duplicadas (col, col_1, col_2...)        │
+│          │                 │                                                                     │
+│          │                 ├─▶ unique_cols = dict.fromkeys(clean_cols_list) (preserva orden)    │
+│          │                 ├─▶ empty_df = pd.DataFrame(columns=unique_cols)                     │
+│          │                 ├─▶ CREATE TABLE via empty_df.to_sql(if_exists='replace')            │
+│          │                 │     └─▶ (dentro de transacción engine.begin())                     │
+│          │                 │                                                                     │
+│          │                 ├─▶ fetch_sheet_dataframe_direct() → obtiene datos completos         │
+│          │                 │     └─▶ Misma lógica de detección de mimeType                      │
+│          │                 │                                                                     │
+│          │                 ├─▶ ¿df no vacío?                                                     │
+│          │                 │     ├─▶ df.columns = clean_columns() (normaliza)                   │
+│          │                 │     ├─▶ Agrega columnas faltantes con ''                           │
+│          │                 │     ├─▶ reindex(columns=unique_cols)                               │
+│          │                 │     └─▶ to_sql(if_exists='replace', method=psql_insert_copy)      │
+│          │                 │           └─▶ COPY FROM STDIN                                      │
+│          │                 │                                                                     │
+│          │                 └─▶ ¿df vacío? → log("Sin datos")                                    │
+│          │                                                                                       │
+│          └── RETORNA: {'hojas': N, 'rows': N, 'elapsed': 'Xs', 'errors': []}                   │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.3 Pipeline Siomaa → process_siomal_tablero() en lib/etl_siomal.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                       PIPELINE SIOMAA: process_siomal_tablero()                                   │
+│                       (lib/etl_siomal.py:195)                                                    │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ENTRADA: engine, config, tablero_name, incremental_mode=False                             │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ siomaa_queries = config.get("siomaa_queries", [])                                       │
+│    ├─▶ ¿Lista vacía? → return                                                                   │
+│    ├─▶ local_transform = load_local_transformer(tablero_name)                                  │
+│    │                                                                                             │
+│    └─▶ POR CADA sq en siomaa_queries[]:                                                        │
+│          │                                                                                       │
+│          ├─▶ Extraer: query_name, table_name                                                    │
+│          ├─▶ Detectar modo incremental:                                                         │
+│          │     ├─▶ has_incremental_config = sq tiene clave "incremental"                        │
+│          │     └─▶ use_incremental = incremental_mode OR has_incremental_config                 │
+│          │                                                                                       │
+│          ├─▶ DETECTAR TIPO DE ORIGEN:                                                           │
+│          │     │                                                                                 │
+│          │     ├─▶ ¿Tiene "source_table"? → ES DERIVADO (lee de otra DB PostgreSQL)             │
+│          │     │     │                                                                           │
+│          │     │     ├─▶ source_db = "siomaa" (default) o "siomaavs"                            │
+│          │     │     ├─▶ ¿use_incremental?                                                      │
+│          │     │     │     ├─▶ DELETE FROM target WHERE FECHA >= inc_start_date                 │
+│          │     │     │     └─▶ _read_from_source_table() con filtro de fecha                    │
+│          │     │     └─▶ ¿full? → _read_from_source_table() sin filtro (todo)                  │
+│          │     │                                                                                 │
+│          │     │     _read_from_source_table():                                                  │
+│          │     │     ├─▶ ¿source_db == 'siomaa'? → engine = conexión a DB siomaa               │
+│          │     │     ├─▶ ¿source_db == 'siomaavs'? → engine = conexión a DB siomaavs            │
+│          │     │     ├─── Verifica que tabla exista en origen                                   │
+│          │     │     ├─▶ SELECT * FROM source_table (con o sin WHERE FECHA >=)                  │
+│          │     │     └─▶ Aplica transform_func (local_transform) si existe                      │
+│          │     │                                                                                 │
+│          │     ├─▶ ¿NO tiene "source_table"? → ES API DIRECTA                                   │
+│          │     │     │                                                                           │
+│          │     │     ├─▶ ¿query_name == "patentamientos"?                                        │
+│          │     │     │     └─▶ target_engine = get_sioma_engine() (DB separada "siomaa")        │
+│          │     │     └── ¿use_incremental?                                                      │
+│          │     │           ├─▶ DELETE FROM target WHERE FECHA >= inc_start_date                  │
+│          │     │           └─▶ fetch_and_save_siomaa(start_date=inc_start_date)                  │
+│          │     │     └── ¿full? → fetch_and_save_siomaa() (desde 2023-01-01)                   │
+│          │     │                                                                                 │
+│          │     │     fetch_and_save_siomaa() (lib/siomaa_conn.py):                              │
+│          │     │     ├─▶ NOTA (2026-08-03): fetch_and_save_siomaa es la versión SÍNCRONA        │
+│          │     │     │     (etl_siomal.py la importa). Existen helpers async                    │
+│          │     │     │     (fetch_batch_async, fetch_all_batches_async) en siomaa_conn.py pero  │
+│          │     │     │     NO son usados por los pipelines actuales.                            │
+│          │     │     ├─▶ Genera rangos de 30 días (get_date_ranges)                            │
+│          │     │     ├─▶ Por cada rango:                                                         │
+│          │     │     │     ├─▶ GET https://siomaa.com/V2/aPI/MotosApi/ObtenerPatentamientos?    │
+│          │     │     │     │   ?FechaDesde=...&FechaHasta=...&Usuario=...&Password=...          │
+│          │     │     │     ├─▶ Retry: hasta 3 intentos con delay de 5s                         │
+│          │     │     │     └─▶ ¿Status 200? → guarda batch                                     │
+│          │     │     ├─▶ Ordena batches por fecha                                                │
+│          │     │     ├─▶ Por cada batch:                                                         │
+│          │     │     │     ├─▶ pd.DataFrame() → normaliza columnas a UPPER                      │
+│          │     │     │     ├─▶ Extrae FECHA (saca T de timestamp)                               │
+│          │     │     │     ├─▶ ¿Primer batch en full load? → mode='replace'                    │
+│          │     │     │     ├─▶ ¿Siguientes? → mode='append'                                    │
+│          │     │     │     └─▶ to_sql() con COPY FROM STDIN                                     │
+│          │     │     └─▶ Retorna total_records                                                   │
+│          │     │                                                                                 │
+│          │     └─▶ _write_to_target_table() → INSERT en PostgreSQL target                       │
+│          │           ├─▶ ¿if_exists='replace' (full) o 'append' (incremental)?                  │
+│          │           └─▶ ¿Error "DependentObjectsStillExist"?                                    │
+│          │                 ├─▶ Detecta MV (Materialized Views) dependientes                      │
+│          │                 ├─▶ TRUNCATE TABLE CASCADE                                            │
+│          │                 ├─▶ INSERT datos                                                      │
+│          │                 └─▶ REFRESH MATERIALIZED VIEW para cada MV                            │
+│          │                                                                                       │
+│          └─▶ ¿tablero_name == "siomaavs" Y source_table existe Y row_count > 0?                 │
+│                └─▶ _enrich_siomaavs() → enriquecimiento cross-DB con vinnes:                     │
+│                      ├─▶ ALTER TABLE ADD COLUMN coincide INTEGER DEFAULT 0                      │
+│                      ├─▶ Obtiene DISTINCT "internalSN" de DB vinnes                             │
+│                      ├─▶ Crea tabla temporal _temp_vinnes_match en chunks de 5000               │
+│                      ├─▶ UPDATE siomaavs SET coincide=1 WHERE VIN IN (SELECT FROM temp)         │
+│                      └─▶ DROP TABLE temp                                                        │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.4 Pipeline DEPC → process_depc_tablero() en lib/etl_depc.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                        PIPELINE DEPC: process_depc_tablero()                                      │
+│                        (lib/etl_depc.py:14)                                                      │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ENTRADA: engine, config, tablero_name, incremental_mode=False                             │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ depc_queries = config.get("depc_queries", [])                                           │
+│    ├─▶ ¿Lista vacía? → return                                                                   │
+│    ├─▶ local_transform = load_local_transformer()                                              │
+│    │                                                                                             │
+│    └─▶ POR CADA dq en depc_queries[]:                                                          │
+│          │                                                                                       │
+│          ├─▶ Extraer: query_name, table_name, estado (filtro), lookback_days                   │
+│          │                                                                                       │
+│          ├─▶ DETERMINAR start_date:                                                             │
+│          │     ├─▶ ¿incremental_mode? → hoy - lookback_days                                    │
+│          │     └─▶ ¿full? → "2026-01-01"                                                        │
+│          │                                                                                       │
+│          └─▶ fetch_and_save_depc(engine, table_name, psql_method, start_date, estado,           │
+│                                   transform_func=local_transform)                               │
+│                │                                                                                 │
+│                ├─▶ fetch_and_save_depc() (lib/depc_conn.py:93):                                 │
+│                │     │                                                                           │
+│                │     ├─▶ Genera rangos de 30 días (get_date_ranges)                             │
+│                │     │                                                                           │
+│                │     ├─▶ Por cada rango:                                                         │
+│                │     │     └─▶ fetch_depc_batch(f_desde, f_hasta, estado):                      │
+│                │     │           ├─▶ GET https://pedidos.motomel.com.ar/api/motomel/reporte/     │
+│                │     │           │      pedidos?limit=1000&fecha_desde=...&fecha_hasta=...      │
+│                │     │           │      + Header X-API-KEY                                       │
+│                │     │           └─▶ ¿200? → retorna data JSON                                  │
+│                │     │                                                                           │
+│                │     ├─▶ Por cada batch exitoso:                                                 │
+│                │     │     ├─▶ normalize_pedido() → extrae campos del JSON                      │
+│                │     │     │     ├─▶ id, cliente, estado, vendedor, fecha, total,               │
+│                │     │     │     │   cantidad_unidades, area, detalles (JSON array)              │
+│                │     │     │     └─▶ _clean_unicode() → reemplaza caracteres Unicode            │
+│                │     │     ├─▶ Columnas a UPPER                                                  │
+│                │     │     ├─▶ Aplica transform_func si existe                                  │
+│                │     │     ├─▶ ¿Primer batch en full? → DROP VIEW + DROP TABLE + create         │
+│                │     │     └─▶ to_sql(if_exists='append', method=COPY)                          │
+│                │     │                                                                           │
+│                │     ├─▶ ¿Full load con datos? → CREA VISTA "{table}_Detalle":                  │
+│                │     │     └─▶ json_array_elements("DETALLES"::json) → desanida el array        │
+│                │     │           ├─▶ producto, modelo, codigo_sap, cantidad, subtotal            │
+│                │     │                                                                           │
+│                │     └─▶ RETORNA: total_records                                                  │
+│                │                                                                                 │
+│                └─▶ RETORNA: {'tables': N, 'rows': N, 'elapsed': 'Xs', 'errors': []}            │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.5 Pipeline SQL Server → process_sqlserver_tablero() en lib/etl_sqlserver.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                     PIPELINE SQL SERVER: process_sqlserver_tablero()                               │
+│                     (lib/etl_sqlserver.py:13)                                                    │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ENTRADA: engine, config, tablero_name, incremental_mode=False                             │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ sqlserver_queries = config.get("sqlserver_queries", [])                                 │
+│    ├─▶ ¿Lista vacía? → return                                                                   │
+│    ├─▶ local_transform = load_local_transformer()                                              │
+│    │                                                                                             │
+│    └─▶ POR CADA sq en sqlserver_queries[]:                                                      │
+│          │                                                                                       │
+│          ├─▶ Extraer: query_name, table_name, sql_query                                         │
+│          │                                                                                       │
+│          ├─▶ get_sqlserver_engine() → conexión a SQL Server via mssql+pymssql                   │
+│          │     └─▶ Lee conf/sqlserver.env (SQLSERVER_ADDRESS, USER, PASSWORD, DATABASE)          │
+│          │                                                                                       │
+│          ├─▶ fetch_sqlserver_to_dataframe(engine, sql_query)                                    │
+│          │     └─▶ pd.read_sql(text(query), conn)                                               │
+│          │                                                                                       │
+│          ├─▶ ¿df vacío? → SKIP                                                                  │
+│          │                                                                                       │
+│          ├─▶ df.columns = [c.upper() for c in df.columns]                                       │
+│          ├─▶ local_transform(df) si existe                                                       │
+│          │                                                                                       │
+│          └─▶ to_sql(if_exists='replace', method=psql_insert_copy) → COPY FROM STDIN            │
+│                └─▶ (dentro de transacción engine.begin())                                        │
+│                                                                                                   │
+│          RETORNA: {'tables': N, 'rows': 0, 'elapsed': 'Xs', 'errors': []}                       │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.6 Pipeline SQLite → process_sqlite_tablero() en lib/etl_sqlite.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                        PIPELINE SQLITE: process_sqlite_tablero()                                  │
+│                        (lib/etl_sqlite.py:14)                                                    │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ENTRADA: engine, config, tablero_name, incremental_mode=False                             │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ sqlite_queries = config.get("sqlite_queries", [])                                       │
+│    ├─▶ ¿Lista vacía? → return                                                                   │
+│    ├─▶ local_transform = load_local_transformer()                                              │
+│    │                                                                                             │
+│    └─▶ POR CADA sq en sqlite_queries[]:                                                         │
+│          │                                                                                       │
+│          ├─▶ Extraer: db_path (archivo .db), table_name                                         │
+│          │                                                                                       │
+│          ├─▶ ¿db_path no existe? → ERROR + continue                                             │
+│          │                                                                                       │
+│          ├─▶ Abre SQLite connection                                                             │
+│          ├─▶ Descubre tablas: SELECT name FROM sqlite_master WHERE type='table'                 │
+│          │                                                                                       │
+│          └─▶ POR CADA tabla en SQLite:                                                           │
+│                │                                                                                 │
+│                ├─▶ pd.read_sql_query(f"SELECT * FROM [{tbl}]")                                  │
+│                ├─▶ Columnas a UPPER                                                             │
+│                ├─▶ final_table = table_name (si config) o tbl (si no)                          │
+│                ├─▶ local_transform(df) si existe                                                 │
+│                └─▶ to_sql(if_exists='replace', method=psql_insert_copy) → COPY FROM STDIN      │
+│                      └─▶ (dentro de transacción engine.begin())                                │
+│                                                                                                   │
+│          RETORNA: {'tables': N, 'rows': N, 'elapsed': 'Xs', 'errors': []}                       │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.7 Pipeline CIFS → process_cifs_tablero() en lib/etl_cifs.py
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                       PIPELINE CIFS: process_cifs_tablero()                                       │
+│                       (lib/etl_cifs.py:52)                                                       │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ENTRADA: engine, config, tablero_name, query_filter=None, incremental_mode=False          │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│    │                                                                                             │
+│    ├─▶ cifs_queries = config.get("cifs_queries", [])                                             │
+│    ├─▶ ¿Lista vacía? → return                                                                   │
+│    ├─▶ local_transform = load_local_transformer(tablero_name)                                  │
+│    │                                                                                             │
+│    └─▶ POR CADA cq en cifs_queries[]:                                                          │
+│          │                                                                                       │
+│          ├─▶ Extraer: server/share, columns (filtro), separator, tabla destino                  │
+│          ├─▶ .env: conf/cifs.env → CIFS_USER, CIFS_PASSWORD                                    │
+│          ├─▶ _register_session(server) → smbclient.register_session(user/pass)                │
+│          │                                                                                       │
+│          ├─▶ ORIGEN DE DATOS (SAP, exporta TXT a share SMB):                                    │
+│          │     ├─▶ fetch query SAP multi-empresa (get_query_from_manager + chunks)             │
+│          │     ├─▶ transform_global() (CompanyDB + fechas)                                     │
+│          │     ├─▶ local_transform() si existe                                                 │
+│          │     └─▶ _export_to_txt(df, columns, separador) → csv/sep sin header              │
+│          │           └─▶ bytes UTF-8                                                           │
+│          │                                                                                       │
+│          ├─▶ _upload_file(bytes, smb_full_path) → smbclient.open_file(path,'wb').write        │
+│          │     │                                                                               │
+│          │     └─▶ ¿Falla el SMB? → FALLBACK a archivo local (exporta a disco)                │
+│          │                                                                                       │
+│          └─▶ RETORNA: {'queries': N, 'rows': N, 'elapsed': 'Xs', 'errors': []}                 │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.8 Runners dedicados (scripts/stockmotos_runner.py, scripts/asignaciones_magny_runner.py)
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                     RUNNERS DEDICADOS (scheduler via scripts/)                                     │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  Son ejecutados por el scheduler como pipelines propios (stockmotos, asignaciones_magny):        │
+│  ├─▶ cmd: python scripts/stockmotos_runner.py        → cron_stockmotos.log                       │
+│  ├─▶ cmd: python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log              │
+│                                                                                                   │
+│  Ambas:                                                                                          │
+│  ├─▶ check_lock() con el MISMO patrón PID-vivo que scheduler/etl_cli                           │
+│  │     (PID vivo → bloquear SIEMPRE; lock stale solo si PID muerto)                              │
+│  ├─▶ Orquestan pipelines específicos (stockmotos, asignaciones magny) sin pasar por main.py     │
+│  └─▶ LOCK_EXPIRATION_MINUTES = 15 (igual que etl_cli.py, distinto del scheduler=60)            │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+### 3.9 Tablero transportes → multi-fuente (SAP + SQL Server + SQLite + exports)
+
+### 3.9 Tablero transportes → multi-fuente (Sheets + SAP + SQL Server + SQLite)
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                 TABLERO TRANSPORTES: COMPOSICIÓN MULTI-FUENTE (config.json)                       │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ACTUALIZADO 2026-08-03 (2ª migración): rehace la migración previa del ETL legacy de Transportes  │
+│  (host motomel) usando NOMBRES DE TABLA IDÉNTICOS al union.db del legacy — Metabase consume el    │
+│  union.db consolidado. Destino: PostgreSQL DB "transportes". Los nombres clean_name previos eran  │
+│  INCORRECTOS y se descartaron.                                                                    │
+│                                                                                                   │
+│  google_sheets[] (1 documento, o S reserved):                                                    │
+│  └─▶ document_id 1-96I_iSlI0ZZpBhrGu-5CvhmRgN81HO8T5Y1Wy9Zo1A → hojas Bajada, Nomina, Sectores    │
+│        (se procesan vía job global `sheets` = main.py sheets, que filtra por google_sheets)       │
+│                                                                                                   │
+│  queries[] (SAP, multi-empresa; "Series x Depósito" solo LESA/RUTA6/MELL — MMSA no existe en      │
+│  OUQR y el ETL la saltea). NOMBRES = union.db:                                                    │
+│  ├─▶ "Informe de Remitos generados" → INFOREMIGENE (INCREMENTAL lookback 2, date_column DocDate)  │
+│  ├─▶ "Series x Depósito" → SERIEXDEPO (FULL)                                                      │
+│  ├─▶ "Stock x Almacén_Todos los Artículos" → StockAlmacen (FULL)                                  │
+│  ├─▶ "Listado de Órdendes de Venta (todas las Unidades de Negocio)" → OrdenesVenta                │
+│  │     └─▶ INCREMENTAL lookback 2, date_column DocDate                                            │
+│  ├─▶ "Detalle de Remitos por fecha con unidad de negocio (test)" → RemitosDetalle (NUEVA)         │
+│  │     └─▶ INCREMENTAL lookback 2, date_column "Fecha Contabilización"                            │
+│  └─▶ "Qy Asignaciones (OV sin Ofertas) - Logística" → AsignacionesLogistica_Asignaciones (FULL)   │
+│                                                                                                   │
+│  sqlserver_queries[] (SQL Server SYNC_PROD):                                                      │
+│  └─▶ "Documentos_ruteados" → SELECT * FROM SYNC_PROD.dbo.Documentos_ruteados                      │
+│        → DocumentosRuteados (FULL replace) — 195.516 filas (estado 2026-08-03)                    │
+│                                                                                                   │
+│  sqlite_queries[] (SQLite local, /srv/iframes-metabase/tablas/sqlite/db/*.db) — NOMBRES = union.db│
+│  prefijados sin union (cada entry usa nueva clave `table`, filtro de tabla interna del .db):       │
+│  ├─▶ diashabiles.db → DiasHabiles            → diashabiles_DiasHabiles                            │
+│  ├─▶ maestroclientes.db → LogisticaClientes  → maestroclientes_LogisticaClientes                  │
+│  ├─▶ maestromotos.db → Transportes           → maestromotos_Transportes                           │
+│  ├─▶ objetivos.db → Objetivos                → objetivos_Objetivos                                │
+│  ├─▶ objetivosTransporte.db → Objetivos      → objetivosTransporte_Objetivos                      │
+│  ├─▶ objetivosTransporte.db → Objetivos_old  → objetivosTransporte_Objetivos_old                  │
+│  ├─▶ objetivosTransporteMyM.db → Objetivos   → objetivosTransporteMyM_Objetivos                   │
+│  ├─▶ tarifario_costos.db → Costos            → tarifario_costos_Costos                            │
+│  └─▶ tarifario_mapa_de_ciudades.db → Mapa_de_ciudades → tarifario_mapa_de_ciudades_Mapa_de_ciudades│
+│                                                                                                   │
+│  Orden de procesamiento (etl_cli.py): Sheets → Siomaa → DEPC → SQL Server → SQLite → CIF → SAP.   │
+│  Sheet: 3 pipelines para este tablero si:SAP/sheets (job global sheets)                            │
+│  Scheduler (3 pipelines):                                                                          │
+│  ├─▶ transportes_inc   → main.py transportes sap incremental → cron_transportes.log               │
+│  ├─▶ transportes_sqlserver → main.py transportes sqlserver      → cron_transportes_sqlserver.log  │
+│  └─▶ transportes_sqlite → main.py transportes sqlite            → cron_transportes_sqlite.log     │
+│  (las hojas de Google Sheets se procesan vía el job global `sheets`, NUEVO job explícito)             │
+│                                                                                                   │
+│  Estado DB 'transportes' (todas las tablas cargadas, 2026-08-03):                                 │
+│  AsignaLogist_Asignac 2.381 | Bajada 2.087 | DocumentosRuteados 195.516 | INFOREMIGENE 431.522 |  │
+│  Nomina 62 | OrdenesVta 710.161 | RemitosDetalle 432.378 | SERIEXDEPO 8.313 | Sectores 8 |         │
+│  StockAlmacen 73.103 | diasH_DiasH 5 | maestroclientes_LogisticaCl 510 | maestromotos_Trans 418 | │
+│  objetivosTransMyM 123 | objetivosTrans_2 | objetivosTrans_old 4 | objetivos_Objet 53 |            │
+│  tarifario_cost_Cost 217 | tarifario_mapa_Cdá_Mapa 31.                                               │
+│                                                                                                   │
+│  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗   │
+│  ║  VALIDADOR: SAP/sheets de transportes validado; INFOREMIGENE y Asignaciones OK exacto.    ║   │
+│  ║  Diffs menores PRE-EXISTENTES por placeholders de fecha (SERIEXDEPO -15, StockAlmacen -3,  ║   │
+│  ║  OrdenesVenta ~13k, Preparacion -30, EnStockAlmac -1.265). No valida sqlserver (ver 1.N).   ║│   │
+│  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝   │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 4. DIAGRAMA DEL SISTEMA DE LOCKS
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                              SISTEMA DE LOCKS (Antisolapamiento)                                   │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  LOCKS DEL SCHEDULER (scheduler.py):                                                             │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  Archivo: .locks/etl_scheduler.lock                                                         │    │
+│  │  Formato: "{PID}|{timestamp ISO}"                                                           │    │
+│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE; sin expiración por edad. Solo se elimina el lock si el PID está muerto (stale). Causa raíz de los schedulers zombies.                                                                     │    │
+│  │  Propósito: Evita que dos schedulers se ejecuten simultáneamente                           │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗    │
+│  ║ LOCK_EXPIRATION_MINUTES (NOTA 2026-08-03): scheduler.py=60; etl_cli.py y ambos runners=15.  ║   │
+│  ║ La constante solo se usa como dato informativo: la expiración por EDAD ya NO decide;        ║   │
+│  ║ el bloqueo depende SOLO de si el PID está vivo.                                            ║   │
+│  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝    │
+│                                                                                                   │
+│  LOCKS DE PIPELINES (etl_cli.py):                                                                │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  LOCK_MAP = {                                                                              │    │
+│  │    'sap':            .locks/etl_sap.lock,                                                   │    │
+│  │    'siomaa':         .locks/etl_siomal.lock,                                                │    │
+│  │    'sheets':         .locks/etl_sheets.lock,                                                │    │
+│  │    'depc':           .locks/etl_depc.lock,                                                  │    │
+│  │    'sqlserver':      .locks/etl_sqlserver.lock,                                             │    │
+│  │    'sqlite':         .locks/etl_sqlite.lock,                                                │    │
+│  │    'incremental':    .locks/etl_incremental.lock,                                           │    │
+│  │    'sap_incremental':.locks/etl_sap_incremental.lock,                                       │    │
+│  │    'crediticios':     .locks/etl_crediticios.lock,                                           │    │
+│  │    'transporteplanta':.locks/etl_transporteplanta.lock,                                      │    │
+│  │    'gestioncompras':  .locks/etl_gestioncompras.lock,                                        │    │
+│  │    'asignaciones':    .locks/etl_asignaciones.lock,
+│  │    'biciscargapedidos': .locks/etl_biciscargapedidos.lock,  (agregado 2026-07-31)
+│  │    'cifs':             .locks/etl_cifs.lock,                                          │    │
+│  │  }                                                                                           │    │
+│  │  Formato: "{PID}|{timestamp ISO}"                                                           │    │
+│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE; solo se elimina si el PID está muerto. Unificado con scheduler.py y los 2 runners (stockmotos, asignaciones_magny).                                                                     │    │
+│  │  Propósito: Evita que el mismo pipeline se ejecute en paralelo                             │    │
+│  │  (ej: dos procesos "sap" al mismo tiempo)                                                   │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  FLUJO DE CHECK_LOCK(lock_file):                                                                │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  check_lock(lock_file):                                                                     │    │
+│  │    │                                                                                         │    │
+│  │    ├─▶ ¿Archivo no existe? → return True (lock libre)                                        │    │
+│  │    │                                                                                         │    │
+│  │    └─▶ ¿Archivo existe? → leer contenido "{PID}|{timestamp}"                                │    │
+│  │          │                                                                                   │    │
+│  │          ├─▶ ¿Formato inválido (sin '|')? → unlink + return True                            │    │
+│  │          │                                                                                   │    │
+│  │          ├─▶ Calcular elapsed = now - lock_time (en minutos)                                │    │
+│  │          │                                                                                   │    │
+│  │          ├─▶ (ELIMINADO 2026-07-31) ¿elapsed > LOCK_EXPIRATION_MINUTES? — la edad ya no decide                                              │    │
+│  │          │     └─▶ la edad solo se loguea como dato informativo; el bloqueo depende SOLO del PID                                     │    │
+│  │          │                                                                                   │    │
+│  │          ├─▶ ¿PID sigue vivo? (os.kill(pid, 0))                                              │    │
+│  │          │     ├─▶ SÍ → "Otro proceso ejecutándose" → return False (bloquear SIEMPRE, sin importar la edad)                        │    │
+│  │          │     └─▶ NO (OSError) → "Proceso muerto" → unlink + return True                   │    │
+│  │          │                                                                                   │    │
+│  │          └─▶ ¿Excepción? → unlink + return True                                              │    │
+│  │                                                                                               │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 5. DIAGRAMA DEL FLUJO DE ARCHIVOS Y LOGS
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                              MAPA DE ARCHIVOS Y LOGS                                              │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  /srv/etl/                                                                                        │
+│  ├── main.py                                     ← Entry point CLI principal                     │
+│  ├── main_validador.py                           ← Entry point validador                         │
+│  ├── scheduler.py                                ← Entry point scheduler (cron)                  │
+│  ├── requirements.txt                            ← Dependencias Python                           │
+│  ├── README.md                                   ← Documentación rápida                          │
+│  ├── SYNC_DIAGRAM.txt                            ← Diagrama de sincronización                    │
+│  ├── PLAN_ANALISIS_SYNCHRONIZATION.md             ← Plan de riesgos y mitigaciones               │
+│  ├── logrotate.conf                              ← Configuración de rotación de logs             │
+│  │                                                                                                │
+│  ├── lib/                                         ← Módulos core del ETL                         │
+│  │   ├── etl_cli.py                               ← Orquestador CLI (punto de entrada)           │
+│  │   ├── etl_config.py                            ← Carga de config.json de tableros             │
+│  │   ├── etl_shared.py                            ← Constantes compartidas (EMPRESAS, clean_name)│
+│  │   ├── etl_logger.py                            ← Funciones de logging formateadas             │
+│  │   ├── transformer.py                           ← Transformación global (CompanyDB + fechas)  │
+│  │   ├── etl_pg.py                                ← Carga PostgreSQL (COPY FROM STDIN)           │
+│  │   ├── pg_conn.py                               ← Conexión PostgreSQL (SQLAlchemy)             │
+│  │   ├── sap_conn.py                              ← Conexión SAP HANA + Query Manager            │
+│  │   ├── etl_sap.py                               ← Pipeline SAP principal                       │
+│  │   ├── sap_a_dataframe.py                       ← Script legacy SAP a SQLite (no usado)        │
+│  │   ├── gsheet_conn.py                           ← Conexión Google: OAuth2 + SA + retry automático   │
+│  │   ├── gsheet_excel.py                          ← Parseo de Excel desde Drive                   │
+│  │   ├── gsheet_write.py                          ← Escritura a Google Sheets                     │
+│  │   ├── etl_sheets.py                            ← Pipeline Google Sheets                       │
+│  │   ├── etl_drive_export.py                      ← Exportación a Google Drive (Excel + JSON, requiere Shared Drive)│
+│  │   ├── siomaa_conn.py                           ← Conexión API Siomaa (patentamientos)        │
+│  │   ├── etl_siomal.py                            ← Pipeline Siomaa                              │
+│  │   ├── depc_conn.py                             ← Conexión API DEPC (pedidos Motomel)         │
+│  │   ├── etl_depc.py                              ← Pipeline DEPC                                │
+│  │   ├── sqlserver_conn.py                        ← Conexión SQL Server                          │
+│  │   ├── etl_sqlserver.py                         ← Pipeline SQL Server                          │
+│  │   ├── etl_sqlite.py                            ← Pipeline SQLite (archivos .db locales)      │
+│  │   ├── etl_cifs.py                              ← Pipeline CIFS (exporta TXT a share SMB via smbclient, fallback local)│
+│  │   ├── validador_sap.py                         ← Validación: conexión SAP y clasificación;    │
+│  │   │                                               tolera columnas duplicadas via _series      │
+│  │   │                                               (fix 2026-08-13)                           │
+│  │   ├── validador_pg.py                          ← Validación: agregación PostgreSQL            │
+│  │   └── consultar_queries_empresas.py            ← Script diagnóstico: verifica queries SAP    │
+│  │                                                                                                │
+│  ├── tableros/                                     ← Configuración de cada dashboard              │
+│  │   ├── ventas/config.json + transformer.py       ← 7 queries SAP, incremental parcial          │
+│  │   ├── contables/config.json + transformer.py      ← 7 SAP (5 inc) + 1 SQL Server + Google Sheets + 1 DEPC (Pedidos) + 3 Siomaa (ofertas/ofertasMagny/ofertasConsolidado)│
+│  │   ├── transportes/config.json                   ← 5 SAP (2 inc) + 1 SQL Server + 1 SQLite + 2 exports (migrado legacy motomel 2026-08-03)                  │
+│  │   ├── crediticios/config.json                   ← 2 exportaciones SAP → Google Sheets           │
+│  │   ├── transporteplanta/config.json               ← 1 query SAP + export                          │
+│  │   ├── finanzas/config.json                      ← 1 Google Sheet (solo sheets)                │
+│  │   ├── vendedores/config.json                    ← 5 queries SAP                               │
+│  │   ├── bicicletas/config.json + transformer.py   ← 3 queries SAP, incremental parcial          │
+│  │   ├── tiers/config.json + transformer.py        ← 2 SAP + 1 Siomaa (clasifica en 5 Tiers)    │
+│  │   ├── lys/config.json + transformer.py          ← 4 queries SAP, incremental parcial          │
+│  │   ├── vinnes/config.json                        ← 1 query SAP, incremental                    │
+│  │   ├── carros/config.json                        ← 1 DEPC query, incremental                   │
+│  │   ├── repuestos/config.json + transformer.py    ← 5 queries SAP                               │
+│  │   ├── siomaa/config.json + transformer.py       ← 1 Siomaa API query                          │
+│  │   ├── siomaavs/config.json                      ← 1 Siomaa derivado + enrichment cross-DB     │
+│  │   ├── asignaciones/config.json + transformer.py ← 1 query SAP                                │
+│  │   ├── unificacion/config.json + transformer.py  ← 1 query SAP                                │
+│  │   ├── series_retenidas_y_en_proceso/config.json ← 1 query SAP                                │
+│  │   ├── calidad/config.json                       ← 1 query SAP, incremental                    │
+│  │   ├── compras/config.json + transformer.py      ← 1 query SAP                                │
+│  │   └── lys/transformer.py                        ← Transformador local L&Y (placeholder)       │
+│  │                                                                                                │
+│  ├── conf/                                          ← Credenciales y variables de entorno        │
+│  │   ├── sap.env                                   ← SAP HANA (address, port, user, password)    │
+│  │   ├── postgre.env                               ← PostgreSQL (address, port, user, password)  │
+│  │   ├── gsheets.json                              ← Config Google Sheets (IDs de hojas)         │
+│  │   ├── credentials.json                          ← OAuth2 credentials (access + refresh token) │
+│  │   ├── service_account.json                      ← Service Account para Google APIs            │
+│  │   ├── siomaa.env                                ← API Siomaa (user, password)                 │
+│  │   ├── depc.env                                  ← API DEPC (X-API-KEY)                        │
+│  │   ├── sqlserver.env                             ← SQL Server (address, user, password)        │
+│  │   ├── cifs.env                                  ← CIFS/SMB (CIFS_USER, CIFS_PASSWORD)         │
+│  │   └── metabase.env                              ← Metabase: URLs no secretas + credenciales de migración (MB_SRC_*/MB_DST_*); METABASE_URL/USER/PASSWORD (scripts); ya no hay secretos en el código (2026-08-06) │
+│  │                                                                                                │
+│  ├── .locks/                                        ← Archivos de lock (PID + timestamp)          │
+│  │   ├── etl_scheduler.lock                        ← Lock del scheduler (PID vivo → bloquear siempre; sin expiración por edad)         │
+│  │   ├── etl_sap.lock                              ← Lock pipeline SAP (PID vivo → bloquear siempre)           │
+│  │   ├── etl_siomal.lock                           ← Lock pipeline Siomaa                        │
+│  │   ├── etl_sheets.lock                           ← Lock pipeline Sheets                        │
+│  │   ├── etl_depc.lock                             ← Lock pipeline DEPC                          │
+│  │   ├── etl_sqlserver.lock                        ← Lock pipeline SQL Server                    │
+│  │   ├── etl_sqlite.lock                           ← Lock pipeline SQLite                        │
+│  │   ├── etl_incremental.lock                      ← Lock modo incremental                       │
+│  │   ├── etl_sap_incremental.lock                  ← Lock SAP incremental                        │
+│  │   ├── etl_crediticios.lock                      ← Lock crediticios                            │
+│  │   ├── etl_transporteplanta.lock                 ← Lock transporteplanta                        │
+│  │   ├── etl_gestioncompras.lock                   ← Lock gestioncompras                          │
+│  │   ├── etl_asignaciones.lock                     ← Lock asignaciones
+│  │   ├── etl_biciscargapedidos.lock                ← Lock biciscargapedidos (agregado 2026-07-31)
+│  │   ├── etl_cifs.lock                             ← Lock pipeline cifs (javi)                            │
+│  │   └── scheduler_state.json                      ← Timestamps de última ejecución              │
+│  │                                                                                                │
+│  ├── cron_scheduler.log                            ← Log del scheduler (sin duplicar: log() escribe 1 vez por f.write; print solo si stdout es TTY)                           │
+│  ├── cron_sap.log                                  ← Log de SAP full                             │
+│  ├── cron_inc.log                                  ← Log de contables incremental                │
+│  ├── cron_sheets.log                               ← Log de Google Sheets                        │
+│  ├── cron_crediticios.log                          ← Log de crediticios                            │
+│  ├── cron_transporteplanta.log                     ← Log de transporteplanta                       │
+│  ├── cron_gestioncompras.log                       ← Log de gestioncompras                         │
+│  ├── cron_asignaciones.log                         ← Log de asignaciones                           │
+│  ├── cron_carros.log                               ← Log de carros (DEPC)                        │
+│  ├── cron_contables_depc.log                       ← Log de contables_depc (DEPC Pedidos)        │
+│  ├── cron_siomal.log                               ← Log de Siomaa full (ventana 00-06)          │
+│  ├── cron_siomaa.log                               ← Log de contables_siomaa                      │
+│  ├── cron_stockmotos.log                           ← Log de stockmotos (runner)                   │
+│  ├── cron_asignaciones_magny.log                   ← Log de asignaciones_magny (runner)           │
+│  ├── cron_ventas.log, cron_transportes.log, cron_transportes_sqlserver.log, cron_calidad.log, cron_vendedores.log, cron_unificacion.log, │
+│  ├── cron_series.log, cron_repuestos.log, cron_compras.log, cron_bicicletas.log, cron_lys.log,          │
+│  ├── cron_tiers.log, cron_vinnes.log, cron_siomaavs.log, cron_finanzas.log, cron_javi.log (4 marcas)   │
+│  │                                                                                                │
+│  ├── cache/excel/                                   ← Cache de archivos Excel descargados        │
+│  │                                                                                                │
+│  ├── exports/drive/                                 ← Fallback local de exportaciones Drive       │
+│  │                                                                                                │
+│  ├── docs/                                          ← Documentación del sistema                   │
+│  │   ├── AGENTS.md                                 ← Guía técnica para agentes de IA             │
+│  │   ├── entendimiento.md                          ← Guía de entendimiento del sistema           │
+│  │   ├── diagramas.md                              ← Diagramas de flujo del sistema              │
+│  │   ├── pipeline-orquestador.md                   ← Doc del orquestador                         │
+│  │   ├── pipeline-scheduler.md                     ← Doc del scheduler                           │
+│  │   ├── pipeline-sap_core.md                      ← Doc del pipeline SAP                        │
+│  │   ├── pipeline-siomaa.md                        ← Doc del pipeline Siomaa                     │
+│  │   ├── pipeline-sheets.md                        ← Doc del pipeline Sheets                     │
+│  │   ├── pipeline-depc.md                          ← Doc del pipeline DEPC                       │
+│  │   ├── pipeline-sqlserver.md                     ← Doc del pipeline SQL Server                 │
+│  │   ├── pipeline-sqlite.md                        ← Doc del pipeline SQLite                     │
+│  │   ├── pipeline-transformer.md                   ← Doc de la transformación                    │
+│  │   ├── pipeline-pg_core.md                       ← Doc de la carga PostgreSQL                  │
+│  │   ├── pipeline-monitor.md                       ← Doc del sistema de monitoreo                │
+│  │   ├── flujo-patentamientos-siomaa.md            ← Doc flujo patentamientos Siomaa             │
+│  │   └── tablero-*.md                              ← Docs individuales de cada tablero           │
+│  │                                                                                                │
+│  ├── monitor/                                       ← Sistema de monitoreo en tiempo real         │
+│  │   ├── .env                                      ← Variables de entorno del monitor (MB_DB_CONNECTION_URI para metabase_sync; sin fallback hardcodeado desde 2026-08-06) │
+│  │   ├── requirements.txt                          ← Dependencias del monitor                     │
+│  │   ├── database.py                               ← Modelo SQLite (sync_run, tablero_run, ...)  │
+│  │   ├── log_watcher.py                            ← Watcher de logs (parser)                     │
+│  │   ├── run_watcher.py                            ← CLI para ejecutar watchers                  │
+│  │   ├── watchers/                                  ← Watchers específicos por fuente             │
+│  │   │   ├── __init__.py                           ← Registro de watchers                        │
+│  │   │   ├── base.py                               ← Clase BaseWatcher (patrones comunes)        │
+│  │   │   ├── sap.py                                ← Watcher SAP                                 │
+│  │   │   ├── sheets.py                             ← Watcher Sheets                              │
+│  │   │   └── finanzas.py                           ← Watcher Finanzas                            │
+│  │   └── backend/                                   ← Backend FastAPI + WebSocket                 │
+│  │       ├── main.py                               ← FastAPI (puerto 8001, webhooks, WS)         │
+│  │       └── watchers/                             ← Watchers backend (segunda implementación)   │
+│  │           ├── __init__.py                                                                      │
+│  │           ├── base.py                           ← BaseWatcher backend                         │
+│  │           ├── sap.py, sheets.py, depc.py, ...    ← Watchers específicos                        │
+│  │                                                                                                │
+│  └── scripts/                                       ← Scripts de diagnóstico y mantenimiento     │
+│      ├── analyze_incremental.py                    ← Analiza cobertura incremental               │
+│      ├── apply_incremental.py                      ← Aplica config incremental                   │
+│      ├── check_all_schemas.py                      ← Verifica schemas SAP                        │
+│      ├── diagnose_*.py                             ← Múltiples scripts de diagnóstico             │
+│      ├── fix_table_names.py                        ← Corrige nombres de tablas                   │
+│      ├── migrate_*.py                              ← Scripts de migración de datos               │
+│      ├── test_depc_api.py                          ← Test de API DEPC                            │
+│      └── queries/                                  ← Queries SQL de diagnóstico                  │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 6. DIAGRAMA DEL FLUJO DE DATOS (Data Flow)
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                              FLUJO DE DATOS: ORIGEN → DESTINO                                      │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌─────────────┐    ┌──────────────────┐    ┌──────────────────┐    ┌──────────────────┐          │
+│  │   SAP HANA   │    │  Google Sheets   │    │   Siomaa API     │    │   DEPC API       │          │
+│  │  (4 empresas)│    │  (Drive + API)   │    │  (Patentamientos)│    │  (Pedidos Moto)  │          │
+│  └──────┬───────┘    └────────┬─────────┘    └────────┬─────────┘    └────────┬──────────┘        │
+│         │                    │                        │                      │                    │
+│         ▼                    ▼                        ▼                      ▼                    │
+│  ┌──────────────┐    ┌──────────────┐        ┌──────────────┐        ┌──────────────┐            │
+│  │ Query Manager│    │ gspread API  │        │  REST API    │        │  X-API-KEY   │            │
+│  │ OUQR / OWTR  │    │ OAuth2 / SA  │        │  aiohttp/rets│        │  requests    │            │
+│  └──────┬───────┘    └────────┬──────┘        └────────┬──────┘        └────────┬──────┘          │
+│         │                    │                        │                      │                    │
+│         ▼                    ▼                        ▼                      ▼                    │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐   │
+│  │                               CAPA DE TRANSFORMACIÓN                                        │   │
+│  │  ┌──────────────────────────────────────────────────────────────────────────────────────┐  │   │
+│  │  │  1. Transformación Global (lib/transformer.py):                                       │  │   │
+│  │  │     ├─▶ Convierte columnas fecha a YYYY-MM-DD                                         │  │   │
+│  │  │     └─▶ Agrega columna "CompanyDB" con nombre de empresa (solo SAP)                   │  │   │
+│  │  │                                                                                        │  │   │
+│  │  │  2. Transformación Local (tableros/<nombre>/transformer.py):                          │  │   │
+│  │  │     ├─▶ tiers: clasifica motos en 5 Tiers según cilindrada y marca                     │  │   │
+│  │  │     └─▶ Otros: placeholders (devuelven df sin modificar)                              │  │   │
+│  │  └──────────────────────────────────────────────────────────────────────────────────────┘  │   │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘   │
+│         │                    │                        │                      │                    │
+│         └────────────────────┼────────────────────────┼──────────────────────┘                    │
+│                              │                        │                                           │
+│                              ▼                        ▼                                           │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐   │
+│  │                         CAPA DE CARGA (PostgreSQL)                                          │   │
+│  │                                                                                             │   │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐   │   │
+│  │  │  psql_insert_copy() → COPY table FROM STDIN WITH CSV                                 │   │   │
+│  │  │  ├─▶ Crea StringIO buffer                                                             │   │   │
+│  │  │  ├─▶ Escribe filas como CSV                                                            │   │   │
+│  │  │  └─▶ COPY FROM STDIN (10-50x más rápido que INSERT)                                   │   │   │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘   │   │
+│  │                                                                                             │   │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐   │   │
+│  │  │  sync_database_tables() → Limpieza de esquema                                        │   │   │
+│  │  │  └─▶ DROP TABLE IF EXISTS CASCADE para tablas que ya no están en config             │   │   │
+│  │  │  └─▶ ADEMÁS DROP TYPE IF EXISTS CASCADE (tipos/fantomas) — verificado en etl_pg.py   │   │   │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘   │   │
+│  │                                                                                             │   │
+│  │  ╔═══════════════════════════════════════════════════════════════════════════════════════╗ │   │
+│  │  ║  NOTA FECHAS (2026-08-03): fix_date_columns_in_db() existe en lib/transformer.py pero  ║ │   │
+│  │  ║  NO se llama desde ningún pipeline → muchas columnas de fecha quedan en TEXT en         ║ │   │
+│  │  ║  PostgreSQL (no se convierten a DATE automáticamente). Deuda técnica pendiente.         ║ │   │
+│  │  ╚═══════════════════════════════════════════════════════════════════════════════════════╝ │   │
+│  │                                                                                             │   │
+│  │  Cada tabla se carga dentro de su propia transacción: with engine.begin() as conn:         │   │
+│  │  ├─▶ Si falla → ROLLBACK automático                                                        │   │   │
+│  │  └─▶ Si éxito → COMMIT automático                                                          │   │   │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘   │
+│                              │                                                                   │
+│                              ▼                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐   │
+│  │                         BASES DE DATOS POSTGRESQL                                          │   │
+│  │                                                                                             │   │
+│  │  19+ bases de datos, una por tablero:                                                       │   │
+│  │  ┌────────────┬────────────┬────────────┬────────────┬────────────┬────────────┐           │   │
+│  │  │  ventas    │  finanzas  │ contables  │ transportes│ crediticios│ vendedores │           │   │
+│  │  ├────────────┼────────────┼────────────┼────────────┼────────────┼────────────┤           │   │
+│  │  │  bicicletas│  tiers     │  lys       │  vinnes    │  carros    │  repuestos │           │   │
+│  │  ├────────────┼────────────┼────────────┼────────────┼────────────┼────────────┤           │   │
+│  │  │  siomaa    │  siomaavs  │asignaciones│ unificacion│ series_ret │  calidad   │           │   │
+│  │  └────────────┴────────────┴────────────┴────────────┴────────────┴────────────┤           │   │
+│  │                                                                  │  compras   │           │   │
+│  │                                                                  └────────────┘           │   │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘   │
+│                              │                                                                   │
+│                              ▼                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐   │
+│  │                           METABASE (Dashboards de Negocio)                                  │   │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘   │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 7. DIAGRAMA DEL CICLO INCREMENTAL vs FULL
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                     COMPARATIVA: MODO FULL vs MODO INCREMENTAL                                    │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  MODO FULL (default)                                                                        │    │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐  │    │
+│  │  │  1. DROP TABLE IF EXISTS "tabla" CASCADE                                              │  │    │
+│  │  │  2. CREATE TABLE vacía (con columnas de todas las empresas)                           │  │    │
+│  │  │  3. BEGIN TRANSACTION                                                                  │  │    │
+│  │  │  4.   Por cada empresa: fetch datos SAP en chunks de 5000                              │  │    │
+│  │  │  5.   INSERT append (COPY FROM STDIN)                                                  │  │    │
+│  │  │  6. COMMIT                                                                             │  │    │
+│  │  │                                                                                         │  │    │
+│  │  │  Resultado: Tabla completa con todos los datos históricos                               │  │    │
+│  │  │  Duración: ~14 min para todas las queries SAP                                           │  │    │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  MODO INCREMENTAL (python main.py <tablero> sap incremental)                               │    │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐  │    │
+│  │  │  1. ¿Tabla existe? → SÍ: la preserva (append)                                        │  │    │
+│  │  │                     NO: CREATE TABLE vacía (riesgo: tabla visible sin datos)          │  │    │
+│  │  │  2. BEGIN TRANSACTION                                                                  │  │    │
+│  │  │  3.   DELETE FROM tabla WHERE date_column BETWEEN start AND end  [DEDUP]               │  │    │
+│  │  │  4.   Por cada empresa: fetch SAP con filtro de fechas [%0]=start, [%1]=end           │  │    │
+│  │  │  5.   INSERT append (COPY FROM STDIN)                                                  │  │    │
+│  │  │  6. COMMIT                                                                             │  │    │
+│  │  │                                                                                         │  │    │
+│  │  │  Condiciones para que una query se ejecute en incremental:                              │  │    │
+│  │  │  ├─▶ Debe estar en modo incremental (flag)                                              │  │    │
+│  │  │  ├─▶ Debe ser un dict (no string simple)                                                │  │    │
+│  │  │  └─▶ Debe tener clave "incremental" en config.json                                     │  │    │
+│  │  │                                                                                         │  │    │
+│  │  │  Configuración necesaria en config.json:                                                │  │    │
+│  │  │    {                                                                                    │  │    │
+│  │  │      "query": "INFORME DE VENTAS",                                                      │  │    │
+│  │  │      "table_name": "informe_de_ventas",                                                 │  │    │
+│  │  │      "incremental": {                                                                    │  │    │
+│  │  │        "lookback_days": 2,                                                               │  │    │
+│  │  │        "date_column": "DocDate"                                                          │  │    │
+│  │  │      }                                                                                   │  │    │
+│  │  │    }                                                                                     │  │    │
+│  │  │                                                                                         │  │    │
+│  │  │  Resultado: Solo se actualizan los últimos N días                                        │  │    │
+│  │  │  Duración: ~27s para contables_inc (vs varios minutos en full)                         │  │    │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  ╔═══════════════════════════════════════════════════════════════════════════════════════════════╗ │
+│  ║  REGLA CRÍTICA (2026-08-13): date_column del incremental DEBE coincidir con la columna de     ║ │
+│  ║  fechas que filtra la query SAP ([%0]/[%1]). El dedup (DELETE WHERE date_column BETWEEN) usa  ║ │
+│  ║  date_column literalmente; si difiere del filtro de la query:                                  ║ │
+│  ║  ├─▶ date_column con ventana MÁS ESTRECHA → filas nuevas fuera del rango del DELETE →          ║ │
+│  ║  │     DUPLICADOS en PG (copias extra).                                                        ║ │
+│  ║  └─▶ date_column con ventana MÁS AMPLIA → el DELETE borra filas que la query NO re-trae →      ║ │
+│  ║        FILAS PERDIDAS.                                                                         ║ │
+│  ║  CASO REAL corregido: contables "Trazabilidad Entregas / FC - Motos"                          ║ │
+│  ║  (TrazabilidadEntregasFCMotos, incremental lookback 1). La query filtra por T4."TaxDate" =     ║ │
+│  ║  columna "Fecha Entrega"; date_column era "Fecha Factura" → ambos síntomas. Corregido a       ║ │
+│  ║  "Fecha Entrega" (2026-08-13). Full reload: 161,189 filas (LESA 150,390 + RUTA6 10,799).      ║ │
+│  ║  Incremental manual de prueba OK (dedup por Fecha Entrega, sin duplicar). Validación PG vs     ║ │
+│  ║  SAP por marca: IDENTICAS (total 507,257; dif 0.0000%; solo drift de entregas nuevas del día). ║ │
+│  ║  La query solo existe en LESA y RUTA6 (MELL/MMSA no la tienen).                               ║ │
+│  ╚═══════════════════════════════════════════════════════════════════════════════════════════════╝ │
+│                                                                                                   │
+│  ╔═══════════════════════════════════════════════════════════════════════════════════════════════╗ │
+│  ║  DIFERENCIAS CLAVE:                                                                          ║ │
+│  ║  ┌──────────────────────────┬─────────────────────────────┬─────────────────────────────────╢ │
+│  ║  │  Aspecto                 │  FULL                        │  INCREMENTAL                    ║ │
+│  ║  ├──────────────────────────┼─────────────────────────────┼─────────────────────────────────╢ │
+│  ║  │  Creación de tabla       │  DROP + CREATE (replace)    │  Preserva (append)              ║ │
+│  ║  │  DELETE previo           │  No                          │  DELETE WHERE date BETWEEN     ║ │
+│  ║  │  Rango de fechas         │  Todo el histórico          │  Últimos N días (lookback)      ║ │
+│  ║  │  Filtro en config.json   │  No requerido               │  Requiere "incremental" bloque  ║ │
+│  ║  │  Queries sin incremental │  Se ejecutan siempre        │  Se saltan (SKIP)               ║ │
+│  ║  │  Riesgo                  │  DROP CASCADE puede borrar  │  Tabla vacía fuera de transac.  ║ │
+│  ║  └──────────────────────────┴─────────────────────────────┴─────────────────────────────────╢ │
+│  ╚═══════════════════════════════════════════════════════════════════════════════════════════════╝ │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 8. MAPA DE CONDICIONES Y DECISIONES (Por Archivo)
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                         MAPA DE CONDICIONES POR ARCHIVO                                            │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  scheduler.py:                                                                                   │
+│  ├─▶ check_lock():  ¿Lock existe? → ¿Formato válido? → ¿PID vivo? → SÍ: bloquear SIEMPRE;       │
+│  │                   NO: unlink (la edad ya no decide — fix P3 2026-07-31)                       │
+│  ├─▶ in_window():   ¿Ventana definida? → ¿Hora actual dentro?                                    │
+│  ├─▶ main():         ¿Pipeline due? → ¿En ventana? → Prioridad → Ejecutar                        │
+│  └─▶ run_shell():   ¿--dry-run? → timeout por pipeline (3600s default / 7200s sap_full) →        │
+│                     killpg(SIGTERM → SIGKILL) si excede                                          │
+│                                                                                                   │
+│  etl_cli.py:                                                                                     │
+│  ├─▶ run():          ¿args >= 3 y "incremental"? → ¿filter_arg en LOCK_MAP?                      │
+│  │                   ¿filter_arg es fuente conocida (incl. sqlite y cifs)? → ¿O es directorio?  │
+│  ├─▶ check_lock():   ¿Lock existe? → ¿Formato válido? → ¿PID vivo? → SÍ: bloquear SIEMPRE;       │
+│  │                   NO: unlink (mismo patrón que scheduler y runners)                           │
+│  └─▶ _run_tablero(): ¿Config existe? → ¿Engine ok? → ¿Sheets existe? → ¿Source filter?           │
+│                       ¿Siomaa existe? → ¿DEPC existe? → ¿SQL Server? → ¿SQLite? → ¿CIF? → ¿SAP? │
+│                                                                                                   │
+│  etl_sap.py:                                                                                     │
+│  ├─▶ process_sap():  ¿incremental_mode? → ¿query_filter match? → ¿querygsheet_sap?               │
+│  │                   ¿queryexcel_sap? → ¿query normal? → ¿Cols found? → ¿incremental config?    │
+│  │                   ¿dedup_col? → ¿Chunk con datos? → ¿Error?                                  │
+    │  │                   ¿Columnas duplicadas en chunk? → dedup antes de reindex (fix 2026-08-10:   │
+    │  │                   'DiscPrcnt' duplicada en RUTA6 abortaba el reindex; etl_sap.py:285, mismo │
+    │  │                   patrón que lines 122/174 en querygsheet_sap/queryexcel_sap)                 │
+    │  │                   ¿query == "sincro_date"? → LOG + CONTINUE (marcador, 2026-08-10)           │
+    │  │                   ¿sincro_tables no vacío? → finally: CREATE/DELETE/INSERT CURRENT_TIMESTAMP │
+    │  │                   (1 fila; no-op sin entry; se escribe aun si la corrida falla)               │
+    │  └─▶ get_query_from_manager(): ¿En OUQR? → ¿En OWTR?                                            │
+│  └─▶ expected_tables (FIX 2026-08-03): incluye queries + siomaa + sqlite + sqlserver + depc +   │
+│        cifs + google_sheets → sync_database_tables (DROP CASCADE) ya NO borra tablas de otras    │
+│        fuentes en tableros con queries SAP (contables había perdido stock_actual por esta causa).│
+│                                                                                                   │
+│  etl_sheets.py:                                                                                  │
+│  ├─▶ process():      ¿queryexcel_sheets? → ¿document_id? → ¿Hoja con columnas?                   │
+│  │                   ¿Datos no vacíos? → ¿Error al crear tabla? → ¿Error al insertar?            │
+│  └─▶ discover():     ¿Folder? → ¿Spreadsheet? → ¿Excel? → ¿CSV?                                 │
+│                                                                                                   │
+│  etl_siomal.py:                                                                                  │
+│  ├─▶ process():      ¿source_table? → ¿use_incremental? → ¿Tabla origen existe?                   │
+│  │                   ¿tablero == "siomaavs"? → ¿Vinnes existe? → ¿Enrichment ok?                │
+│  └─▶ _write():       ¿Error DependentObjectsStillExist? → Detecta MVs                            │
+│                                                                                                   │
+│  etl_depc.py:                                                                                    │
+│  ├─▶ process():      ¿estado filter? → ¿incremental_mode? → ¿API responde?                       │
+│  └─▶ fetch_and_save(): ¿Primer batch en full? → DROP VIEW + DROP TABLE                          │
+│                                                                                                   │
+│  etl_pg.py:                                                                                      │
+│  └─▶ sync_tables():  Por cada tabla: ¿Está en expected_tables? → DROP TABLE CASCADE; también      │
+│                     DROP TYPE IF EXISTS (tipos phantom) si no corresponde al schema                │
+│                                                                                                   │
+│  transportes/config.json (2026-08-03):                                                            │
+│  └─▶ SAP: 3 full (Qy Asignaciones, Series x Depósito, Stock x Almacén) + 2 incremental lookback 2│
+│      (Informe de Remitos, Listado de Órdenes de Venta) → SQL Server FULL replace (documentos     │
+│      ruteados) → SQLite FULL replace (ObjetivosTransporte) → 2 exports gsheet/excel.             │
+│                                                                                                   │
+│  main_validador.py:                                                                              │
+│  ├─▶ main():          ¿arg es fuente? → ¿O es tablero? → ¿O lista de tableros?                   │
+│  ├─▶ process_tablero(): ¿Queries SAP? → ¿Google Sheets? → ¿DEPC?                                 │
+│  ├─▶ loop SAP:        ¿df_sap con columnas duplicadas? → dedupe .loc[:,~dup] antes de classify/   │
+│  │                    pd.concat (fix 2026-08-13; mismo criterio keep='first' que etl_sap.py)     │
+│  └─▶ Validación:      ¿Columna numérica? → SUM sap vs SUM pg → ¿diff < 0.01%?                    │
+│                                                                                                   │
+│  etl_cifs.py:                                                                                    │
+│  └─▶ process():       ¿cifs_queries? → _register_session(server) → ¿Falla SMB (smbclient)?        │
+│                       → fallback a archivo local                                                  │
+│                                                                                                   │
+│  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗   │
+│  ║  DEUDAS TÉCNICAS (2026-08-03): use_checkpoint NO implementado (flag en config, sin lógica);  ║   │
+│  ║  fix_date_columns_in_db nunca se llama (fechas quedan en TEXT en PostgreSQL); configs         ║   │
+│  ║  compras/gestioncompras en latin-1 (caracteres �, se aplica fallback latin-1);                ║   │
+│  ║  (2026-08-06) manejo de credenciales RESUELTO: secretos hardcodeados removidos de 11 archivos;   ║   │
+│  ║  ahora SOLO en conf/*.env y monitor/.env (load_dotenv('conf/*.env') + os.getenv).                 ║   │
+│  ║  (2026-08-13) FIX validador APLICADO: crash por columnas duplicadas RESUELTO. lib/validador_     ║   │
+│  ║  sap.py: nuevo helper _series(df,col) toma la 1ra ocurrencia (iloc[:,0]) cuando df[col] devuelve ║   │
+│  ║  DataFrame (coherente con etl_sap.py columns.duplicated() keep='first'); classify_columns dedupe ║   │
+│  ║  con dict.fromkeys(df.columns); aggregate_sap_data/sum_columns_from_df/ get_numeric_columns_     ║   │
+│  ║  from_df usan _series. main_validador.py: dedupe df_sap .loc[:,~dup] antes de classify_columns/  ║   │
+│  ║  pd.concat (InvalidIndexError) y _process_sheets_validation idem (endurecimiento preventivo).   ║   │
+│  ║  main_validador.py contables COMPLETA (72 cols validadas, 11 diffs pre-existentes ajenos);      ║   │
+│  ║  contables trazabilidad TODO COINCIDE (10 cols); py_compile OK; code-guardian sin FAILs.        ║   │
+│  ║  Pendientes NO bloqueantes: DIF "Informe de Auditoria de Stocks" (PG 170 filas < SAP) y         ║   │
+│  ║  "Ofertas de Venta"; queries[2].table_name con espacio final ("Informe Ofertas de Venta_        ║   │
+│  ║  Reporte ") — consistente en el repo pero frágil.                                               ║   │
+│  ║  (2026-08-13) TABLERO contables + DEPC: depc_queries Pedidos en contables/config.json (tabla    ║   │
+│  ║  "Pedidos" 1.980 filas + vista Pedidos_Detalle en DB contables); scheduler + contables_depc     ║   │
+│  ║  (14400s/prio3, log cron_contables_depc.log); watcher ContablesDepcWatcher (FUENTE              ║   │
+│  ║  contables_depc); guard passthrough _is_depc_pedidos() en tableros/contables/transformer.py     ║   │
+│  ║  (evita build_ofertasvsobjetivos/fill_numeric sobre data DEPC); carros se conserva intacto      ║   │
+│  ║  (2026-08-13) NUEVA TABLA SIOMAA ofertasvsobjetivosConsolidados (~525 filas, 14 marcas):       ║   │
+│  ║  transform_fn build_ofertasvsobjetivosConsolidado() en transformer.py consolida                ║   │
+│  ║  ofertasvsobjetivos (LESA) + ofertasvsobjetivosMagny (RUTA6) agrupando por marca+mes; entry    ║   │
+│  ║  en siomaa_queries (source_table=ofertasvsobjetivos). Se regenera cada corrida contables_siomaa║   │
+│  ║  (full replace). Verificado: 525 filas = 431+94, 0 diffs vs unión de fuentes.                  ║   │
+│  ║  (comparten esquema, DBs distintas); validado: main_validador.py contables Pedidos →            ║   │
+│  ║  TODO COINCIDE (API=PG=1975 a 2026-08-12; ID/TOTAL/CANTIDAD_UNIDADES OK).                       ║   │
+│  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝   │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 9. MAPA DE CADA ARCHIVO Y SU RESPONSABILIDAD
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                         QUÉ HACE CADA ARCHIVO (Resumen 1 línea)                                    │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  main.py                   ← Punto de entrada CLI, delega en lib/etl_cli.py::run()               │
+│  main_validador.py         ← Valida integridad de datos (fuente vs PostgreSQL); skip de la tabla  │
+│                              especial "sincro_date" (2026-08-10); dedupe de columnas duplicadas   │
+│                              en loop SAP y en hojas (fix 2026-08-13); validación DEPC: table_name │
+│                              del config (no clean_name), fetch full en bloques de 30 días         │
+│                              (get_date_ranges, no una llamada con limit=1000), filtro PG por      │
+│                              ambos extremos (>= start Y <= ayer) (fixes 2026-08-13)               │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 34 pipelines (2026-08-13: + contables_depc)          │
+│                                                                                                   │
+│  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 14 fuentes incl. biciscargapedidos+cifs), check_lock PID-vivo, filtro de fuentes incluye sqlite            │
+│  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
+│  lib/etl_shared.py         ← Constantes compartidas (EMPRESAS, clean_name, load_transformer)   │
+│  lib/etl_logger.py         ← Funciones de logging con formato estandarizado                     │
+│                                                                                                   │
+│  lib/transformer.py        ← Transformación global: CompanyDB + normalizar fechas;              │
+│                              fix_date_columns_in_db() definida pero NUNCA llamada (fechas TEXT) │
+│  lib/etl_pg.py             ← Carga PostgreSQL: COPY FROM STDIN + sync_database_tables() (DROP TABLE y DROP TYPE de obsoletos)          │
+│  lib/pg_conn.py            ← Conexión PostgreSQL: create_engine() desde variables de entorno     │
+│                                                                                                   │
+│  lib/sap_conn.py           ← Conexión SAP HANA + Query Manager (OUQR/OWTR) + fetch por chunks   │
+│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); querygsheet_sap: exporta además JSON a Drive si "save_json": true (2026-08-05); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
+│  lib/sap_a_dataframe.py    ← Script legacy (no usado) para extraer SAP a SQLite                 │
+│                                                                                                   │
+│  lib/gsheet_conn.py        ← Conexión Google: OAuth2 + SA + retry automático en get_access_token()   │
+│  lib/gsheet_excel.py       ← Parseo de archivos Excel descargados de Drive                      │
+│  lib/gsheet_write.py       ← Escritura a Google Sheets (crea/actualiza spreadsheets)            │
+│  lib/etl_sheets.py         ← Pipeline Google Sheets: descubre hojas, clean columns, carga a PG  │
+│  lib/etl_drive_export.py   ← Exporta DataFrames a Google Drive: Excel (upload_to_drive) y JSON (upload_json_to_drive, usada por runners y querygsheet_sap save_json); requiere Shared Drive    │
+│                                                                                                   │
+│  lib/siomaa_conn.py        ← Conexión API Siomaa: batching 30d, retry, fetch_and_save           │
+│  lib/etl_siomal.py         ← Pipeline Siomaa: API directa + tablas derivadas + enrich siomaavs  │
+│                                                                                                   │
+│  lib/depc_conn.py          ← Conexión API DEPC: batching 30d, normaliza JSON, crea vista       │
+│  lib/etl_depc.py           ← Pipeline DEPC: orquesta extracción y carga                          │
+│                                                                                                   │
+│  lib/sqlserver_conn.py     ← Conexión SQL Server vía pymssql                                    │
+│  lib/etl_sqlserver.py      ← Pipeline SQL Server: ejecuta query y carga a PG                    │
+│                                                                                                   │
+│  lib/etl_sqlite.py         ← Pipeline SQLite: lee archivos .db locales y carga a PG             │
+│  lib/etl_cifs.py           ← Pipeline CIF: lee queries SAP y exporta TXT a share SMB (smbclient);│
+│                              fallback a archivo local si falla el share                          │
+│                                                                                                   │
+│  lib/validador_sap.py      ← Validación: conexión SAP + clasificación de columnas; helper _series │
+│                              tolera columnas duplicadas de la query (iloc[:,0] keep='first', fix │
+│                              2026-08-13); classify_columns dedupe con dict.fromkeys              │
+│  lib/validador_pg.py       ← Validación: agregación PostgreSQL y comparación                    │
+│                                                                                                   │
+│  lib/consultar_queries_empresas.py ← Script diagnóstico: verifica qué queries existen en SAP   │
+│                                                                                                   │
+│  tableros/<nombre>/config.json     ← Define queries, fuentes, modo incremental por tablero      │
+│  ⚠ contables: "Trazabilidad Entregas / FC - Motos" (TrazabilidadEntregasFCMotos) incremental     │
+│    lookback 1, date_column "Fecha Entrega" (corregido 2026-08-13; la query filtra por            │
+│    T4."TaxDate" = "Fecha Entrega"; ver Sección 7) — query solo en LESA y RUTA6                   │
+│  tableros/<nombre>/transformer.py  ← Lógica de transformación específica del tablero            │
+│                                                                                                   │
+│  conf/*.env                        ← Variables de entorno con credenciales de cada servicio (única fuente de secretos desde 2026-08-06)   │
+│  conf/*.json                       ← Credenciales OAuth2 y Service Account para Google APIs     │
+│                                                                                                   │
+│  .locks/*.lock                     ← Archivos de lock (PID|timestamp) para evitar concurrencia  │
+│  .locks/scheduler_state.json       ← Persistencia de timestamps de última ejecución             │
+│                                                                                                   │
+│  cron_*.log                        ← Logs de cada pipeline (scheduler, sap, sheets, etc.)       │
+│  cache/excel/                      ← Cache de archivos Excel descargados de Drive               │
+│  exports/drive/                    ← Fallback local de exportaciones a Drive                     │
+│                                                                                                   │
+│  monitor/backend/main.py           ← FastAPI backend (webhooks + WebSocket + API REST). ⚠ 2026-08-03: NO está corriendo; el puerto 8001 está ocupado por /srv/iframes-metabase          │
+│  monitor/database.py               ← SQLite con historial de sync_runs, tableros, queries       │
+│  monitor/run_watcher.py            ← CLI para ejecutar watchers por fuente                      │
+│  monitor/log_watcher.py            ← Parser de logs en tiempo real                              │
+│  monitor/watchers/*.py             ← Watchers específicos (SAP, Sheets, Finanzas, etc.); apuntan al webhook http://192.168.82.15:8001/webhook/etl-status         │
+│  monitor/backend/watchers/*.py     ← Segunda implementación de watchers (backend)               │
+│  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15)     │
+│                                                                                                   │
+│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock con patrón PID-vivo   │
+│  docs/*.md                         ← Documentación del sistema
+│  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 32 (2026-08-03: + transportes_sqlserver)          ║ │
+│  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
+│  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 10. DIAGRAMA DEL SISTEMA DE MONITOREO
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│                        SISTEMA DE MONITOREO (monitor/)                                            │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  ARQUITECTURA:                                                                             │    │
+│  │  //═══  ⚠ ESTADO REAL 2026-08-03 ═══════════════════════════════════════════════════════║    │
+│  │  ║  EL BACKEND DE MONITOREO DEL ETL NO ESTÁ CORRIENDO:                                     ║    │
+│  │  ║  · monitor/backend/main.py (FastAPI :8001) no está iniciado.                           ║    │
+│  │  ║  · El puerto 8001 está O CUPADO por /srv/iframes-metabase (otro servicio).             ║    │
+│  │  ║  · Los watchers apuntan al webhook http://192.168.82.15:8001/webhook/etl-status         ║    │
+│  │  ║    (ver monitor/start_watchers.bat, Server:192.168.83.15) y registran                   ║    │
+│  │  ║    repetidamente "Could not connect to ...8001/webhook/etl-status" → no hay destino.    ║    │
+│  │  ╚══════════════════════════════════════════════════════════════════════════════════════║    │
+│  │                                                                                             │    │
+│  │  cron_*.log ──▶ [log_watcher.py] ──webhook──▶ [FastAPI Backend :8001] ──WebSocket──▶ [Frontend]│
+│  │                                                    │                                         │    │
+│  │                                                    ▼                                         │    │
+│  │                                              [SQLite: sync_history.db]                       │    │
+│  │                                              ├── sync_run (fuente, start, end, status)       │    │
+│  │                                              ├── tablero_run (sync_run_id, name, status)     │    │
+│  │                                              └── query_run (tablero_run_id, query, rows)     │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  EJECUCIÓN: python monitor/run_watcher.py --fuente sap --log-file cron_sap.log            │    │
+│  │                                                                                             │    │
+│  │  Watcher lee el log en tiempo real (tail -f) y detecta eventos via regex:                   │    │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐   │    │
+│  │  │  Eventos detectados:                                                                  │   │    │
+│  │  │  ├─▶ SYNC_INICIO  ">>> INICIO: 2026-07-02 10:00"                                     │   │    │
+│  │  │  ├─▶ INICIO      ">>> Iniciando proceso para tablero: ventas"                        │   │    │
+│  │  │  ├─▶ TABLA_MAP   "Tabla: INFORME DE VENTAS → informe_de_ventas_motos"               │   │    │
+│  │  │  ├─▶ OK/FIN      "INFORME DE VENTAS: 1,234 filas (27.3s)"                            │   │    │
+│  │  │  └─▶ SYNC_FIN    ">>> FIN: 2026-07-02 10:14 | Duracion: 14m 23s"                    │   │    │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘   │    │
+│  │                                                                                             │    │
+│  │  POST /webhook/etl-status → payload JSON:                                                   │    │
+│  │  {                                                                                          │    │
+│  │    "tablero": "ventas",                                                                      │    │
+│  │    "estado": "INICIO" | "EXTRAYENDO_SAP" | "CARGANDO_PG" | "FIN_EXITO" | "ERROR",           │    │
+│  │    "timestamp": "2026-07-02T10:00:00",                                                       │    │
+│  │    "fuente": "sap",                                                                          │    │
+│  │    "query": "...", "tabla": "...", "total_rows": 1234, "duration_seconds": 27.3             │    │
+│  │  }                                                                                          │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  API ENDPOINTS (FastAPI en puerto 8001):                                                    │    │
+│  │  ├─▶ POST /webhook/etl-status         ← Recibe eventos de los watchers                     │    │
+│  │  ├─▶ GET  /api/health                  ← Health check + WS connections count               │    │
+│  │  ├─▶ GET  /api/history?limit=20&fuente=sap ← Historial de sincronizaciones                │    │
+│  │  ├─▶ GET  /api/history/{run_id}        ← Detalle de una sincronización                    │    │
+│  │  └─▶ WS   /ws                           ← WebSocket para frontend en tiempo real           │    │
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  TIMEOUT POR PIPELINE EN SCHEDULER (fix P3 2026-07-31):                                   │    │
+│  │  ├─▶ run_shell() → Popen con start_new_session=True (grupo propio de procesos)            │    │
+│  │  ├─▶ proc.wait(timeout=task.get("timeout", DEFAULT_TASK_TIMEOUT=3600s))                    │    │
+│  │  ├─▶ sap_full tiene "timeout": 7200 (único que tarda ~20 min reales; el resto 5-80s)      │    │
+│  │  ├─▶ Ante timeout → killpg(SIGTERM al grupo) → espera 10s → killpg(SIGKILL)                │    │
+│  │  └─▶ Devuelve proc.returncode (int); ya no bloquea al scheduler indefinidamente           │    │
+│  │                                                                                             │    │
+│  │  LOG DEL SCHEDULER (cron_scheduler.log):                                                   │    │
+│  │  └─▶ log() escribe UNA sola vez (f.write); print() solo si stdout es TTY (manual).         │    │
+│  │       Antes duplicaba cada línea (print redirigido por cron + f.write).                    │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
+## 11. LEYENDA DE SÍMBOLOS
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│  ┌───┐  Inicio/Fin del flujo                                                                      │
+│  ──▶  Dirección del flujo                                                                         │
+│  ├─▶  Decisión/Condición (rama)                                                                  │
+│  │    Continuación vertical del flujo                                                             │
+│  └─▶  Acción/Proceso                                                                             │
+│  ┌─┐  Bloque de código/función                                                                   │
+│  │ │  Datos/Archivo                                                                              │
+│  ╔═╗  Nota importante o advertencia                                                               │
+│  ...  (omisión de pasos intermedios)                                                              │
+│                                                                                                   │
+│  Convención de nombres:                                                                           │
+│  ├─▶ ¿Pregunta? → Condición booleana                                                             │
+│  │     ├─▶ SÍ → rama verdadera                                                                   │
+│  │     └─▶ NO → rama falsa                                                                       │
+│  └─▶ Acción → Ejecución de función/método                                                        │
+│                                                                                                   │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```

@@ -1,0 +1,94 @@
+{
+  "use_checkpoint": true,
+  "google_sheets": [
+    {
+      "document_id": "1P9NTdEREjhLh6TrpzxTcpkotUeky7J8G"
+    }
+  ],
+  "queries": [
+    {
+      "query": "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL.",
+      "table_name": "ReportedeGestinVentasConsolidadoVBAULERASYPUBL",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "Informe de Auditoria de Stocks",
+      "table_name": "Informe_de_Auditoria_de_Stocks"
+    },
+    {
+      "query": "Informe Ofertas de Venta_Reporte x Línea (Todas las UN - Sin Filtros)",
+      "table_name": "Informe Ofertas de Venta_Reporte ",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "PENDIENTES DE ENTREGA",
+      "table_name": "pendientesdeentrega"
+    },
+    {
+      "query": "Informe Órdenes de Venta_Reporte x Línea (Todas las UN - Sin Filtros)",
+      "table_name": "InformerdenesdeVenta_ReportexLneaTodaslasUNSinFiltros",
+      "incremental": {
+        "lookback_days": 1,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "Query para Base de Datos / Gastos Fijos",
+      "table_name": "QueryparaBasedeDatosGastosFijos",
+      "incremental": {
+        "lookback_days": 3,
+        "date_column": "TaxDate"
+      }
+    },
+    {
+      "query": "Trazabilidad Entregas / FC - Motos",
+      "table_name": "TrazabilidadEntregasFCMotos",
+      "incremental": {
+        "lookback_days": 1,
+        "date_column": "Fecha Entrega"
+      }
+    }
+  ],
+  "sqlserver_queries": [
+    {
+      "query": "Stock Actual",
+      "sql": "SELECT * FROM inventario WHERE fecha = CAST(GETDATE() AS DATE)",
+      "table_name": "stock_actual"
+    }
+  ],
+  "depc_queries": [
+    {
+      "query": "Pedidos",
+      "table_name": "Pedidos",
+      "incremental": {"lookback_days": 1}
+    }
+  ],
+  "siomaa_queries": [
+    {
+      "query": "Ofertas Vs Objetivos Mensuales",
+      "table_name": "ofertasvsobjetivos",
+      "source_table": "Informe Ofertas de Venta_Reporte ",
+      "source_db": "contables"
+    },
+    {
+      "query": "Ofertas Vs Objetivos Mensuales MAGNY",
+      "table_name": "ofertasvsobjetivosMagny",
+      "source_table": "Informe Ofertas de Venta_Reporte ",
+      "source_db": "contables",
+      "transform_fn": "build_ofertasvsobjetivosMagny"
+    },
+    {
+      "query": "Ofertas Vs Objetivos Consolidados",
+      "table_name": "ofertasvsobjetivosConsolidados",
+      "source_table": "ofertasvsobjetivos",
+      "source_db": "contables",
+      "transform_fn": "build_ofertasvsobjetivosConsolidado"
+    }
+  ]
+}

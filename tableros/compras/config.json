@@ -1,0 +1,14 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Promedio días Circuito Compras",
+      "table_name": "Promedio_dias_Circuito_Compras"
+    },
+    {
+      "query": "Promedio días Circuito Compras - SOLPED",
+      "table_name": "Promedio_dias_Circuito_Compras-SOLPED"
+    }
+
+  ]
+}

@@ -1,0 +1,462 @@
+#!/usr/bin/env python3
+import os
+import sys
+import time
+import json
+import signal
+import subprocess
+import pathlib
+from datetime import datetime
+
+BASE_DIR = "/srv/etl"
+VENV_PYTHON = os.path.join(BASE_DIR, ".venv", "bin", "python")
+LOCK_DIR = pathlib.Path(os.path.join(BASE_DIR, ".locks"))
+LOCK_FILE = LOCK_DIR / "etl_scheduler.lock"
+STATE_FILE = LOCK_DIR / "scheduler_state.json"
+LOCK_EXPIRATION_MINUTES = 60
+
+REST_SECONDS = 30
+DRY_RUN = "--dry-run" in sys.argv
+# Timeout por pipeline: evita que un main.py colgado bloquee el scheduler
+# indefinidamente (caso crediticios, 8 días colgado). Se matará el grupo de
+# procesos del pipeline si excede este límite.
+DEFAULT_TASK_TIMEOUT = 3600  # 1 hora
+
+SCHEDULE = [
+    {
+        "name": "contables_inc",
+        "interval": 300,
+        "priority": 1,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_inc.log"),
+    },
+    {
+        "name": "sheets",
+        "interval": 1800,
+        "priority": 2,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "sheets"],
+        "log": os.path.join(BASE_DIR, "cron_sheets.log"),
+    },
+    {
+        "name": "contables_siomaa",
+        "interval": 600,
+        "priority": 2,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "siomaa"],
+        "log": os.path.join(BASE_DIR, "cron_siomaa.log"),
+    },
+    {
+        "name": "stockmotos",
+        "interval": 600,
+        "priority": 2,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "stockmotos_runner.py")],
+        "log": os.path.join(BASE_DIR, "cron_stockmotos.log"),
+    },
+    {
+        "name": "asignaciones_magny",
+        "interval": 600,
+        "priority": 2,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "asignaciones_magny_runner.py")],
+        "log": os.path.join(BASE_DIR, "cron_asignaciones_magny.log"),
+    },
+    {
+        "name": "crediticios",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "crediticios"],
+        "log": os.path.join(BASE_DIR, "cron_crediticios.log"),
+    },
+    {
+        "name": "ventas_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "ventas", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_ventas.log"),
+    },
+    {
+        "name": "transportes_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "transportes", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_transportes.log"),
+    },
+    {
+        "name": "transportes_sqlserver",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "transportes", "sqlserver"],
+        "log": os.path.join(BASE_DIR, "cron_transportes_sqlserver.log"),
+    },
+    {
+        "name": "transportes_sqlite",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "transportes", "sqlite"],
+        "log": os.path.join(BASE_DIR, "cron_transportes_sqlite.log"),
+    },
+    {
+        "name": "calidad_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "calidad", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_calidad.log"),
+    },
+    {
+        "name": "vendedores_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "vendedores", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_vendedores.log"),
+    },
+    {
+        "name": "unificacion_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "unificacion", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_unificacion.log"),
+    },
+    {
+        "name": "series_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "series_retenidas_y_en_proceso", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_series.log"),
+    },
+    {
+        "name": "repuestos_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "repuestos", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_repuestos.log"),
+    },
+    {
+        "name": "compras_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "compras", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_compras.log"),
+    },
+    {
+        "name": "sap_full",
+        "interval": 28800,
+        "priority": 4,
+        "timeout": 7200,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "sap"],
+        "log": os.path.join(BASE_DIR, "cron_sap.log"),
+    },
+    {
+        "name": "siomaa",
+        "interval": 86400,
+        "priority": 5,
+        "window": {"start": 0, "end": 6},
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "siomaa"],
+        "log": os.path.join(BASE_DIR, "cron_siomal.log"),
+    },
+    {
+        "name": "carros",
+        "interval": 14400,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "carros", "depc"],
+        "log": os.path.join(BASE_DIR, "cron_carros.log"),
+    },
+    {
+        "name": "contables_depc",
+        "interval": 14400,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "depc"],
+        "log": os.path.join(BASE_DIR, "cron_contables_depc.log"),
+    },
+    {
+        "name": "transporteplanta",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "transporteplanta"],
+        "log": os.path.join(BASE_DIR, "cron_transporteplanta.log"),
+    },
+    {
+        "name": "gestioncompras",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "gestioncompras"],
+        "log": os.path.join(BASE_DIR, "cron_gestioncompras.log"),
+    },
+    {
+        "name": "asignaciones",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "asignaciones"],
+        "log": os.path.join(BASE_DIR, "cron_asignaciones.log"),
+    },
+    {
+        "name": "biciscargapedidos_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "biciscargapedidos"],
+        "log": os.path.join(BASE_DIR, "cron_biciscargapedidos.log"),
+    },
+    {
+        "name": "bicicletas_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "bicicletas", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_bicicletas.log"),
+    },
+    {
+        "name": "lys_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "lys", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_lys.log"),
+    },
+    {
+        "name": "tiers_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "tiers", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_tiers.log"),
+    },
+    {
+        "name": "vinnes_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "vinnes", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_vinnes.log"),
+    },
+    {
+        "name": "siomaavs_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "siomaavs", "siomaa", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_siomaavs.log"),
+    },
+    {
+        "name": "finanzas_sheets",
+        "interval": 1800,
+        "priority": 2,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "finanzas", "sheets"],
+        "log": os.path.join(BASE_DIR, "cron_finanzas.log"),
+    },
+    {
+        "name": "javi_benelli",
+        "interval": 86400,
+        "priority": 3,
+        "window": {"start": 5, "end": 6},
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "javi", "cifs", "benelli"],
+        "log": os.path.join(BASE_DIR, "cron_javi.log"),
+    },
+    {
+        "name": "javi_motomel",
+        "interval": 86400,
+        "priority": 3,
+        "window": {"start": 5, "end": 6},
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "javi", "cifs", "motomel"],
+        "log": os.path.join(BASE_DIR, "cron_javi.log"),
+    },
+    {
+        "name": "javi_suzuki",
+        "interval": 86400,
+        "priority": 3,
+        "window": {"start": 5, "end": 6},
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "javi", "cifs", "suzuki"],
+        "log": os.path.join(BASE_DIR, "cron_javi.log"),
+    },
+    {
+        "name": "javi_morbidelli",
+        "interval": 86400,
+        "priority": 3,
+        "window": {"start": 6, "end": 7},
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "javi", "cifs", "morbidelli"],
+        "log": os.path.join(BASE_DIR, "cron_javi.log"),
+    },
+]
+
+SCHEDULE_LOG = os.path.join(BASE_DIR, "cron_scheduler.log")
+
+
+def load_state():
+    if STATE_FILE.exists():
+        try:
+            data = json.loads(STATE_FILE.read_text())
+            return {p["name"]: data.get(p["name"], 0.0) for p in SCHEDULE}
+        except (json.JSONDecodeError, ValueError):
+            pass
+    return {p["name"]: 0.0 for p in SCHEDULE}
+
+
+def save_state(state):
+    LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    STATE_FILE.write_text(json.dumps(state, indent=2))
+
+
+def check_lock():
+    if DRY_RUN:
+        return True
+    LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    if LOCK_FILE.exists():
+        content = LOCK_FILE.read_text().strip()
+        if "|" in content:
+            pid, ts_str = content.split("|")
+            try:
+                lock_time = datetime.fromisoformat(ts_str)
+                pid = int(pid)
+            except ValueError:
+                LOCK_FILE.unlink(missing_ok=True)
+                return True
+            # ¿El proceso que tomó el lock sigue vivo? Si sí, bloquear SIEMPRE,
+            # aunque el lock tenga más de LOCK_EXPIRATION_MINUTES. Expirar por
+            # edad con el PID vivo era la causa de schedulers paralelos que
+            # re-ejecutaban el mismo pipeline colgado.
+            try:
+                os.kill(pid, 0)
+                print(f"[LOCK] Otro scheduler ejecutandose (PID {pid}). Saliendo.")
+                return False
+            except OSError:
+                pass  # PID muerto -> lock stale, se puede tomar
+            elapsed = (datetime.now() - lock_time).total_seconds() / 60
+            if elapsed > LOCK_EXPIRATION_MINUTES:
+                print(f"[LOCK] Lock stale (PID {pid} muerto, {elapsed:.0f}min), eliminando...")
+            LOCK_FILE.unlink(missing_ok=True)
+            return True
+    return True
+
+
+def acquire_lock():
+    if DRY_RUN:
+        return
+    LOCK_FILE.write_text(f"{os.getpid()}|{datetime.now().isoformat()}")
+
+
+def release_lock():
+    if DRY_RUN:
+        return
+    LOCK_FILE.unlink(missing_ok=True)
+
+
+def in_window(window):
+    if not window:
+        return True
+    h = datetime.now().hour
+    start = window["start"]
+    end = window["end"]
+    if start <= end:
+        return start <= h < end
+    else:
+        return h >= start or h < end
+
+
+def log(msg):
+    ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    line = f"[{ts}] {msg}"
+    # Bajo cron el stdout ya se redirige a SCHEDULE_LOG; si además escribimos
+    # el archivo explícitamente, cada línea se duplica. Solo imprimir en TTY
+    # (ejecución manual) y guardar SIEMPRE por f.write.
+    if sys.stdout.isatty():
+        print(line, flush=True)
+    try:
+        with open(SCHEDULE_LOG, "a") as f:
+            f.write(line + "\n")
+    except Exception:
+        pass
+
+
+def run_shell(cmd, logfile, timeout=DEFAULT_TASK_TIMEOUT):
+    if DRY_RUN:
+        log(f"  [DRY-RUN] {' '.join(cmd)} >> {logfile}")
+        return
+    with open(logfile, "a") as f:
+        f.write(f"\n{'='*60}\n")
+        f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] INICIO\n")
+        f.write(f"{'='*60}\n")
+        f.flush()
+        # start_new_session: el pipeline corre en su propio grupo de procesos
+        # para poder matarlo completo (con sus hijos) ante un timeout.
+        proc = subprocess.Popen(
+            cmd, stdout=f, stderr=subprocess.STDOUT, start_new_session=True
+        )
+        try:
+            proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            pgid = os.getpgid(proc.pid)
+            log(f"⚠ TIMEOUT {timeout}s en {' '.join(cmd)} → SIGTERM al grupo {pgid}")
+            f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] TIMEOUT {timeout}s\n")
+            f.flush()
+            try:
+                os.killpg(pgid, signal.SIGTERM)
+            except (ProcessLookupError, PermissionError):
+                pass
+            try:
+                proc.wait(timeout=10)
+            except subprocess.TimeoutExpired:
+                log(f"⚠ SIGTERM ignorado → SIGKILL al grupo {pgid}")
+                try:
+                    os.killpg(pgid, signal.SIGKILL)
+                except (ProcessLookupError, PermissionError):
+                    pass
+                proc.wait()
+        result = proc.returncode
+        f.write(f"{'='*60}\n")
+        f.write(f"[{datetime.now().strftime('%Y-%m-%d %H:%M:%S')}] FIN (exit={result})\n")
+        f.write(f"{'='*60}\n")
+    return result
+
+
+def main():
+    if not check_lock():
+        sys.exit(0)
+    acquire_lock()
+
+    def cleanup(signum=None, frame=None):
+        release_lock()
+        sys.exit(0)
+
+    signal.signal(signal.SIGTERM, cleanup)
+    signal.signal(signal.SIGINT, cleanup)
+
+    try:
+        last_run = load_state()
+        now = time.time()
+
+        due = []
+        skipped = []
+        for p in SCHEDULE:
+            last = last_run.get(p["name"], 0.0)
+            if last == 0.0 or (now - last) >= p["interval"]:
+                if not in_window(p.get("window")):
+                    skipped.append(p["name"])
+                else:
+                    due.append(p)
+
+        if not due:
+            msg = "Nada pendiente"
+            if skipped:
+                msg += f" (+{len(skipped)} fuera de ventana: {', '.join(skipped)})"
+            log(msg)
+            return
+
+        due.sort(key=lambda x: x["priority"])
+        task = due[0]
+
+        logfile_name = os.path.basename(task["log"])
+        if last_run.get(task["name"], 0.0) != 0.0:
+            elapsed = now - last_run[task["name"]]
+            log(f"→ {task['name']} (cada {task['interval']}s → {logfile_name}) (pasaron {elapsed:.0f}s)")
+        else:
+            log(f"→ {task['name']} (cada {task['interval']}s → {logfile_name}) (primera ejecucion)")
+
+        run_shell(task["cmd"], task["log"], timeout=task.get("timeout", DEFAULT_TASK_TIMEOUT))
+
+        # En dry-run no se actualiza estado ni se duerme: no se debe marcar
+        # un pipeline como corrido si no se ejecutó nada.
+        if not DRY_RUN:
+            last_run[task["name"]] = time.time()
+            save_state(last_run)
+
+        log(f"✓ {task['name']} | REST {REST_SECONDS}s")
+        if not DRY_RUN:
+            time.sleep(REST_SECONDS)
+
+    finally:
+        release_lock()
+
+
+if __name__ == "__main__":
+    main()

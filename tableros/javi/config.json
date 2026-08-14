@@ -1,0 +1,37 @@
+{
+  "use_checkpoint": true,
+  "cifs_queries": [
+    {
+      "query": "VINES Benelli entre fechas TEST",
+      "table_name": "vines_benelli",
+      "cifs_share": "//10.1.1.226/benelli",
+      "output_file": "VINES.txt",
+      "columns": ["DistNumber", "MODELO", "U_N_MOTOR"],
+      "separator": "|"
+    },
+    {
+      "query": "VINES Morbidelli entre fechas TEST",
+      "table_name": "vines_morbidelli",
+      "cifs_share": "//10.1.1.226/benelli",
+      "output_file": "VINES.txt",
+      "columns": ["DistNumber", "MODELO", "U_N_MOTOR"],
+      "separator": "|"
+    },
+    {
+      "query": "VINES Motomel entre fechas TEST",
+      "table_name": "vines_motomel",
+      "cifs_share": "//10.1.1.226/motomel",
+      "output_file": "VINES.txt",
+      "columns": ["DistNumber", "MODELO", "U_N_MOTOR"],
+      "separator": "|"
+    },
+    {
+      "query": "VINES Suzuki entre fechas TEST",
+      "table_name": "vines_suzuki",
+      "cifs_share": "//10.1.1.226/suzuki",
+      "output_file": "VINES.txt",
+      "columns": ["DistNumber", "MODELO", "U_N_MOTOR"],
+      "separator": "|"
+    }
+  ]
+}

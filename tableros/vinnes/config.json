@@ -1,0 +1,13 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Detalle de VINES Entregados",
+      "table_name": "detalle_de_vines_entregados",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "dlvryDate"
+      }
+    }
+  ]
+}

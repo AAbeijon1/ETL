@@ -1,0 +1,338 @@
+import gc
+import time
+import logging
+import pandas as pd
+from datetime import datetime
+from sqlalchemy import inspect, text
+from lib.etl_shared import EMPRESAS, clean_name, _format_elapsed, load_local_transformer
+from lib.etl_pg import psql_insert_copy, sync_database_tables
+from lib.sap_conn import get_query_from_manager, execute_query_to_df_chunks, get_all_columns, get_incremental_dates
+from lib.transformer import transform_global
+from lib.etl_drive_export import upload_to_drive, upload_json_to_drive
+from lib.gsheet_write import upload_dataframe_to_gsheet
+from lib.gsheet_conn import discover_all_hojas_from_spreadsheet
+from lib.etl_logger import (
+    log_query_start, log_table_mapping, log_table_prepared, log_table_dropped,
+    log_source_progress, log_query_ok, log_query_skip, log_query_error,
+    log_info, log_export_start, log_export_ok, log_incremental
+)
+
+logging.basicConfig(level=logging.INFO)
+logger = logging.getLogger(__name__)
+
+
+def process_sap_tablero(engine, config, tablero_name, query_filter=None, incremental_mode=False):
+    queries = config.get("queries", [])
+    siomaa_queries = config.get("siomaa_queries", [])
+    sqlite_queries = config.get("sqlite_queries", [])
+    google_sheets = config.get("google_sheets", [])
+
+    if incremental_mode:
+        log_info("[INCREMENTAL] Activado - usando fechas reducidas")
+
+    expected_tables = []
+    total_queries = 0
+    total_rows = 0
+    errors = []
+    sincro_tables = []
+    for q in queries:
+        if isinstance(q, dict) and q.get("query", "").strip().lower() == "sincro_date":
+            sincro_tables.append(q.get("table_name", "sincro_date"))
+
+    try:
+        for q in queries:
+            if isinstance(q, dict):
+                if "query" in q:
+                    expected_tables.append(q.get("table_name", clean_name(q["query"])))
+            else:
+                expected_tables.append(clean_name(q))
+
+        for sq in siomaa_queries:
+            if isinstance(sq, dict):
+                expected_tables.append(sq.get("table_name", clean_name(sq["query"])))
+            else:
+                expected_tables.append(clean_name(sq))
+
+        for sqlite_q in sqlite_queries:
+            if isinstance(sqlite_q, dict):
+                table_name = sqlite_q.get("table_name")
+                if table_name:
+                    expected_tables.append(table_name)
+
+        for ssq in config.get("sqlserver_queries", []):
+            if isinstance(ssq, dict):
+                expected_tables.append(ssq.get("table_name", clean_name(ssq.get("query", ""))))
+            else:
+                expected_tables.append(clean_name(ssq))
+
+        for dq in config.get("depc_queries", []):
+            if isinstance(dq, dict):
+                expected_tables.append(dq.get("table_name", clean_name(dq.get("query", ""))))
+            else:
+                expected_tables.append(clean_name(dq))
+
+        for cq in config.get("cifs_queries", []):
+            if isinstance(cq, dict):
+                expected_tables.append(cq.get("table_name", clean_name(cq.get("query", ""))))
+            else:
+                expected_tables.append(clean_name(cq))
+
+        for gs in google_sheets:
+            doc_id = gs.get("document_id")
+            if doc_id:
+                try:
+                    hojas = discover_all_hojas_from_spreadsheet(doc_id)
+                    for hoja in hojas:
+                        table_name = clean_name(hoja['tabla'], preserve_case=True)
+                        if table_name and table_name not in expected_tables:
+                            expected_tables.append(table_name)
+                            log_info(f"[GS] Agregada tabla esperada: {table_name}")
+                except Exception as e:
+                    log_info(f"[GS] Error descubriendo hojas: {e}")
+
+        if not queries and not siomaa_queries and not sqlite_queries:
+            return {'queries': 0, 'rows': 0, 'elapsed': '0s', 'errors': []}
+
+        if expected_tables and not google_sheets:
+            log_info("Sincronizando base de datos (limpiando tablas no deseadas)...")
+            sync_database_tables(engine, expected_tables)
+        elif expected_tables and google_sheets:
+            log_info("Nota: Google Sheets detectado, no se eliminan tablas de GS")
+
+        local_transform = load_local_transformer(tablero_name)
+
+        for q in queries:
+            if isinstance(q, dict) and "querygsheet_sap" in q:
+                query_name = q["querygsheet_sap"]
+                folder_id = q["gsheet"]
+                file_name = q.get("file_name", clean_name(query_name))
+                if query_filter and query_filter.lower() not in query_name.lower():
+                    continue
+                log_export_start("GSHEET", query_name)
+                df_full = []
+                for empresa in EMPRESAS:
+                    query_sql = get_query_from_manager(empresa, query_name)
+                    if not query_sql: continue
+                    empresa_total = 0
+                    for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):
+                        if df_chunk is not None and not df_chunk.empty:
+                            df_chunk['CompanyDB'] = empresa
+                            df_chunk = transform_global(df_chunk, empresa)
+                            if local_transform:
+                                df_chunk = local_transform(df_chunk)
+                            df_full.append(df_chunk)
+                            empresa_total += len(df_chunk)
+                    log_source_progress(empresa, empresa_total)
+                if df_full:
+                    for i, df in enumerate(df_full):
+                        df.columns = df.columns.str.upper()
+                        df_full[i] = df.loc[:, ~df.columns.duplicated()]
+                    reference_cols = list(df_full[0].columns)
+                    all_cols_set = set()
+                    for df in df_full:
+                        all_cols_set.update(df.columns)
+                    all_cols = []
+                    for c in reference_cols:
+                        if c in all_cols_set:
+                            all_cols.append(c)
+                    for df in df_full:
+                        for c in df.columns:
+                            if c not in all_cols:
+                                all_cols.append(c)
+                    for i, df in enumerate(df_full):
+                        df_full[i] = df.reindex(columns=all_cols)
+                    final_df = pd.concat(df_full, ignore_index=True)
+                    if upload_dataframe_to_gsheet(final_df, folder_id, file_name):
+                        total_queries += 1
+                        total_rows += len(final_df)
+                        log_export_ok("GSHEET", file_name, len(final_df))
+                    if q.get("save_json"):
+                        if upload_json_to_drive(final_df, folder_id, file_name):
+                            log_export_ok("DRIVE JSON", file_name, len(final_df))
+                    del final_df
+                    del df_full
+                    gc.collect()
+                continue
+
+            if isinstance(q, dict) and "queryexcel_sap" in q:
+                query_name = q["queryexcel_sap"]
+                folder_id = q["excel"]
+                file_name = q.get("file_name", clean_name(query_name))
+                if query_filter and query_filter.lower() not in query_name.lower():
+                    continue
+                log_export_start("EXCEL", query_name)
+                df_full = []
+                for empresa in EMPRESAS:
+                    query_sql = get_query_from_manager(empresa, query_name)
+                    if not query_sql: continue
+                    empresa_total = 0
+                    for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):
+                        if df_chunk is not None and not df_chunk.empty:
+                            df_chunk['CompanyDB'] = empresa
+                            df_chunk = transform_global(df_chunk, empresa)
+                            if local_transform:
+                                df_chunk = local_transform(df_chunk)
+                            df_full.append(df_chunk)
+                            empresa_total += len(df_chunk)
+                    log_source_progress(empresa, empresa_total)
+                if df_full:
+                    for i, df in enumerate(df_full):
+                        df.columns = df.columns.str.upper()
+                        df_full[i] = df.loc[:, ~df.columns.duplicated()]
+                    reference_cols = list(df_full[0].columns)
+                    all_cols_set = set()
+                    for df in df_full:
+                        all_cols_set.update(df.columns)
+                    all_cols = []
+                    for c in reference_cols:
+                        if c in all_cols_set:
+                            all_cols.append(c)
+                    for df in df_full:
+                        for c in df.columns:
+                            if c not in all_cols:
+                                all_cols.append(c)
+                    for i, df in enumerate(df_full):
+                        df_full[i] = df.reindex(columns=all_cols)
+                    final_df = pd.concat(df_full, ignore_index=True)
+                    if upload_to_drive(final_df, folder_id, file_name):
+                        total_queries += 1
+                        total_rows += len(final_df)
+                    del final_df
+                    del df_full
+                    gc.collect()
+                continue
+
+            if isinstance(q, dict) and q.get("query", "").strip().lower() == "sincro_date":
+                log_info(f"[SINCRO_DATE] tabla especial '{q.get('table_name', 'sincro_date')}' -> se escribe al final")
+                continue
+
+            query_name = q["query"] if isinstance(q, dict) else q
+            table_name = q.get("table_name", clean_name(query_name)) if isinstance(q, dict) else clean_name(query_name)
+
+            if query_filter and query_filter.lower() not in query_name.lower():
+                log_query_skip(query_name, f"no coincide con filtro '{query_filter}'")
+                continue
+
+            log_query_start(query_name, "SAP")
+            log_table_mapping(query_name, table_name)
+            query_start = time.time()
+
+            if incremental_mode and not isinstance(q, dict):
+                log_query_skip(query_name, "no tiene configuraci\u00f3n incremental")
+                continue
+            if incremental_mode and isinstance(q, dict) and "incremental" not in q:
+                log_query_skip(query_name, "no tiene configuraci\u00f3n incremental")
+                continue
+
+            all_cols = {"CompanyDB"}
+            for empresa in EMPRESAS:
+                cols = get_all_columns(empresa, query_name)
+                if cols:
+                    all_cols.update(cols)
+
+            if len(all_cols) <= 1:
+                log_info(f"No se encontraron columnas para {query_name}.")
+                continue
+
+            if incremental_mode:
+                log_info("[INCREMENTAL] Usando append a tabla existente")
+                inspector = inspect(engine)
+                if not inspector.has_table(table_name):
+                    empty_df = pd.DataFrame(columns=list(all_cols))
+                    empty_df.to_sql(table_name, engine, if_exists='replace', index=False)
+                    log_table_prepared(table_name, len(all_cols))
+            else:
+                inspector = inspect(engine)
+                if inspector.has_table(table_name):
+                    with engine.begin() as conn:
+                        conn.execute(text(f'DROP TABLE IF EXISTS "{table_name}" CASCADE'))
+                        conn.execute(text(f'DROP TYPE IF EXISTS "{table_name}" CASCADE'))
+                    log_table_dropped(table_name)
+                empty_df = pd.DataFrame(columns=list(all_cols))
+                empty_df.to_sql(table_name, engine, if_exists='replace', index=False)
+                log_table_prepared(table_name, len(all_cols))
+
+            has_data = False
+            empresa_rows = {}
+            try:
+                inc_start_date = None
+                inc_end_date = None
+                dedup_col = None
+                dedup_start = None
+                dedup_end = None
+
+                if incremental_mode and isinstance(q, dict) and "incremental" in q:
+                    inc_conf = q["incremental"]
+                    lookback = inc_conf.get("lookback_days", 1)
+                    inc_start_date, inc_end_date = get_incremental_dates(lookback)
+                    dedup_col = inc_conf.get("date_column")
+                    if dedup_col:
+                        dedup_start = f"{inc_start_date[:4]}-{inc_start_date[4:6]}-{inc_start_date[6:]}"
+                        dedup_end   = f"{inc_end_date[:4]}-{inc_end_date[4:6]}-{inc_end_date[6:]}"
+
+                with engine.begin() as connection:
+                    if dedup_col:
+                        rows_deleted = connection.execute(text(
+                            f'DELETE FROM "{table_name}" WHERE "{dedup_col}" BETWEEN :s AND :e'
+                        ), {"s": dedup_start, "e": dedup_end}).rowcount
+                        log_info(f"[DEDUP] Limpiadas {rows_deleted} filas entre {dedup_start} y {dedup_end}")
+
+                    for empresa in EMPRESAS:
+                        query_sql = get_query_from_manager(empresa, query_name)
+                        if not query_sql:
+                            continue
+
+                        empresa_total = 0
+                        for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000, start_date=inc_start_date, end_date=inc_end_date):
+                            if df_chunk is not None and not df_chunk.empty:
+                                has_data = True
+                                df_chunk['CompanyDB'] = empresa
+                                df_chunk = transform_global(df_chunk, empresa)
+                                if local_transform:
+                                    df_chunk = local_transform(df_chunk)
+                                df_chunk = df_chunk.loc[:, ~df_chunk.columns.duplicated()]
+                                df_chunk = df_chunk.reindex(columns=list(all_cols))
+                                df_chunk.to_sql(table_name, con=connection, if_exists='append', index=False,
+                                                method=psql_insert_copy, chunksize=5000)
+                                empresa_total += len(df_chunk)
+                                del df_chunk
+                                gc.collect()
+
+                        suffix = f"(incremental: {inc_start_date} a {inc_end_date})" if incremental_mode and isinstance(q, dict) and "incremental" in q else ""
+                        log_source_progress(empresa, empresa_total, suffix)
+                        if empresa_total > 0:
+                            empresa_rows[empresa] = empresa_total
+                        time.sleep(0.5)
+            except Exception as e:
+                logger.error(f"[ERROR] Fallo carga transaccional para {table_name}: {e}")
+                raise
+
+            if empresa_rows:
+                total = sum(empresa_rows.values())
+                elapsed = time.time() - query_start
+                log_query_ok(query_name, total, _format_elapsed(elapsed))
+                total_queries += 1
+                total_rows += total
+            elif has_data:
+                elapsed = time.time() - query_start
+                log_info(f"{query_name} ({_format_elapsed(elapsed)})")
+                total_queries += 1
+            else:
+                elapsed = time.time() - query_start
+                log_query_ok(query_name, 0, _format_elapsed(elapsed))
+
+            time.sleep(1.5)
+
+    finally:
+        if sincro_tables:
+            for tname in dict.fromkeys(sincro_tables):
+                try:
+                    with engine.begin() as conn:
+                        conn.execute(text(f'CREATE TABLE IF NOT EXISTS "{tname}" ("sincro_date" TIMESTAMP)'))
+                        conn.execute(text(f'DELETE FROM "{tname}"'))
+                        conn.execute(text(f'INSERT INTO "{tname}" ("sincro_date") VALUES (CURRENT_TIMESTAMP)'))
+                    log_info(f"[SINCRO_DATE] '{tname}' actualizada")
+                except Exception as e:
+                    log_info(f"[SINCRO_DATE] Error escribiendo '{tname}': {e}")
+    gc.collect()
+    return {'queries': total_queries, 'rows': total_rows, 'errors': errors}

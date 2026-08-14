@@ -1,0 +1,9 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Qy Asignaciones (OV + Ofertas)",
+      "table_name": "qy_asignaciones_ov_ofertas"
+    }
+  ]
+}

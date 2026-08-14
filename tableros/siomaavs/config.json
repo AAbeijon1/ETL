@@ -1,0 +1,14 @@
+{
+  "use_checkpoint": true,
+  "siomaa_queries": [
+    {
+      "query": "PATENTAMIENTOS_VINNES_ENRIQUECIDA",
+      "table_name": "PATENTAMIENTOS_VINNES_ENRIQUECIDA",
+      "source_table": "patentamientos",
+      "source_db": "siomaa",
+      "incremental": {
+        "lookback_days": 3
+      }
+    }
+  ]
+}

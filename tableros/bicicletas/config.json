@@ -1,0 +1,46 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Ultimo Costo/Precios Bicicletas",
+      "table_name": "ultimo_costo_precios_bicicletas"
+    },
+    {
+      "query": "B2B: Stock Comprometido - Cantidades en Ofertas",
+      "table_name": "b2b_stock_comprometido_cantidades_en_ofertas"
+    },
+    {
+      "query": "Informe de Facturación - UN Bicicletas",
+      "table_name": "informe_de_facturaci_n_un_bicicletas",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "TaxDate"
+      }
+    },
+    {
+      "query": "BICICLETAS_INFORME DE FACTURACION",
+      "table_name": "Facturacionbicicletas"
+    },
+    {
+      "query": "BICICLETAS_INFORME DE VENTAS",
+      "table_name": "Ventasbicicletas"
+    },
+    {
+      "query": "Specs Bicis",
+      "table_name": "Specs Bicis"
+    },
+
+    {
+      "query": "QY Stock UN Bicicletas",
+      "table_name": "StockUN"
+    },
+    {
+      "query": "PENDIENTES DE ENTREGA UN BICICLETAS",
+      "table_name": "PendientesEntrega"
+    },
+    {
+      "query": "STOCK x Almacén UN Bicicletas",
+      "table_name": "StockAlmacen"
+    }
+  ]
+}

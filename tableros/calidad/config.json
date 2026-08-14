@@ -1,0 +1,25 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Transferencias de motos x serie al almacén 1 (test)",
+      "table_name": "Transferencias_de_motos_x_serie_al_almacen_1",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "Fecha_Transferencia"
+      }
+    },
+    {
+      "query": "Transferencias de motos x serie al almacén 1 (DIARIA)",
+      "table_name": "Transferencias_de_motos_x_serie_al_almacen_1_Diaria"
+    },
+    {
+      "query": "Series retenidas y en proceso planta (test calidad)",
+      "table_name": "Series_retenidas_y_en_proceso_planta"
+    },
+    {
+      "query": "sincro_date",
+      "table_name": "sincro_date"
+    }
+  ]
+}

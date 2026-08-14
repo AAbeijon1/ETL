@@ -1,0 +1,104 @@
+{
+  "use_checkpoint": true,
+  "google_sheets": [
+    {
+      "document_id": "1-96I_iSlI0ZZpBhrGu-5CvhmRgN81HO8T5Y1Wy9Zo1A"
+    }
+  ],
+  "queries": [
+    {
+      "query": "Informe de Remitos generados",
+      "table_name": "INFOREMIGENE",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "Series x Depósito",
+      "table_name": "SERIEXDEPO"
+    },
+    {
+      "query": "Stock x Almacén_Todos los Artículos",
+      "table_name": "StockAlmacen"
+    },
+    {
+      "query": "Listado de Órdendes de Venta (todas las Unidades de Negocio)",
+      "table_name": "OrdenesVenta",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "Detalle de Remitos por fecha con unidad de negocio (test)",
+      "table_name": "RemitosDetalle",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "Fecha Contabilización"
+      }
+    },
+    {
+      "query": "Qy Asignaciones (OV sin Ofertas) - Logística",
+      "table_name": "AsignacionesLogistica_Asignaciones"
+    },
+    {
+      "query": "PENDIENTES DE ENTREGA MOTOS",
+      "table_name": "pendientes_de_entrega_motos"
+    }
+  ],
+  "sqlserver_queries": [
+    {
+      "query": "Documentos_ruteados",
+      "sql": "SELECT * FROM SYNC_PROD.dbo.Documentos_ruteados",
+      "table_name": "DocumentosRuteados"
+    }
+  ],
+  "sqlite_queries": [
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/diashabiles.db",
+      "table": "DiasHabiles",
+      "table_name": "diashabiles_DiasHabiles"
+    },
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/maestroclientes.db",
+      "table": "LogisticaClientes",
+      "table_name": "maestroclientes_LogisticaClientes"
+    },
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/maestromotos.db",
+      "table": "Transportes",
+      "table_name": "maestromotos_Transportes"
+    },
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/objetivos.db",
+      "table": "Objetivos",
+      "table_name": "objetivos_Objetivos"
+    },
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/objetivosTransporte.db",
+      "table": "Objetivos",
+      "table_name": "objetivosTransporte_Objetivos"
+    },
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/objetivosTransporte.db",
+      "table": "Objetivos_old",
+      "table_name": "objetivosTransporte_Objetivos_old"
+    },
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/objetivosTransporteMyM.db",
+      "table": "Objetivos",
+      "table_name": "objetivosTransporteMyM_Objetivos"
+    },
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/tarifario_costos.db",
+      "table": "Costos",
+      "table_name": "tarifario_costos_Costos"
+    },
+    {
+      "query_iframe": "/srv/iframes-metabase/tablas/sqlite/db/tarifario_mapa_de_ciudades.db",
+      "table": "Mapa_de_ciudades",
+      "table_name": "tarifario_mapa_de_ciudades_Mapa_de_ciudades"
+    }
+  ]
+}

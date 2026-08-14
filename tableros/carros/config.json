@@ -1,0 +1,10 @@
+{
+  "use_checkpoint": true,
+  "depc_queries": [
+    {
+      "query": "Pedidos",
+      "table_name": "Pedidos",
+      "incremental": {"lookback_days": 1}
+    }
+  ]
+}

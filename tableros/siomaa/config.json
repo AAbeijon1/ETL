@@ -1,0 +1,13 @@
+{
+  "use_checkpoint": true,
+    "siomaa_queries": [
+        {
+            "query": "Patentamientos",
+            "table_name": "patentamientos",
+            "incremental": {
+                "lookback_days": 3,
+                "date_column": "FECHA"
+            }
+        }
+    ]
+}

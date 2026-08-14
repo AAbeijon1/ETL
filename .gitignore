@@ -1,0 +1,39 @@
+# Secretos / configuración local
+conf/
+monitor/.env
+.env
+.env.*
+!.env.template
+
+# Credenciales Google (service accounts / GSheets)
+**/service_account.json
+**/credentials.json
+**/gsheets.json
+
+# Logs y salidas de runtime
+*.log
+siomaa_full*.log
+
+# Estado y locks
+.locks/
+cache/
+exports/
+
+# Entorno Python
+.venv/
+__pycache__/
+*.pyc
+
+# Bases de datos locales
+*.db
+*.sqlite
+*.sqlite3
+
+# Librerías vendorizadas
+monitor/pylibs/
+
+# Tooling / IDE
+.opencode/
+.agents/
+.vscode/
+.idea/

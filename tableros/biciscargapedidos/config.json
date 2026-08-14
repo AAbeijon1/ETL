@@ -1,0 +1,7 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {"querygsheet_sap": "Control Carga de Pedidos Bicis", "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo", "file_name": "Bicicletas-Control Carga de Pedidos"}
+
+  ]
+}

@@ -1,0 +1,28 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Detalle de VINES Entregados",
+      "table_name": "detalle_de_vines_entregados",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "dlvryDate"
+      }
+    },
+    {
+      "query": "MKTG: Informe Ofertas de Venta y Rentabilidad MOTOS",
+      "table_name": "mktg_informe_ofertas_de_venta_y_rentabilidad_motos"
+    }
+  ],
+  "siomaa_queries": [
+    {
+      "query": "Patentamientos",
+      "table_name": "patentamientos_tiers",
+      "source_table": "patentamientos",
+      "source_db": "siomaa",
+      "incremental": {
+        "lookback_days": 3
+      }
+    }
+  ]
+}

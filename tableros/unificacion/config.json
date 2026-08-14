@@ -1,0 +1,9 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "MetaBase: Unificación UN / Vend / Clientes",
+      "table_name": "metabase_unificaci_n_un_vend_clientes"
+    }
+  ]
+}

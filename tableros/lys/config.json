@@ -1,0 +1,29 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Listado de Órdendes de Venta (todas las Unidades de Negocio)",
+      "table_name": "ListadoderdendesdeVentatodaslasUnidadesdeNegocio",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "Stock x Almacén_Todos los Artículos",
+      "table_name": "StockxAlmacn_TodoslosArtculos"
+    },
+    {
+      "query": "Informe de Remitos generados",
+      "table_name": "InformedeRemitosgenerados",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "Qy Asignaciones (OV sin Ofertas) - Logística",
+      "table_name": "QyAsignacionesOVsinOfertasLogstica"
+    }
+  ]
+}

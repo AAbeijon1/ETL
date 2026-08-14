@@ -1,0 +1,9 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Series retenidas y en proceso planta (test calidad)",
+      "table_name": "series_retenidas_y_en_proceso_planta_test_calidad"
+    }
+  ]
+}

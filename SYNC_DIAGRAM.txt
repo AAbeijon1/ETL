@@ -1,0 +1,115 @@
+╔══════════════════════════════════════════════════════════════════════╗
+║                   ETL ORCHESTRATOR - DIAGRAMA                      ║
+║                      (Cron + Scheduler Secuencial)                 ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+                            CRON (cada 60s)
+                                │
+                                ▼
+                     ╔════════════════╗
+                     ║  scheduler.py  ║
+                     ╚════════════════╝
+                                │
+                          ┌─────┴──────┐
+                          │            │
+                          ▼            ▼
+                    Lock ocupado   Lock libre?
+                    (otro pipe)        │
+                          │            ▼
+                          │    ╔═══════════════╗
+                          │    ║ scheduler_state║
+                          │    ║    .json       ║
+                          │    ╚═══════════════╝
+                          │            │
+                          ▼            ▼
+                       SALIR     Pipeline debido?
+                                     │
+                               ┌─────┴──────┐
+                               │            │
+                               ▼            ▼
+                          Sin ventana   Con ventana
+                                           │
+                                     ┌─────┴──────┐
+                                     │            │
+                                     ▼            ▼
+                                Dentro hora  Fuera hora
+                                     │            │
+                                     ▼            ▼
+                               Ejecutable    DIFERIDO
+                                               │
+                                               ▼
+                                          Siguiente
+                                          pipeline
+                               │
+                               ▼
+                     ╔═══════════════════════╗
+                     ║  EJECUTAR PIPELINE    ║
+                     ║  (adquiere lock PID)   ║
+                     ╚═══════════════════════╝
+                               │
+                               ▼
+                      ┌────────────────┐
+                      │   RESPIRAR     │
+                      │   30 segundos  │
+                      └────────────────┘
+                               │
+                               ▼
+                        Libera lock
+                        Guarda estado
+                               │
+                               ▼
+                             SALIR
+                     (próximo tick del cron
+                      retoma con el siguiente)
+
+
+╔══════════════════════════════════════════════════════════════════════╗
+║                       PIPELINE SCHEDULE                            ║
+╠══════════════════════════════════════════════════════════════════════╣
+║  1. contables_inc  cada   5 min     prioridad 1  (24/7)           ║
+║  2. sheets          cada  30 min     prioridad 2  (24/7)           ║
+║  3. crediticios     cada  60 min     prioridad 3  (24/7)           ║
+║  4. sap_full        cada   8 horas   prioridad 4  (24/7)           ║
+║  5. siomaa          cada  24 horas   prioridad 5  (00:00-06:00)   ║
+║  6. carros          cada  24 horas   prioridad 5  (24/7)           ║
+║  7. transporteplanta cada  60 min    prioridad 3  (24/7)           ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+
+╔══════════════════════════════════════════════════════════════════════╗
+║               TIMELINE TÍPICO (durante el día)                     ║
+╠══════════════════════════════════════════════════════════════════════╣
+║                                                                     ║
+║   :00  contables_inc ──[27s]──▸ durmiendo 30s                      ║
+║   :01  [LOCK ocupado — sale]                                        ║
+║   :02  sheets ────────[98s]──▸ durmiendo 30s                       ║
+║   :03  [LOCK ocupado — sale]                                        ║
+║   :04  [LOCK ocupado — sale]                                        ║
+║   :05  crediticios ───[55s]──▸ durmiendo 30s                       ║
+║   :06  [LOCK ocupado — sale]                                        ║
+║   :07  contables_inc ──[27s]──▸ durmiendo 30s                      ║
+║   :08  [LOCK ocupado — sale]                                        ║
+║   ...  (ciclo continúa)                                             ║
+║                                                                     ║
+║   Durante el día: siomaa está "diferido" (fuera de ventana)         ║
+║   A las 00:00: siomaa se vuelve elegible y ejecuta                  ║
+║                                                                     ║
+╚══════════════════════════════════════════════════════════════════════╝
+
+
+╔══════════════════════════════════════════════════════════════════════╗
+║               FLUJO DE ARCHIVOS                                     ║
+╠══════════════════════════════════════════════════════════════════════╣
+║                                                                     ║
+║  .locks/etl_scheduler.lock    → Lock PID del scheduler activo       ║
+║  .locks/scheduler_state.json  → Últimos timestamps por pipeline     ║
+║  cron_scheduler.log           → Log del scheduler                   ║
+║  cron_inc.log                 → Log de contables_inc                ║
+║  cron_sheets.log              → Log de sheets                       ║
+║  cron_crediticios.log         → Log de crediticios                  ║
+║  cron_sap.log                 → Log de sap_full                     ║
+║  cron_siomal.log              → Log de siomaa                       ║
+║  cron_carros.log              → Log de carros                       ║
+║  cron_transporteplanta.log    → Log de transporteplanta             ║
+║                                                                     ║
+╚══════════════════════════════════════════════════════════════════════╝

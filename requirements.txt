@@ -1,0 +1,12 @@
+pandas
+sqlalchemy
+hdbcli
+python-dotenv
+psycopg2-binary
+gspread
+google-auth
+google-auth-oauthlib
+google-auth-httplib2
+aiohttp
+requests
+pyodbc

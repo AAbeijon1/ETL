@@ -1,0 +1,8 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {"querygsheet_sap": "Qy Asignaciones (OV sin Ofertas) - Logística", "gsheet": "1-Ce53rqR1WvdIUjaqeclrGd-RYYH5mzs", "file_name": "DATOS_METABASE"}
+    
+
+  ]
+}

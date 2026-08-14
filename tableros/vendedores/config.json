@@ -1,0 +1,25 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "QY Informe de Ventas - Vendedores C/Pend",
+      "table_name": "qy_informe_de_ventas_vendedores_c_pend"
+    },
+    {
+      "query": "Qy Contador de Ofertas Abiertas por Vendedor",
+      "table_name": "qy_contador_de_ofertas_abiertas_por_vendedor"
+    },
+    {
+      "query": "Qy Facturación (Vendedores)",
+      "table_name": "qy_facturaci_n_vendedores"
+    },
+    {
+      "query": "Qy Ofertas de Venta Abiertas",
+      "table_name": "qy_ofertas_de_venta_abiertas"
+    },
+    {
+      "query": "Qy Asignaciones (OV + Ofertas)",
+      "table_name": "qy_asignaciones_ov_ofertas"
+    }
+  ]
+}

@@ -1,0 +1,250 @@
+# Guía para Agentes de IA - Ecosistema ETL BI
+
+Este archivo proporciona una visión profunda y técnica del ecosistema ETL para que cualquier agente de IA pueda comprender el flujo de trabajo, las convenciones y la arquitectura de datos rápidamente.
+
+## 1. Arquitectura de Alto Nivel (ASCII)
+
+```text
+════════════════════════════════════════════════════════════════════════════════════════════════════
+                               ARQUITECTURA DEL SISTEMA ETL (BUSINESS INTELLIGENCE)
+════════════════════════════════════════════════════════════════════════════════════════════════════
+
+   [ DISPARADORES ]          [ ORQUESTACIÓN Y CONTROL ]              [ CAPA DE CONFIGURACIÓN ]
+  ──────────────────        ────────────────────────────            ───────────────────────────
+   (A) Cron (* * * * *) ──▶ [ scheduler.py ]                      /srv/etl/tableros/
+   (B) Manual CLI     ──▶   [ main.py → etl_cli.py ]             └── <nombre_tablero>/
+                                │                                       ├── config.json
+                                ▼                                       ├── transformer.py
+                          [ .locks/ + etl_cli.py ]                      └── ...
+                                │
+                                └─▶ Loop de Tableros ──┐
+                                                       ▼
+════════════════════════════════════════════════════════════════════════════════════════════════════
+                                  PIPELINES DE EXTRACCIÓN (ETL_*.PY)
+════════════════════════════════════════════════════════════════════════════════════════════════════
+
+  ┌────────────────────────┐    ┌────────────────────────┐    ┌────────────────────────┐    ┌────────────────────────┐
+  │      SAP PIPELINE      │    │    SHEETS PIPELINE     │    │    SIOMAA PIPELINE     │    │     DEPC PIPELINE      │
+  │     (etl_sap.py)       │    │    (etl_sheets.py)     │    │    (etl_siomal.py)     │    │     (etl_depc.py)      │
+  └──────────┬─────────────┘    └───────────┬────────────┘    └───────────┬────────────┘    └───────────┬────────────┘
+             │                             │                             │                             │
+    (1) OUQR x4                    (1) Discover Hojas            (1) API Batching 30d          (1) API Batching 30d
+    (LESA,R6,MELL,MMSA)                (Google Drive)                                            (X-API-KEY)
+             │                             │                             │                             │
+    (2) Column Union                 (2) Header Cleaning          (2) Triggers Auto:            (2) Normalize JSON
+    (build schema)                                                      siomaavs + tiers          (detalles array)
+             │                             │                             │                             │
+    (3) Chunk Fetch (5k)            (3) Cache (mtime)             (3) Cross-DB Enrichment      (3) View _Detalle
+        (HANA Cursor)                                                    (vinnes)
+             ▼                             ▼                             ▼                             ▼
+════════════════════════════════════════════════════════════════════════════════════════════════════
+                                   TRANSFORMACIÓN Y CARGA (LIB/)
+════════════════════════════════════════════════════════════════════════════════════════════════════
+             │                             │                             │                             │
+             └─────────────────────────────┴─────────────────────────────┴─────────────────────────────┘
+                                               │
+                                               ▼
+                                     [ lib/transformer.py ]
+                                     (Normalización Global)
+                                     ├─▶ Add 'CompanyDB'
+                                     └─▶ normalize dates → YYYY-MM-DD
+                                               │
+                                               ▼
+                                     [ lib/etl_pg.py ]
+                                     (Bulk Loading Engine)
+                                     ├─▶ StringIO Buffer (CSV)
+                                     └─▶ COPY FROM STDIN (High Speed)
+                                               │
+                                               ▼
+════════════════════════════════════════════════════════════════════════════════════════════════════
+                                  PERSISTENCIA Y VALIDACIÓN
+════════════════════════════════════════════════════════════════════════════════════════════════════
+                                               │
+      ┌────────────────────────────────────────┴────────────────────────────────────────┐
+      │                                                                                 │
+      ▼                                                                                 ▼
+ [ PostgreSQL ]                                                                [ main_validador.py ]
+ ──────────────                                                                ─────────────────────
+ 18 DBs (una por tablero)                                                      (Forense de Datos)
+ DB: ventas                                                                    ├─▶ SUM(Origen)
+ DB: finanzas                                                                  │       vs
+ DB: contables                                     ◀───────────────────────────└─▶ SUM(Destino)
+ DB: tiers, lys, ...                                                              (Error < 0.01%)
+      │
+      ▼
+ [ METABASE ] ──▶ (Dashboards de Negocio)
+ ════════════════════════════════════════════════════════════════════════════════════════════════════
+ ```
+
+## 2. Conceptos Clave y Reglas de Oro
+
+1.  **Independencia de Tableros**: Cada tablero en `tableros/` es una unidad atómica. Tiene su propio `config.json` y opcionalmente un `transformer.py`.
+2.  **Sincronización de Esquema**: `etl_pg.py` elimina tablas en Postgres que ya no están en la configuración (`DROP CASCADE`).
+3.  **Extracción Multi-Empresa**: SAP queries se corren contra LESA, RUTA6, MELL, MMSA. La columna `CompanyDB` es OBLIGATORIA para distinguir el origen.
+4.  **Bulk Loading**: NUNCA usar `df.to_sql(..., method=None)`. Siempre usar `method=psql_insert_copy` para aprovechar `COPY FROM STDIN`.
+5.  **Locks Anti-solapamiento**: El sistema usa `/srv/etl/.locks/` con PIDs y timestamps. Expira en 15 min.
+6.  **Transformación**:
+    *   **Global**: `lib/transformer.py` (Normalización de fechas y CompanyDB).
+    *   **Local**: `tableros/<nombre>/transformer.py` (Lógica de negocio específica).
+
+## 3. Mapeo de Archivos Críticos
+
+| Funcionalidad | Archivo Principal | Descripción |
+| :--- | :--- | :--- |
+| **Orquestación** | `lib/etl_cli.py` | Lógica de CLI, Locks y disparador de pipelines. |
+| **Configuración** | `lib/etl_config.py` | Descubrimiento de tableros y carga de JSON. |
+| **Pipeline SAP** | `lib/etl_sap.py` | El motor multi-empresa y extracción de `OUQR`. |
+| **Pipeline Sheets** | `lib/etl_sheets.py` | Manejo de Google Drive, Excels y limpieza de headers. |
+| **Pipeline Siomaa** | `lib/etl_siomal.py` | Extracción de API REST y enriquecimiento `siomaavs`. |
+| **Pipeline DEPC** | `lib/etl_depc.py` | Extracción de API de pedidos (Motomel). |
+| **Pipeline SQL Server** | `lib/etl_sqlserver.py` | Extracción de base SQL Server remana. |
+| **Pipeline SQLite** | `lib/etl_sqlite.py` | Extracción de bases SQLite locales. |
+| **PostgreSQL** | `lib/etl_pg.py` | Implementación de `COPY FROM STDIN` y limpieza de tablas. |
+| **Validación** | `main_validador.py` | Auditoría de integridad SAP/Sheets vs Postgres. |
+| **Conexión SAP** | `lib/sap_conn.py` | Low-level `hdbcli` y reemplazo de parámetros `[%0]`. |
+
+## 4. Troubleshooting y Diagnóstico
+
+*   **Logs**: Los pipelines escriben en `cron_sap.log`, `cron_sheets.log`, `cron_siomal.log`, `cron_inc.log`, `cron_crediticios.log`, `cron_carros.log`. El scheduler escribe en `cron_scheduler.log`.
+*   **Diferencia de datos**: Usar `python main_validador.py <tablero>` para ver en qué columna y empresa está la discrepancia.
+*   **Locks trabados**: Si un proceso falla críticamente, el lock en `/srv/etl/.locks/` podría persistir. El sistema lo limpia tras 15 min, o puede hacerse manual.
+*   **Queries SAP no encontradas**: Verificar `lib/consultar_queries_empresas.py` para ver si la query existe en el Query Manager de las 4 empresas.
+
+## 5. Cómo agregar una nueva fuente
+1.  Crear `lib/etl_<nueva_fuente>.py`.
+2.  Registrar el nuevo pipeline en `lib/etl_cli.py` (función `_run_tablero`).
+3.  Añadir la sección correspondiente en el `config.json` de los tableros interesados.
+
+## 6. Tableros Especiales
+
+### Tableros Solo Google Sheets
+Algunos tableros (ej: `finanzas`) solo tienen `google_sheets` en su config.json. Estos:
+- No requieren conexión SAP ni Siomaa
+- No pasan por transformación global de CompanyDB
+- Se validan con `main_validador.py <tablero>` comparando Sheets vs PostgreSQL
+- Ejemplo de config mínima:
+```json
+{
+  "use_checkpoint": true,
+  "google_sheets": [{"document_id": "ID_DEL_SPREADSHEET"}]
+}
+```
+
+### Tableros Híbridos
+Tableros que combinan múltiples fuentes (ej: `contables` tiene `queries` + `sqlserver_queries`):
+- Se procesan en orden: Google Sheets → Siomaa → DEPC → SQL Server → SQLite → SAP
+- Cada fuente actualiza su tabla correspondiente
+- Los triggers automáticos actualizan tableros dependientes (ej: al cargar `patentamientos` se dispara actualización de `siomaavs` y `tiers`)
+
+### Tableros Exportadores (SAP → Google Sheets)
+Tableros como `crediticios` no tienen `google_sheets` directo sino queries SAP que exportan a Google Sheets via `querygsheet_sap`:
+- Ejecutan queries SAP multi-empresa
+- Combinan resultados en un DataFrame único
+- Suben el resultado como nuevo Google Sheet en Drive
+- **NO crean tablas PostgreSQL**
+
+### Cache Inteligente de Excel
+- Los archivos Excel se cachean en `cache/excel/`
+- Se verifica `modifiedTime` contra la versión en Google Drive
+- Si el remoto es más nuevo, se fuerza la descarga automáticamente
+- Las hojas vacías o sin columnas se saltan silenciosamente
+
+## 7. Validación de Integridad
+
+### Validación SAP
+```bash
+python main_validador.py ventas  # Compara SAP vs PostgreSQL por empresa
+```
+
+### Validación Google Sheets  
+```bash
+python main_validador.py finanzas  # Compara Sheets vs PostgreSQL
+```
+
+El validador:
+- Obtiene datos frescos desde la fuente
+- Calcula sumas y conteos de columnas numéricas
+- Compara contra PostgreSQL (tolerancia < 0.01%)
+- Reporta discrepancias con detalle de columna y empresa/fuente
+
+## 8. Sistema de Orquestación: Scheduler
+
+El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab tradicional. Se ejecuta vía cron `* * * * *` (cada 60s) y decide qué pipeline ejecutar basado en prioridad y ventanas horarias.
+
+### 8.1 Schedule de Pipelines
+
+| Pipeline | Intervalo | Prioridad | Ventana | Log |
+|----------|-----------|-----------|---------|-----|
+| contables_inc | 300s (5 min) | 1 | 24/7 | `cron_inc.log` |
+| sheets | 1800s (30 min) | 2 | 24/7 | `cron_sheets.log` |
+| crediticios | 3600s (1 hora) | 3 | 24/7 | `cron_crediticios.log` |
+| transporteplanta | 3600s (1 hora) | 3 | 24/7 | `cron_transporteplanta.log` |
+| gestioncompras | 3600s (1 hora) | 3 | 24/7 | `cron_gestioncompras.log` |
+| sap_full | 28800s (8 horas) | 4 | 24/7 | `cron_sap.log` |
+| siomaa | 86400s (24 horas) | 5 | 00:00-06:00 | `cron_siomal.log` |
+| carros | 14400s (4 horas) | 3 | 24/7 | `cron_carros.log` |
+| contables_depc | 14400s (4 horas) | 3 | 24/7 | `cron_contables_depc.log` |
+
+### 8.2 Mecanismo
+- **Lock único**: `etl_scheduler.lock` evita ejecuciones concurrentes
+- **Estado persistente**: `scheduler_state.json` guarda timestamps de última ejecución
+- **Pipeline por tick**: Solo ejecuta el pipeline más prioritario que esté "dueño" y en ventana
+- **Respiro**: 30s entre pipelines para evitar sobrecarga
+
+## 9. Sistema de Monitoreo
+
+El directorio `monitor/` contiene un sistema de watchers en tiempo real:
+- `log_watcher.py`: Lee logs en vivo, detecta eventos (INICIO, EXTRAYENDO_SAP, CARGANDO_PG, FIN_EXITO)
+- `run_watcher.py`: Orquestador de watchers por pipeline
+- `backend/`: Backend FastAPI para recibir eventos vía webhook
+- `database.py`: SQLite con historial de sincronizaciones (`sync_run`, `tablero_run`, `query_run`)
+
+## 10. Triggers Automáticos (Siomaa → Dependientes)
+
+Cuando se cargan datos de `Patentamientos` desde la API Siomaa, se disparan automáticamente:
+1. **`_trigger_siomaavs_update()`**: Actualiza tablero `siomaavs` con enriquecimiento VINNES
+2. **`_trigger_tiers_update()`**: Actualiza tablero `tiers` con clasificación de Tiers
+
+Estos triggers evitan llamadas redundantes a la API y aseguran consistencia entre tableros dependientes.
+
+## 11. Comandos de Ejecución Comunes
+
+| Comando | Descripción |
+|---------|-------------|
+| `python main.py` | Ejecuta todos los tableros |
+| `python main.py sap` | Solo pipeline SAP |
+| `python main.py sheets` | Solo pipeline Google Sheets |
+| `python main.py siomaa` | Solo pipeline Siomaa API |
+| `python main.py <tablero>` | Tablero específico (todas sus fuentes) |
+| `python main.py <tablero> sap` | Tablero filtrado por fuente |
+| `python main.py <tablero> sap incremental` | Tablero en modo incremental |
+| `python main_validador.py <tablero>` | Valida integridad del tablero |
+| `python scheduler.py` | Arranca el scheduler manualmente |
+
+## 12. Sincronización Incremental
+
+### Modo Incremental
+- Activado con: `python main.py contables sap incremental` (o vía scheduler como `contables_inc`)
+- Solo ejecuta queries que tengan `"incremental": {"lookback_days": N}` en config.json
+- Usa `lookback_days` para determinar rango de fechas retroactivo
+- **Deduplicación**: Antes de insertar, elimina registros del rango de fechas via `DELETE WHERE date_column BETWEEN`
+- INSERT con `append` en lugar de `replace` para preservar datos existentes
+- Queries sin config `incremental` se saltan silenciosamente
+
+### Configuración en config.json:
+```json
+{
+  "queries": [
+    {
+      "query": "Reporte de Gestión Ventas",
+      "table_name": "reporte_gestion_ventas",
+      "incremental": {"lookback_days": 2}
+    }
+  ]
+}
+```
+
+### Casos Especiales:
+- Queries sin `incremental` se saltan en modo incremental
+- `PENDIENTES DE ENTREGA` no tiene parámetros SAP [%0]/[%1] → solo full load
+- Lock file: `/srv/etl/.locks/cron_inc.lock` con expiración 15 min

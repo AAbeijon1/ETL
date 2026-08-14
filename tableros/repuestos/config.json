@@ -1,0 +1,25 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "REPUESTOS_INFORME DE FACTURACION",
+      "table_name": "FACTURACION"
+    },
+    {
+      "query": "REPUESTOS_INFORME DE VENTAS",
+      "table_name": "VENTAS"
+    },
+    {
+      "query": "QY Stock UN Repuestos",
+      "table_name": "STOCK_UN"
+    },
+    {
+      "query": "PENDIENTES DE ENTREGA UN REPUESTOS",
+      "table_name": "PENDIENTES_ENTREGA"
+    },
+    {
+      "query": "STOCK x Almacén UN Repuestos",
+      "table_name": "STOCK_ALMACEN"
+    }
+  ]
+}

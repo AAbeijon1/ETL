@@ -1,0 +1,37 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "INFORME DE VENTAS",
+      "table_name": "informe_de_ventas_motos",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "Qy Asignaciones (OV + Ofertas) - Comercial",
+      "table_name": "qy_asignaciones_ov_ofertas_comercial"
+    },
+    {
+      "query": "PENDIENTES DE ENTREGA MOTOS",
+      "table_name": "pendientes_de_entrega_motos"
+    },
+    {
+      "query": "QY Stock Motos",
+      "table_name": "qy_stock_motos"
+    },
+    {
+      "query": "Stock Motos Almacenes 1 y 80 - Tableros",
+      "table_name": "stock_motos_almacenes_1_80_tableros"
+    },
+    {
+      "query": "Stock x Almacén Motos",
+      "table_name": "stock_x_almac_n_motos"
+    },
+    {
+      "query": "INFORME DE FACTURACION",
+      "table_name": "informe_de_facturacion_motos"
+    }
+  ]
+}

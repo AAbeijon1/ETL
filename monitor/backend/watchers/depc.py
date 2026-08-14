@@ -1,0 +1,109 @@
+import re
+from .base import BaseWatcher, OK_UNIFIED, parse_duration
+
+TABLA_PATTERN = re.compile("Tabla\\s+['\u2018\u2019]([^'\"]+?)['\u2019\u2018]")
+
+
+class DEPCWatcher(BaseWatcher):
+    FUENTE = "depc"
+
+    PATTERNS = {
+        "QUERY": re.compile(r"\*\s*Procesando query:\s*(.*?)\s*\[FUENTE:\s*DEPC\s*\]"),
+        "TABLA": TABLA_PATTERN,
+        "OK": re.compile(r"^-\s+OK\s+(.*)"),
+    }
+
+    PIPELINE = {
+        "label": "DEPC",
+        "nodes": [
+            {"key": "espera", "label": "ESPERA / INICIO"},
+            {"key": "depc",   "label": "DEPC"},
+            {"key": "pg",     "label": "PG"},
+        ],
+        "states": {
+            "ESPERANDO":       {"node": "espera", "pct": "0%",   "cls": "pill--esperando"},
+            "INICIO":          {"node": "espera", "pct": "0%",   "cls": "pill--inicio"},
+            "EXTRAYENDO_DEPC": {"node": "depc",   "pct": "50%",  "cls": "pill--extrayendo_depc"},
+            "PREPARANDO_TABLA":{"node": "pg",     "pct": "100%", "cls": "pill--preparando"},
+            "CARGANDO_PG":     {"node": "pg",     "pct": "100%", "cls": "pill--cargando_pg"},
+            "FIN_EXITO":       {"node": None,     "pct": "0%",   "cls": "pill--fin_exito"},
+            "ERROR":           {"node": None,     "pct": "50%",  "cls": "pill--error"},
+        },
+    }
+
+    def _process_line_core(self, line: str, state: dict, emit) -> dict:
+        m = self._patterns["SYNC_INICIO"].search(line)
+        if m:
+            if state.get("tablero"):
+                emit(self._build_event(state["tablero"], "FIN_EXITO"))
+            state["tablero"] = None
+            emit(self._build_event("", "SYNC_START", detalle=f"Ciclo iniciado: {m.group(1).strip()}"))
+            return state
+
+        m = self._patterns["SYNC_FIN"].search(line)
+        if m:
+            if state.get("tablero"):
+                emit(self._build_event(state["tablero"], "FIN_EXITO"))
+            duration_min = int(m.group(1))
+            duration_sec = int(m.group(2))
+            total_sec = duration_min * 60 + duration_sec
+            emit(self._build_event("", "SYNC_END", detalle=line.strip(), duration_seconds=total_sec))
+            return {"tablero": None}
+
+        m = self._patterns["FIN"].search(line)
+        if m:
+            if state.get("tablero"):
+                emit(self._build_event(state["tablero"], "FIN_EXITO"))
+            return {"tablero": None}
+
+        m = self._patterns["INICIO"].search(line)
+        if m:
+            new_tablero = m.group(1)
+            if state.get("tablero"):
+                emit(self._build_event(state["tablero"], "FIN_EXITO"))
+            state["tablero"] = new_tablero
+            emit(self._build_event(new_tablero, "INICIO", detalle=f">>> Iniciando tablero: {new_tablero}"))
+            return state
+
+        if not state.get("tablero"):
+            return state
+
+        m = self._patterns["QUERY"].search(line)
+        if m:
+            q = m.group(1).strip()
+            emit(self._build_event(state["tablero"], "EXTRAYENDO_DEPC", query=q, detalle=q))
+            return state
+
+        m = self._patterns["TABLA_MAP"].search(line)
+        if m:
+            query_name = m.group(1).strip()
+            table_name = m.group(2).strip()
+            emit(self._build_event(state["tablero"], "EXTRAYENDO_DEPC",
+                                   query=query_name, tabla=table_name,
+                                   detalle=f"{query_name} → {table_name}"))
+            return state
+
+        m = self._patterns["TABLA"].search(line)
+        if m:
+            table_name = m.group(1).strip()
+            emit(self._build_event(state["tablero"], "PREPARANDO_TABLA",
+                                   tabla=table_name, detalle=line.strip()))
+            return state
+
+        m = self._patterns["OK"].search(line)
+        if m:
+            d = m.group(1).strip()
+            extra = {"detalle": f"OK {d}"}
+            pm = OK_UNIFIED.match(d)
+            if pm:
+                extra["total_rows"] = int(pm.group(2).replace(",", ""))
+                extra["duration_seconds"] = parse_duration(pm.group(3))
+                extra["tabla"] = pm.group(1).strip()
+            emit(self._build_event(state["tablero"], "CARGANDO_PG", **extra))
+            return state
+
+        return state
+
+
+if __name__ == "__main__":
+    DEPCWatcher.main()
