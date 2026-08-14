@@ -86,6 +86,7 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
 6.  **Transformación**:
     *   **Global**: `lib/transformer.py` (Normalización de fechas y CompanyDB).
     *   **Local**: `tableros/<nombre>/transformer.py` (Lógica de negocio específica).
+7.  **Versionado Git con aprobación humana**: NUNCA ejecutar `git commit`/`git push` sin aprobación explícita del humano. Tras cada cambio del proyecto se debe preguntar si se quiere subir a Gitea (`origin/master`). Aplica al agente principal y a todos los subagentes. Los secretos (`conf/`, `monitor/.env`, `*.env` reales), logs, `cache/`, `exports/`, `*.db`, `.venv/`, `__pycache__` nunca se versionan (ver `.gitignore`).
 
 ## 3. Mapeo de Archivos Críticos
 

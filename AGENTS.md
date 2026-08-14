@@ -57,3 +57,9 @@ Estos subagentes complementan a memory-keeper: vigilan el código, la config, el
 3. `memory-keeper` → actualizar diagrama + MEMORIA.md.
 4. Si el validador reportó diffs o hay error, `log-diagnostician` para profundizar.
 5. Si se agregó un pipeline/tablero o fuente nueva: `monitor-config` + `pipeline-builder` ya se usaron en su creación; `diagram-guard` puede verificar drift del diagrama antes de cerrar.
+
+## 4. Regla de oro — Versionado Git (Gitea) con aprobación humana
+- **NUNCA ejecutar `git commit`, `git push`, `git add` masivos ni inicializar repos sin aprobación explícita del humano.**
+- Tras cada cambio del proyecto (código, config, docs, etc.), el agente DEBE preguntar al humano si quiere subir los cambios a Gitea (`origin/master`, repo `aabeijon/ETL`).
+- Solo se sube con el OK explícito del humano. Aplica al agente principal y a TODOS los subagentes (memory-keeper, code-guardian, etc.).
+- Los archivos de secretos (`conf/`, `monitor/.env`, `*.env` reales), logs, `cache/`, `exports/`, `*.db`, `.venv/`, `__pycache__` NUNCA se versionan (ver `.gitignore`).

@@ -44,8 +44,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  │  $ python main_validador.py sheets           → Filtra por fuente Sheets              │  │    │
 │  │  │  $ python main_validador.py siomaa           → Filtra por fuente Siomaa              │  │    │
 │  │  │  $ python main_validador.py depc             → Filtra por fuente DEPC                │  │    │
+│  │  │  $ python main_validador.py sqlserver       → Filtra por fuente SQL Server           │  │    │
+│  │  │  $ python main_validador.py sqlite          → Filtra por fuente SQLite                │  │    │
 │  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
 │  │  Archivo: /srv/etl/main_validador.py                                                       │    │
+│  │  (2026-08-14) Validador ÚNICO reescrito: valida 6 fuentes vs PG (ver Sección 9)        │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -1005,7 +1008,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                                                                                   │
 │  /srv/etl/                                                                                        │
 │  ├── main.py                                     ← Entry point CLI principal                     │
-│  ├── main_validador.py                           ← Entry point validador                         │
+│  ├── main_validador.py                           ← Entry point validador ÚNICO (6 fuentes)       │
 │  ├── scheduler.py                                ← Entry point scheduler (cron)                  │
 │  ├── requirements.txt                            ← Dependencias Python                           │
 │  ├── README.md                                   ← Documentación rápida                          │
@@ -1037,10 +1040,6 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── etl_sqlserver.py                         ← Pipeline SQL Server                          │
 │  │   ├── etl_sqlite.py                            ← Pipeline SQLite (archivos .db locales)      │
 │  │   ├── etl_cifs.py                              ← Pipeline CIFS (exporta TXT a share SMB via smbclient, fallback local)│
-│  │   ├── validador_sap.py                         ← Validación: conexión SAP y clasificación;    │
-│  │   │                                               tolera columnas duplicadas via _series      │
-│  │   │                                               (fix 2026-08-13)                           │
-│  │   ├── validador_pg.py                          ← Validación: agregación PostgreSQL            │
 │  │   └── consultar_queries_empresas.py            ← Script diagnóstico: verifica queries SAP    │
 │  │                                                                                                │
 │  ├── tableros/                                     ← Configuración de cada dashboard              │
@@ -1102,7 +1101,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_sheets.log                               ← Log de Google Sheets                        │
 │  ├── cron_crediticios.log                          ← Log de crediticios                            │
 │  ├── cron_transporteplanta.log                     ← Log de transporteplanta                       │
-│  ├── cron_gestioncompras.log                       ← Log de gestioncompras                         │
+│  ├── cron_gestioncompras.log                       ← gestioncompras: 2 exports Drive             │
 │  ├── cron_asignaciones.log                         ← Log de asignaciones                           │
 │  ├── cron_carros.log                               ← Log de carros (DEPC)                        │
 │  ├── cron_contables_depc.log                       ← Log de contables_depc (DEPC Pedidos)        │
@@ -1119,7 +1118,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── exports/drive/                                 ← Fallback local de exportaciones Drive       │
 │  │                                                                                                │
 │  ├── docs/                                          ← Documentación del sistema                   │
-│  │   ├── AGENTS.md                                 ← Guía técnica para agentes de IA             │
+│  │   ├── AGENTS.md                                 ← Guía técnica para agentes de IA; Regla de Oro │
+│  │   │                                                7 (2026-08-14): versionado Git en Gitea con   │
+│  │   │                                                aprobación humana (no commit/push sin OK)    │
 │  │   ├── entendimiento.md                          ← Guía de entendimiento del sistema           │
 │  │   ├── diagramas.md                              ← Diagramas de flujo del sistema              │
 │  │   ├── pipeline-orquestador.md                   ← Doc del orquestador                         │
@@ -1403,17 +1404,34 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  └─▶ sync_tables():  Por cada tabla: ¿Está en expected_tables? → DROP TABLE CASCADE; también      │
 │                     DROP TYPE IF EXISTS (tipos phantom) si no corresponde al schema                │
 │                                                                                                   │
+│  tableros/contables/transformer.py (fix 2026-08-14):                                              │
+│  ├─▶ fill_numeric_empty_values(): ¿columna TEXTO ≈ numeric_patterns (regex)? → la convierte a      │
+│  │                   '0.0'; 'nc' era SUBSTRING → convertía a '0.0' columnas TEXTO (Cuenta de       │
+│  │                   Existencias, Currency, Referencia 2/3, U_Financieros); fix: r'\bnc\b'        │
+│  │                   (word-boundary) + 'descuento' en numeric_patterns + any(re.search(...)) →    │
+│  │                   texto ya NO se toca                                                          │
+│  └─▶ transform():    ¿_is_depc_pedidos()? → passthrough (guard DEPC, 2026-08-13)                   │
+│                                                                                                   │
 │  transportes/config.json (2026-08-03):                                                            │
 │  └─▶ SAP: 3 full (Qy Asignaciones, Series x Depósito, Stock x Almacén) + 2 incremental lookback 2│
 │      (Informe de Remitos, Listado de Órdenes de Venta) → SQL Server FULL replace (documentos     │
 │      ruteados) → SQLite FULL replace (ObjetivosTransporte) → 2 exports gsheet/excel.             │
 │                                                                                                   │
 │  main_validador.py:                                                                              │
-│  ├─▶ main():          ¿arg es fuente? → ¿O es tablero? → ¿O lista de tableros?                   │
-│  ├─▶ process_tablero(): ¿Queries SAP? → ¿Google Sheets? → ¿DEPC?                                 │
-│  ├─▶ loop SAP:        ¿df_sap con columnas duplicadas? → dedupe .loc[:,~dup] antes de classify/   │
-│  │                    pd.concat (fix 2026-08-13; mismo criterio keep='first' que etl_sap.py)     │
-│  └─▶ Validación:      ¿Columna numérica? → SUM sap vs SUM pg → ¿diff < 0.01%?                    │
+│  ├─▶ main():          ¿arg es fuente (sap|sheets|siomaa|depc|sqlserver|sqlite)? → ¿tablero?      │
+│  ├─▶ process_tablero(): ¿6 fuentes del config? → queries → google_sheets → depc_queries →        │
+│  │                    sqlserver_queries → sqlite_queries → siomaa_queries (solo directas)        │
+│  ├─▶ fetch fuente:    SAP vía lib/sap_conn (DocDate >= 2021-06-01, simétrico con PG); Sheets     │
+│  │                    clean_name(preserve_case=True); DEPC en bloques 30d; SQL Server/SQLite      │
+│  ├─▶ Coerción numérica: ¿columna numérica? → _parse_local_number/to_numeric_series (texto '$1.2')│
+│  ├─▶ Validación:      SUM por columna + row count fuente vs PG → ¿diff < 0.01%? (totales, NO por  │
+│  │                    empresa); duplicados: PG con filas de más → difieren row count y SUMs      │
+│  ├─▶ validate_sqlserver(): fetch+validate en try/except → query rota = "no_validada" y NO tumba  │
+│  │                    la corrida (fix 2026-08-14; 'Stock Actual' ref. tabla inventario            │
+│  │                    inexistente en VKM_PROD; antes crash pymssql)                              │
+│  └─▶ fetch_siomaa_df(): requests.get(url, params={...}) (NO &Password= en URL); excepción:       │
+│                        redacta el password: str(e).replace(pwd,'***') → sin leak de secrets      │
+│                        (fix 2026-08-14; hallazgo code-guardian, Regla 5)                          │
 │                                                                                                   │
 │  etl_cifs.py:                                                                                    │
 │  └─▶ process():       ¿cifs_queries? → _register_session(server) → ¿Falla SMB (smbclient)?        │
@@ -1422,7 +1440,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗   │
 │  ║  DEUDAS TÉCNICAS (2026-08-03): use_checkpoint NO implementado (flag en config, sin lógica);  ║   │
 │  ║  fix_date_columns_in_db nunca se llama (fechas quedan en TEXT en PostgreSQL); configs         ║   │
-│  ║  compras/gestioncompras en latin-1 (caracteres �, se aplica fallback latin-1);                ║   │
+│  ║  config de compras sigue en latin-1 (fallback) — gestioncompras ya UTF-8 (2026-08-14)            ║   │
 │  ║  (2026-08-06) manejo de credenciales RESUELTO: secretos hardcodeados removidos de 11 archivos;   ║   │
 │  ║  ahora SOLO en conf/*.env y monitor/.env (load_dotenv('conf/*.env') + os.getenv).                 ║   │
 │  ║  (2026-08-13) FIX validador APLICADO: crash por columnas duplicadas RESUELTO. lib/validador_     ║   │
@@ -1448,6 +1466,40 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ║  (full replace). Verificado: 525 filas = 431+94, 0 diffs vs unión de fuentes.                  ║   │
 │  ║  (comparten esquema, DBs distintas); validado: main_validador.py contables Pedidos →            ║   │
 │  ║  TODO COINCIDE (API=PG=1975 a 2026-08-12; ID/TOTAL/CANTIDAD_UNIDADES OK).                       ║   │
+│  ║  (2026-08-14) VALIDADOR ÚNICO: main_validador.py reescrito completo (~810 líneas, 1 solo        ║   │
+│  ║  archivo) fusiona y ELIMINA lib/validador_sap.py + lib/validador_pg.py; cubre las 6 fuentes     ║   │
+│  ║  (SAP/Sheets/DEPC/SQL Server/SQLite/Siomaa); SUM por columna + row count vs PG (totales,        ║   │
+│  ║  NO por empresa); coerción numérica (numéricos como texto '$1.234,56'); corrige asimetría       ║   │
+│  ║  DocDate SAP (>=2021-06-01 igual que PG), row-count DEPC (full = DIF real, fallback 30d =       ║   │
+│  ║  informativo) y Sheets preserve_case. tableros/transportes/app.py ELIMINADO (legacy huérfano,   ║   │
+│  ║  sin referencias; transportes usa config.json vía main.py). Regla de oro Git: NUNCA commit/     ║   │
+│  ║  push sin aprobación humana (repo Gitea aabeijon/ETL, rama master).                             ║   │
+│  ║  (2026-08-14) FIX CONTABLES TRANSFORMER: fill_numeric_empty_values() usaba 'nc' como SUBSTRING →  ║   │
+│  ║  convertía a '0.0' columnas TEXTO: "Cuenta de Existencias" (1.1.06.3.02.004), "Currency",       ║   │
+│  ║  "Referencia 2/3 (Cabecera/Fila)", "U_Financieros"; solo matcheaba "Descuento Financiero"      ║   │
+│  ║  Fix: r'\bnc\b' (regex word-boundary) + 'descuento' en numeric_patterns + any(re.search(...))   ║   │
+│  ║  Verificado: Cuenta de Existencias/Currency texto; Descuento Financiero/Importe numéricos.     ║   │
+│  ║  Detectado por log-diagnostician al ver SUM=0 en Cuenta de Existencias (Auditoria de Stocks).  ║   │
+│  ║  (2026-08-14) HARDENING VALIDADOR: validate_sqlserver() envuelve fetch+validate en try/except →║   │
+│  ║  query rota ('Stock Actual' → tabla inventario inexistente en VKM_PROD) marca "no_validada" y NO║   │
+│  ║  tumba la corrida (antes crash pymssql). Verificado: main_validador.py contables sqlserver     ║   │
+│  ║  OK con "No validadas: 1". fetch_siomaa_df() ahora usa requests.get(url, params={...}) (antes  ║   │
+│  ║  concatenaba &Password= en la URL) y redacta el password en error: str(e).replace(pwd,'***')   ║   │
+│  ║  → sin leak de secrets a logs (hallazgo code-guardian, Regla 5 sin secrets).                  ║   │
+│  ║  (2026-08-14) TICKET bicicletas incremental CAÍDO (NO arreglado): config incremental.date_column║   │
+│  ║  "TaxDate" pero el SELECT de 'Informe de Facturación - UN Bicicletas' emite DocDate → PG sin   ║   │
+│  ║  columna TaxDate → DELETE del dedup falla con UndefinedColumn desde 2026-07-28 (cada corrida   ║   │
+│  ║  horaria FIN exit=1). Se intentó "exponer TaxDate" editando OUQR de SAP (LESA/MELL/MMSA): el   ║   │
+│  ║  usuario SAP del ETL no tiene UPDATE (error 258). Decisión humana: dejar como ticket.          ║   │
+│  ║  Alternativas futuras: (a) SAP Query Manager admin (diff ya listo: T0."TaxDate"/T90."TaxDate" a║   │
+│  ║  SELECT externo + 2 subqueries + GROUP BY, 8 ocurrencias) o (b) date_column → "DocDate".      ║   │
+│  ║  (2026-08-14) VALIDACIÓN GLOBAL: TODO COINCIDE finanzas/repuestos/unificacion/vinnes/carros;  ║   │
+│  ║  DIF transitorios (stock en vivo vs última carga PG) en asignaciones/bicicletas/calidad/lys/  ║   │
+│  ║  transportes/vendedores/ventas/tiers/series_retenidas_y_en_proceso/siomaa (0.12% row); DIF    ║   │
+│  ║  reales investigados: contables Ofertas (~30% menos PG; query nueva en MELL/MMSA → próximo full║   │
+│  ║  la resuelve), compras (PG 0 = race transitorio del rebuild DROP/CREATE/COPY horario), Gastos ║   │
+│  ║  Fijos (asimetría de ventanas RefDate vs DocDate), PENDIENTES DE ENTREGA (query de estado,   ║   │
+│  ║  time-sensitive). sync_history.db congelada en 2026-07-01 (backend de monitoreo no corre).   ║   │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝   │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -1463,12 +1515,30 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                   │
 │  main.py                   ← Punto de entrada CLI, delega en lib/etl_cli.py::run()               │
-│  main_validador.py         ← Valida integridad de datos (fuente vs PostgreSQL); skip de la tabla  │
-│                              especial "sincro_date" (2026-08-10); dedupe de columnas duplicadas   │
-│                              en loop SAP y en hojas (fix 2026-08-13); validación DEPC: table_name │
-│                              del config (no clean_name), fetch full en bloques de 30 días         │
-│                              (get_date_ranges, no una llamada con limit=1000), filtro PG por      │
-│                              ambos extremos (>= start Y <= ayer) (fixes 2026-08-13)               │
+│  main_validador.py         ← Validador ÚNICO reescrito completo (2026-08-14, ~810 líneas, 1 solo   │
+│                              archivo): fusiona la lógica de lib/validador_sap.py + validador_pg.py │
+│                              (ELIMINADOS). Valida las 6 fuentes de cualquier tablero: SAP (queries │
+│                              vía lib/sap_conn), Google Sheets (google_sheets vía lib/gsheet_conn), │
+│                              DEPC (depc_queries vía lib/depc_conn), SQL Server (sqlserver_queries │
+│                              vía lib/sqlserver_conn), SQLite (sqlite_queries directo), Siomaa      │
+│                              (siomaa_queries directo a la API). Compara SUM por columna numérica + │
+│                              row count fuente vs PostgreSQL (tolerancia <0.01%); NO desglosa por   │
+│                              empresa (compara totales); coerción numérica robusta                 │
+│                              (_parse_local_number/to_numeric_series/is_numeric_column: detecta     │
+│                              numéricos como texto '$1.234,56'/'1,234.56'); mantiene skip de        │
+│                              sincro_date, queries solo-exportación (querygsheet_sap/queryexcel_sap)│
+│                              tableros solo Drive (asignaciones_magny, stockmotos) y siomaa_queries │
+│                              derivadas (source_table/source_db). Correcciones: SAP DocDate >=      │
+│                              2021-06-01 simétrico con PG (antes asimetría); DEPC row-count: full = │
+│                              DIF real, fallback 30d = informativo (antes invertido); Sheets        │
+│                              clean_name(preserve_case=True) igual que el pipeline (2026-08-14).    │
+│                              CLI sin cambios: <tablero|fuente> [query_filter]                      │
+│                              HARDENING (2026-08-14): validate_sqlserver() try/except →             │
+│                              query rota = "no_validada" sin tumbar la corrida ('Stock Actual'      │
+│                              ref. tabla inventario inexistente en VKM_PROD; antes pymssql);       │
+│                              fetch_siomaa_df() usa requests.get(url, params=...) y redacta        │
+│                              password en errores (str(e).replace(pwd,'***')) → sin leak de        │
+│                              secrets a logs (hallazgo code-guardian, Regla 5).                     │
 │  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 34 pipelines (2026-08-13: + contables_depc)          │
 │                                                                                                   │
 │  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 14 fuentes incl. biciscargapedidos+cifs), check_lock PID-vivo, filtro de fuentes incluye sqlite            │
@@ -1504,21 +1574,30 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/etl_cifs.py           ← Pipeline CIF: lee queries SAP y exporta TXT a share SMB (smbclient);│
 │                              fallback a archivo local si falla el share                          │
 │                                                                                                   │
-│  lib/validador_sap.py      ← Validación: conexión SAP + clasificación de columnas; helper _series │
-│                              tolera columnas duplicadas de la query (iloc[:,0] keep='first', fix │
-│                              2026-08-13); classify_columns dedupe con dict.fromkeys              │
-│  lib/validador_pg.py       ← Validación: agregación PostgreSQL y comparación                    │
-│                                                                                                   │
 │  lib/consultar_queries_empresas.py ← Script diagnóstico: verifica qué queries existen en SAP   │
 │                                                                                                   │
 │  tableros/<nombre>/config.json     ← Define queries, fuentes, modo incremental por tablero      │
 │  ⚠ contables: "Trazabilidad Entregas / FC - Motos" (TrazabilidadEntregasFCMotos) incremental     │
 │    lookback 1, date_column "Fecha Entrega" (corregido 2026-08-13; la query filtra por            │
 │    T4."TaxDate" = "Fecha Entrega"; ver Sección 7) — query solo en LESA y RUTA6                   │
+│  ⚠ gestioncompras (2026-08-14): querygsheet_sap ×2 (sheet + JSON save_json:true)               │
+│     → DATOS_METABASE + Promedio_dias_Circuito_Compras-SOLPED; carpeta Drive                  │
+│      folder 1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7; NO crea tablas PG; config UTF-8                  │
+│  ⚠ bicicletas (2026-08-14): incremental CAÍDO → TICKET (no arreglado). date_column "TaxDate"      │
+│     pero el SELECT de 'Informe de Facturación - UN Bicicletas' emite DocDate → PG sin TaxDate →    │
+│     DELETE dedup UndefinedColumn desde 2026-07-28; fix en OUQR imposible (usuario SAP sin UPDATE   │
+│     error 258). Ver Sección 8 DEUDAS.                                                              │
 │  tableros/<nombre>/transformer.py  ← Lógica de transformación específica del tablero            │
+│                              ⚠ contables (2026-08-14): fill_numeric_empty_values() usa regex      │
+│                              r'\bnc\b' (word-boundary) + 'descuento' en numeric_patterns y        │
+│                              any(re.search(...)) → NO convierte TEXTO a '0.0' ("Cuenta de         │
+│                              Existencias", "Currency", "Referencia 2/3", "U_Financieros").        │
 │                                                                                                   │
 │  conf/*.env                        ← Variables de entorno con credenciales de cada servicio (única fuente de secretos desde 2026-08-06)   │
 │  conf/*.json                       ← Credenciales OAuth2 y Service Account para Google APIs     │
+│  .env.template                     ← Plantilla (valores vacíos) de variables de conf/*.env y monitor/.env (2026-08-14)    │
+│  .gitignore                        ← Bloques secretos/logs/runtime del repo: conf/, monitor/.env, *.env reales, *.log, .locks/, cache/, exports/, *.db, .venv/, __pycache__, monitor/pylibs, .opencode/, .agents/, .vscode/, .idea/ (2026-08-14)   │
+│  .git/ (repo Gitea)                ← Repo git rama master → https://gitea.lesa.ba/aabeijon/ETL.git · primer commit 2026-08-14 (208 archivos, solo código, SIN secretos) · remote sin token · http.sslVerify false repo-local · identidad aabeijon (2026-08-14) · REGLA DE ORO: commits SOLO con aprobación humana    │
 │                                                                                                   │
 │  .locks/*.lock                     ← Archivos de lock (PID|timestamp) para evitar concurrencia  │
 │  .locks/scheduler_state.json       ← Persistencia de timestamps de última ejecución             │

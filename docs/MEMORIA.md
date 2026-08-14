@@ -522,3 +522,132 @@ Crear una tabla única de ofertas vs objetivos que combine `ofertasvsobjetivos` 
 - /srv/etl/lib/etl_siomal.py — motor Siomaa `_read_from_source_table`/`_write_to_target_table` (no modificado).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 5/8/9 (nota ofertasvsobjetivosConsolidados).
 - /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---
+
+## [2026-08-14] Versionado del ETL: repositorio Git + primer commit + push a Gitea
+
+### Objetivo
+Llevar el proyecto ETL a Git/Gitea para versionar el código con commits (sin armar una app/12-factor).
+
+### Descubrimientos
+- No existía `.git` en /srv/etl antes de esta tarea; tampoco `.gitignore` → cualquier init habría versionado secretos/logs/runtime.
+- Había secretos reales en `conf/*.env`, `conf/*.json` (service_account.json, credentials.json, gsheets.json) y `monitor/.env`.
+- Gitea (gitea.lesa.ba) usa certificado self-signed → se requiere `http.sslVerify false` repo-local para el push.
+- El repo `aabeijon/ETL` ya existía en Gitea (vacío, default_branch `master`); no había identidad git configurada.
+- Cambio transversal de gestión de código: NO toca entry points, pipelines ni flujo de datos.
+
+### Logrado
+- `.gitignore` creado: excluye conf/, monitor/.env, *.env reales, *.log, .locks/, cache/, exports/, *.db, .venv/, __pycache__, monitor/pylibs, .opencode/, .agents/, .vscode/, .idea/.
+- `.env.template` creado: documenta todas las variables de `conf/*.env` y `monitor/.env` con valores vacíos.
+- Repo git inicializado en rama `master`; primer commit "first commit" (208 archivos, solo código: lib/, tableros/, scripts/, monitor/, docs/, main*.py, scheduler.py, start/stop_etl.py, README.md, AGENTS.md, requirements.txt, logrotate.conf, .env.template, .gitignore). Secretos verificados por grep de patrones antes del commit (ninguno versionado).
+- Push exitoso a `https://gitea.lesa.ba/aabeijon/ETL.git` (privado o público según config; default_branch master). El token se usó solo durante el push y se limpió del remote config. Identidad `aabeijon <aabeijon@lesa.ba>` y `http.sslVerify false` repo-local configurados.
+
+### Próximos pasos
+- Decidir si el repo debe quedar privado (se dejó público por elección del usuario).
+- Documentar el flujo de commit/push para el equipo (p.ej. en README.md o docs/).
+
+### Archivos relevantes
+- /srv/etl/.gitignore — excluye secretos/logs/runtime del repo (nuevo).
+- /srv/etl/.env.template — plantilla de variables de entorno para conf/*.env y monitor/.env (nuevo).
+- /srv/etl/.git/config — remote `https://gitea.lesa.ba/aabeijon/ETL.git` (sin token), `http.sslVerify false`, identidad aabeijon.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 9 (anotaciones .gitignore/.env.template/repo Gitea).
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---
+
+## [2026-08-14] Validador único unificado (main_validador.py reescrito) + regla de oro Git + limpieza de legacy
+
+### Objetivo
+Reducir líneas de los archivos grandes (>250) y, según pedido del usuario, UNIFICAR los 3 validadores (main_validador.py + lib/validador_sap.py + lib/validador_pg.py) en UN SOLO validador que compare SUM por columna numérica entre cualquier fuente (SAP/Sheets/Siomaa/DEPC/SQLServer/SQLite) y PostgreSQL, detectando numéricos que vienen como texto.
+
+### Descubrimientos
+- `lib/validador_sap.py` y `lib/validador_pg.py` solo los usaba `main_validador.py` (solo vía CLI, nadie los importa) → seguros de fusionar.
+- `tableros/transportes/app.py` era un script standalone/legacy huérfano, sin referencias: los pipelines de transportes usan config.json vía main.py.
+- Existe `lib/sap_conn.py` con el fetch real de SAP (`get_query_from_manager`/`execute_query_to_df_chunks`) que reemplaza la lógica duplicada del validador viejo.
+- code-guardian detectó y se corrigieron 2 bugs heredados: (a) rama invertida en row-count DEPC (full = DIF real, fallback 30d = informativo); (b) asimetría de fechas SAP (PG filtraba DocDate >= 2021-06-01 y la fuente SAP no).
+
+### Logrado
+- **Regla de oro Git**: agregada en `/srv/etl/AGENTS.md` (sección 4) y `/srv/etl/docs/AGENTS.md` (punto 7 de Reglas de Oro): NUNCA `git commit`/`git push` sin aprobación explícita del humano; tras cada cambio preguntar si se sube a Gitea (`aabeijon/ETL`, rama master). Aplica al agente principal y a todos los subagentes. Motivo: el repo ya está versionado en Gitea.
+- **Eliminados**: `tableros/transportes/app.py`, `lib/validador_sap.py`, `lib/validador_pg.py`.
+- **`main_validador.py` reescrito completo** (~810 líneas, un solo archivo): valida las 6 fuentes de cualquier tablero (SAP vía lib/sap_conn, Google Sheets vía lib/gsheet_conn, DEPC vía lib/depc_conn, SQL Server vía lib/sqlserver_conn, SQLite directo, Siomaa directo a la API). Compara SUM por columna numérica + row count entre fuente y PostgreSQL (tolerancia <0.01%). Detecta duplicados (si PG tiene filas de más, difieren row count y SUMs). Coerción numérica robusta (`_parse_local_number`/`to_numeric_series`/`is_numeric_column`: detecta '$1.234,56', '1,234.56'). CLI sin cambios: `python main_validador.py <tablero|sap|sheets|siomaa|depc|sqlserver|sqlite> [query_filter]`.
+- Correcciones sobre el código histórico: (a) SAP ahora filtra la fuente con el MISMO DocDate >= 2021-06-01 que PG; (b) DEPC row-count: en full load la diferencia es DIF real, en fallback 30d es informativa; (c) Sheets usa `clean_name(..., preserve_case=True)` igual que el pipeline.
+- Mantiene: skip de `sincro_date`, skip de queries solo-exportación (`querygsheet_sap`/`queryexcel_sap`), skip de tableros solo Drive (asignaciones_magny, stockmotos: `drive_folder_id`+`file_name`), skip de siomaa_queries derivadas (con `source_table`/`source_db`, p.ej. siomaavs/tiers/contables).
+- Verificación: smoke tests — transportes sqlite TODO COINCIDE; transportes sqlserver TODO COINCIDE; finanzas sheets TODO COINCIDE; carros depc TODO COINCIDE (tras actualización de PG); lys sap: DIF real de 3 filas en 'Informe de Remitos generados' (PG 434610 vs SAP 434613, probable gap de carga del full SAP, no bug). `py_compile` OK. **NO se commiteó (esperando aprobación humana)**.
+
+### Próximos pasos
+- Decidir si subir los cambios a Gitea (requiere aprobación humana explícita según la nueva regla de oro).
+- Opcional: investigar el DIF transitorio de lys con `log-diagnostician` (probable gap del full SAP, no bug del validador).
+- Diagrama actualizado por memory-keeper (esta entrada): validador único documentado en Secciones 1, 5, 8 y 9; regla de oro Git en Sección 8/9.
+
+### Archivos relevantes
+- /srv/etl/main_validador.py — reescrito completo: validador ÚNICO de 6 fuentes (SUM por columna + row count vs PG, coerción numérica, skips históricos).
+- /srv/etl/lib/validador_sap.py — ELIMINADO (lógica fusionada en main_validador.py).
+- /srv/etl/lib/validador_pg.py — ELIMINADO (lógica fusionada en main_validador.py).
+- /srv/etl/tableros/transportes/app.py — ELIMINADO (script legacy huérfano).
+- /srv/etl/AGENTS.md — Sección 4: regla de oro Git (commits solo con aprobación humana).
+- /srv/etl/docs/AGENTS.md — punto 7 de Reglas de Oro: versionado Git con aprobación humana.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1 (CLI validador 6 fuentes), 5 (árbol lib sin validador_sap/pg + docs/AGENTS.md regla Git), 8 (bloque main_validador + DEUDAS 2026-08-14), 9 (main_validador único, .git con regla de oro).
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---
+
+## [2026-08-14] Exportación "Promedio días Circuito Compras - SOLPED" a Sheets+JSON (gestioncompras) y config en UTF-8
+
+### Objetivo
+Estudio del tablero compras + exportar la query "Promedio días Circuito Compras - SOLPED" a Google Sheets y JSON desde el tablero `gestioncompras` (además de `DATOS_METABASE` ya existente), limpiando de paso el `config.json` de gestioncompras (estaba en latin-1 con mojibake "Promedio d�as").
+
+### Descubrimientos
+- Tablero compras = full load SAP a PG (2 tablas: `Promedio_dias_Circuito_Compras` y `Promedio_dias_Circuito_Compras-SOLPED`), todas las columnas TEXT, sin incremental porque la query no tiene parámetros [%0]/[%1].
+- La exportación a Sheets de la misma query vive en `gestioncompras` (pipeline 1h, `cron_gestioncompras.log`), vía `querygsheet_sap` — MISMO patrón exportador que DATOS_METABASE (NO crea tablas PG).
+- Validador sobre compras reporta diffs transitorios entre ventanas de carga (no bug).
+- El sheet nuevo no existía en Drive (se creó); `DATOS_METABASE` ya existía (ID 1RfAmPDi1Ufrs1kO88m931zhnjbuKTTxHnPOkOnYaEW4).
+
+### Logrado
+- `tableros/gestioncompras/config.json` reescrito de latin-1 a UTF-8 limpio ("Promedio días" en vez de mojibake) con 2 entradas `querygsheet_sap` exportadoras: `DATOS_METABASE` y `Promedio_dias_Circuito_Compras-SOLPED` (sheet + JSON, `save_json: true`), ambas a la carpeta Drive `1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7`.
+- Run verificado OK: sheet `Promedio_dias_Circuito_Compras-SOLPED` con 73 filas LESA (ID 1gfMMmpNXj1gF1TBqS7gK81_fU9mgh3bdvdsxk3UrJeM); JSON `Promedio_dias_Circuito_Compras-SOLPED.json` (ID 122D-hvIdjFXJyKFUVTCTQ_VgBHA5ipSh).
+- config-guardian 6/6 OK, code-guardian PASS. Sin cambios en scheduler (gestioncompras ya corría 1h) ni en `lib/*.py`.
+
+### Próximos pasos
+- Preguntar al humano si subir a Gitea (regla de oro).
+- Deudas previas: config de compras sigue en latin-1; crediticios con mojibake; columnas TEXT de compras sin migrar a DATE.
+
+### Archivos relevantes
+- /srv/etl/tableros/gestioncompras/config.json — UTF-8 con 2 exportaciones querygsheet_sap (DATOS_METABASE + Promedio_dias_Circuito_Compras-SOLPED).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 5, 8 y 9 actualizadas.
+- /srv/etl/docs/tablero-compras.md — revisado; no menciona gestioncompras ni exportaciones (sin cambios).
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---
+
+## [2026-08-14] Continuación sesión validador: fix transformer contables, hardening validador (SQL Server + secrets) y ticket bicicletas
+
+### Objetivo
+Aplicar y documentar las actualizaciones complementarias de la sesión del validador único (2026-08-14): corregir el transformer de contables (conversión indebida de columnas TEXTO a '0.0'), endurecer main_validador.py (SQL Server sin crash y sin leak de secretos Siomaa) y dejar como ticket el incremental de bicicletas caído.
+
+### Descubrimientos
+- `fill_numeric_empty_values()` (tableros/contables/transformer.py) usaba `'nc'` como SUBSTRING → convertía a '0.0' columnas TEXTO: "Cuenta de Existencias" (código 1.1.06.3.02.004), "Currency", "Referencia 2/3 (Cabecera/Fila)", "U_Financieros"; "Descuento Financiero" solo matcheaba vía 'nc'. Detectado por log-diagnostician al ver SUM=0 en Cuenta de Existencias (Auditoria de Stocks).
+- La query 'Stock Actual' de contables referencia la tabla `inventario`, inexistente en VKM_PROD → validate_sqlserver crasheaba (pymssql) y tumbaba toda la corrida.
+- fetch_siomaa_df() armaba la URL concatenando `&Password={SIOMAA_PASSWORD}` y en la excepción imprimía `str(e)` (la URL con el password) → leak de secrets a logs (hallazgo de code-guardian, Regla 5 sin secrets).
+- bicicletas: config `incremental.date_column: "TaxDate"` pero el SELECT de la query SAP 'Informe de Facturación - UN Bicicletas' emite `DocDate` → PG no tiene columna TaxDate → el DELETE del dedup falla con `UndefinedColumn` desde 2026-07-28 (cada corrida horaria FIN exit=1). El fix "exponer TaxDate en el SELECT" (editar OUQR en LESA/MELL/MMSA) falló: el usuario SAP del ETL no tiene privilegio de UPDATE (error 258) → decisión humana: TICKET.
+- Validación global 2026-08-14: TODO COINCIDE en finanzas, repuestos, unificacion, vinnes, carros; DIF transitorios (stock en vivo vs última carga PG) en asignaciones, bicicletas, calidad, lys, transportes, vendedores, ventas, tiers, series_retenidas_y_en_proceso, siomaa (0.12% row); DIF reales investigados: contables Ofertas (~30% menos en PG; query nueva en MELL/MMSA → próximo full la resuelve), compras (PG 0 = race transitorio del rebuild DROP/CREATE/COPY horario), Gastos Fijos (asimetría de ventanas RefDate vs DocDate), PENDIENTES DE ENTREGA (query de estado presente, time-sensitive). sync_history.db congelada en 2026-07-01 (backend de monitoreo no corriendo).
+
+### Logrado
+- Fix `fill_numeric_empty_values()`: `'nc'` → `r'\bnc\b'` (regex word-boundary) + `'descuento'` agregado a `numeric_patterns` + comprobación con `any(re.search(p, col_lower) ...)`. Verificado por unit test: Cuenta de Existencias y Currency quedan texto; Descuento Financiero e Importe numéricos.
+- Hardening `validate_sqlserver()` (main_validador.py): fetch+validate envueltos en try/except → ante query rota marca `no_validada` y NO tumba la corrida. Verificado: `python main_validador.py contables sqlserver` termina OK con "No validadas: 1".
+- Hardening secrets `fetch_siomaa_df()`: ahora `requests.get(url, params=...)` (sin `&Password=` en la URL) y redacta el password en el mensaje de error (`str(e).replace(pwd, '***')`).
+- bicicletas: QUEDÓ COMO TICKET (no se arregló); alternativas futuras documentadas: (a) editar la query en SAP Query Manager con usuario admin (diff ya preparado: agregar `T0."TaxDate"`/`T90."TaxDate"` a SELECT externo + 2 subqueries + GROUP BY, 8 ocurrencias), o (b) cambiar `date_column` a `DocDate`.
+- Diagrama actualizado: Sección 8 (bloque `tableros/contables/transformer.py`, bloque `main_validador.py` con hardening, caja DEUDAS con 4 entradas nuevas 2026-08-14) y Sección 9 (hardening de main_validador, nota ⚠ contables transformer, nota ⚠ bicicletas).
+
+### Próximos pasos
+- Para bicicletas: aplicar alternativa (a) con admin de SAP o (b) `date_column` → "DocDate" cuando se decida; mientras tanto `bicicletas_inc` falla cada corrida horaria (exit=1).
+- Resolver DIF reales: contables Ofertas tras el próximo full (query nueva MELL/MMSA); Gastos Fijos asimetría de ventanas RefDate vs DocDate; PENDIENTES DE ENTREGA es time-sensitive por diseño.
+- Investigar la sync_history.db congelada en 2026-07-01 (backend de monitoreo no corriendo) cuando se retome el monitoreo.
+- Preguntar al humano si subir los cambios a Gitea (regla de oro).
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/transformer.py — `fill_numeric_empty_values()`: `r'\bnc\b'` + `'descuento'` + `any(re.search(...))` (fix 2026-08-14).
+- /srv/etl/main_validador.py — `validate_sqlserver()` con try/except (no_validada, sin tumba); `fetch_siomaa_df()` con `requests.get(params=...)` + redacción de password (fix 2026-08-14).
+- /srv/etl/tableros/bicicletas/config.json — `date_column: "TaxDate"` vs SELECT que emite DocDate → TICKET (sin cambios de código).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada.

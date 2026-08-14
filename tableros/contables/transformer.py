@@ -1,3 +1,4 @@
+import re
 import pandas as pd
 from datetime import datetime
 
@@ -25,16 +26,16 @@ def fill_numeric_empty_values(df: pd.DataFrame) -> pd.DataFrame:
     
     exclude_patterns = ['fecha', 'date', 'fech', 'periodo']
     numeric_patterns = [
-        'importe', 'cantidad', 'precio', 'venta', 'comisión', 'monto', 
+        'importe', 'cantidad', 'precio', 'venta', 'comisión', 'monto',
         'total', 'tasa', 'porcentaje', 'valor', 'costo', 'factura',
-        'documento', 'nc', 'folio', 'iibb', 'mktg', 'dias'
+        'descuento', 'documento', r'\bnc\b', 'folio', 'iibb', 'mktg', 'dias'
     ]
     
     for col in df.columns:
         col_lower = col.lower()
         if any(p in col_lower for p in exclude_patterns):
             continue
-        if any(p in col_lower for p in numeric_patterns):
+        if any(re.search(p, col_lower) for p in numeric_patterns):
             df[col] = df[col].replace('', None)
             df[col] = pd.to_numeric(df[col], errors='coerce').fillna(0).astype(str)
     
