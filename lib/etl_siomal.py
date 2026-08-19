@@ -138,13 +138,17 @@ def _enrich_siomaavs(engine, table_name):
             conn.execute(text(
                 f'ALTER TABLE public."{table_name}" ADD COLUMN IF NOT EXISTS coincide INTEGER DEFAULT 0'
             ))
+            conn.execute(text(
+                f'ALTER TABLE public."{table_name}" ADD COLUMN IF NOT EXISTS "CompanyDB" TEXT'
+            ))
             conn.commit()
 
         with engine_vinnes.connect() as conn:
             result = conn.execute(text(
-                'SELECT DISTINCT "internalSN" FROM public.detalle_de_vines_entregados WHERE "internalSN" IS NOT NULL'
+                'SELECT DISTINCT "internalSN", "CompanyDB" FROM public.detalle_de_vines_entregados '
+                'WHERE "internalSN" IS NOT NULL AND "CompanyDB" IS NOT NULL'
             ))
-            vin_list = [str(row[0]) for row in result.fetchall()]
+            vin_list = [(str(row[0]), str(row[1])) for row in result.fetchall()]
 
         if not vin_list:
             log_info("[WARN] No hay VINs para enrichment")
@@ -153,26 +157,28 @@ def _enrich_siomaavs(engine, table_name):
         temp_table = '_temp_vinnes_match'
         with engine.connect() as conn:
             conn.execute(text(f'DROP TABLE IF EXISTS public.{temp_table}'))
-            conn.execute(text(f'CREATE TEMP TABLE {temp_table} (vin TEXT)'))
+            conn.execute(text(f'CREATE TEMP TABLE {temp_table} (vin TEXT, companydb TEXT)'))
             conn.commit()
 
         chunks = [vin_list[i:i+5000] for i in range(0, len(vin_list), 5000)]
         with engine.begin() as conn:
             cursor = conn.connection.cursor()
             for chunk in chunks:
-                values = ','.join([f"('{v.replace(chr(39), chr(39)+chr(39))}')" for v in chunk])
-                cursor.execute(f'INSERT INTO {temp_table} (vin) VALUES {values}')
+                values = ','.join([
+                    f"('{v.replace(chr(39), chr(39)+chr(39))}','{c.replace(chr(39), chr(39)+chr(39))}')"
+                    for v, c in chunk
+                ])
+                cursor.execute(f'INSERT INTO {temp_table} (vin, companydb) VALUES {values}')
             cursor.close()
 
         with engine.connect() as conn:
             conn.execute(text(f"""
                 UPDATE public."{table_name}" t
-                SET coincide = 1
-                WHERE EXISTS (
-                    SELECT 1 FROM {temp_table} v
-                    WHERE v.vin = t."VIN"
-                )
-                AND t.coincide = 0
+                SET coincide = 1,
+                    "CompanyDB" = v.companydb
+                FROM {temp_table} v
+                WHERE v.vin = t."VIN"
+                  AND t."CompanyDB" IS NULL
             """))
             conn.commit()
 

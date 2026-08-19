@@ -61,21 +61,25 @@ def enrich_with_vinnes_sql(engine_siomaavs, table_name='patentamientos_vinnes_en
             conn.execute(sa.text(
                 f'ALTER TABLE public."{table_name}" ADD COLUMN IF NOT EXISTS coincide INTEGER DEFAULT 0'
             ))
+            conn.execute(sa.text(
+                f'ALTER TABLE public."{table_name}" ADD COLUMN IF NOT EXISTS "CompanyDB" TEXT'
+            ))
             conn.commit()
-        print(f"  - [SIOMAAVS] Columna 'coincide' lista", flush=True)
+        print(f"  - [SIOMAAVS] Columnas 'coincide' y 'CompanyDB' listas", flush=True)
         
         print(f"  - [SIOMAAVS] Creando tabla temporal de VINs en siomaavs...", flush=True)
         with engine_vinnes.connect() as conn:
             result = conn.execute(sa.text(
-                'SELECT DISTINCT "internalSN" FROM public.detalle_de_vines_entregados WHERE "internalSN" IS NOT NULL'
+                'SELECT DISTINCT "internalSN", "CompanyDB" FROM public.detalle_de_vines_entregados '
+                'WHERE "internalSN" IS NOT NULL AND "CompanyDB" IS NOT NULL'
             ))
-            vin_list = [str(row[0]) for row in result.fetchall()]
+            vin_list = [(str(row[0]), str(row[1])) for row in result.fetchall()]
         print(f"  - [SIOMAAVS] {len(vin_list)} VINs cargados desde vinnes", flush=True)
 
         temp_table = '_temp_vinnes_match'
         with engine_siomaavs.connect() as conn:
             conn.execute(sa.text(f'DROP TABLE IF EXISTS public.{temp_table}'))
-            conn.execute(sa.text(f'CREATE TEMP TABLE {temp_table} (vin TEXT)'))
+            conn.execute(sa.text(f'CREATE TEMP TABLE {temp_table} (vin TEXT, companydb TEXT)'))
             conn.commit()
         
         if vin_list:
@@ -83,8 +87,11 @@ def enrich_with_vinnes_sql(engine_siomaavs, table_name='patentamientos_vinnes_en
             with engine_siomaavs.begin() as conn:
                 cursor = conn.connection.cursor()
                 for chunk in chunks:
-                    values = ','.join([f"('{v.replace('\'', '\'\'')}')" for v in chunk])
-                    cursor.execute(f'INSERT INTO {temp_table} (vin) VALUES {values}')
+                    values = ','.join([
+                        f"('{v.replace(chr(39), chr(39)+chr(39))}','{c.replace(chr(39), chr(39)+chr(39))}')"
+                        for v, c in chunk
+                    ])
+                    cursor.execute(f'INSERT INTO {temp_table} (vin, companydb) VALUES {values}')
                 cursor.close()
             print(f"  - [SIOMAAVS] VINs insertados en tabla temporal", flush=True)
         else:
@@ -94,12 +101,11 @@ def enrich_with_vinnes_sql(engine_siomaavs, table_name='patentamientos_vinnes_en
         print(f"  - [SIOMAAVS] Ejecutando UPDATE con JOIN a temp table...", flush=True)
         update_query = sa.text(f"""
             UPDATE public."{table_name}" t
-            SET coincide = 1
-            WHERE EXISTS (
-                SELECT 1 FROM {temp_table} v
-                WHERE v.vin = t."VIN"
-            )
-            AND t.coincide = 0
+            SET coincide = 1,
+                "CompanyDB" = v.companydb
+            FROM {temp_table} v
+            WHERE v.vin = t."VIN"
+              AND t."CompanyDB" IS NULL
         """)
         
         with engine_siomaavs.connect() as conn:

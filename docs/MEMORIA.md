@@ -651,3 +651,63 @@ Aplicar y documentar las actualizaciones complementarias de la sesión del valid
 - /srv/etl/tableros/bicicletas/config.json — `date_column: "TaxDate"` vs SELECT que emite DocDate → TICKET (sin cambios de código).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 8 y 9 actualizadas.
 - /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---
+
+## [2026-08-18] Unificación de exportaciones gestioncompras: UN spreadsheet DATOS_METABASE con 2 pestañas
+
+### Objetivo
+Unificar las 2 exportaciones `querygsheet_sap` del tablero `gestioncompras` en UN SOLO spreadsheet (`DATOS_METABASE`) con 2 pestañas, manteniendo los 2 JSON exportados separados con sus nombres previos.
+
+### Descubrimientos
+- El transformer local por sí solo NO puede cruzar queries ni controlar pestañas: se aplica por df (por query/empresa) antes del upload a Sheets/JSON.
+- `load_local_transformer` (lib/etl_shared.py:49-50) espera la función `transform`, NO `transform_local` — el transformer de `crediticios` define `transform_local` y por eso su transformación local NO se aplica. `gestioncompras` ahora define `transform` (placeholder no-op).
+- Bug inicial en `_ensure_tab` (lib/gsheet_write.py): renombraba CUALQUIER pestaña única (no solo la default "Sheet1") → la 2da query re-renombraba la pestaña de la 1ra y pisaba sus datos; se corrigió a `title == 'Sheet1'` como única condición de rename.
+- `_ensure_tab` reusa la pestaña si existe, crea con addSheet si no; `_write_dataframe_to_gsheet` y `upload_dataframe_to_gsheet` aceptan `sheet_name` (backward-compatible: si es None, primera pestaña como antes); `_apply_currency_format` recibe el `sheet_id` real.
+
+### Logrado
+- Spreadsheet `DATOS_METABASE` (carpeta Drive `1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7`) con 2 pestañas: "Promedio días Circuito Compras" (7678 filas) y "Promedio días Circuito Compras - SOLPED" (76 filas).
+- JSONs separados e intactos: `DATOS_METABASE.json` y `Promedio_dias_Circuito_Compras-SOLPED.json` (vía `json_file_name`).
+- `lib/gsheet_write.py` extendido para multi-pestaña; `lib/etl_sap.py`: upload con `sheet_name=q.get("tab")` y JSON con `q.get("json_file_name", file_name)`; `tableros/gestioncompras/config.json`: mismo `file_name` "DATOS_METABASE" + `tab` por query; nuevo `tableros/gestioncompras/transformer.py` con `transform(df)` no-op.
+- code-guardian PASS (6/6), config-guardian APROBADO (6/6).
+- El spreadsheet viejo `Promedio_dias_Circuito_Compras-SOLPED` queda en Drive sin borrar (decisión del usuario).
+
+### Próximos pasos
+- Preguntar al humano si subir los cambios a Gitea (regla de oro).
+- (Opcional) revisar si `crediticios` debería renombrar `transform_local` → `transform` para que su transformación local se aplique.
+
+### Archivos relevantes
+- /srv/etl/lib/gsheet_write.py — multi-pestaña: `_escape_sheet_name`, `_list_sheets`, `_ensure_tab` (rename solo si única pestaña default "Sheet1", addSheet si no), `sheet_name` en upload/_write, `_apply_currency_format` con sheet_id real.
+- /srv/etl/lib/etl_sap.py — bloque `querygsheet_sap`: upload con `sheet_name=q.get("tab")`; JSON con `q.get("json_file_name", file_name)`.
+- /srv/etl/tableros/gestioncompras/config.json — 2 entradas `querygsheet_sap` con mismo `file_name` "DATOS_METABASE" + `tab`; `queries[1]` con `json_file_name`.
+- /srv/etl/tableros/gestioncompras/transformer.py — NUEVO placeholder `transform(df)` no-op.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.1/3, 5, 6, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---
+
+## [2026-08-19] Columna CompanyDB en siomaavs (enriquecimiento cross-DB con vinnes multi-empresa)
+
+### Objetivo
+Agregar la columna `CompanyDB` al tablero `siomaavs` (tabla `PATENTAMIENTOS_VINNES_ENRIQUECIDA` en DB `siomaavs`), siguiendo el patrón de otros tableros SAP multi-empresa: distinguir el origen SAP (LESA/RUTA6) de cada VIN enriquecido desde vinnes.
+
+### Descubrimientos
+- vinnes (`detalle_de_vines_entregados`) es SAP multi-empresa pero solo tiene LESA y RUTA6; **0 VINs con >1 empresa** (verificado en producción: LESA 405316, RUTA6 27179, NULL 2581974; coincide=1 = 432495 = suma LESA+RUTA6).
+- El enriquecimiento usa tabla TEMP de sesión (`_temp_vinnes_match`), no una tabla física: `CREATE TEMP TABLE (vin TEXT, companydb TEXT)` + inserts en chunks de 5000.
+
+### Logrado
+- `_enrich_siomaavs()` (lib/etl_siomal.py): ahora hace `ALTER TABLE ADD COLUMN IF NOT EXISTS "CompanyDB" TEXT` (junto al `coincide`); la query a vinnes trae `SELECT DISTINCT "internalSN", "CompanyDB" FROM public.detalle_de_vines_entregados WHERE "internalSN" IS NOT NULL AND "CompanyDB" IS NOT NULL`; la temp `_temp_vinnes_match` es `(vin TEXT, companydb TEXT)` y se insertan ambos valores; el `UPDATE ... SET coincide=1, "CompanyDB"=v.companydb FROM temp v WHERE v.vin = t."VIN" AND t."CompanyDB" IS NULL`; filas sin match quedan `CompanyDB = NULL`.
+- Mismo cambio sincronizado en `tableros/siomaavs/transformer.py` (`enrich_with_vinnes_sql`, versión standalone del enriquecimiento).
+- Verificado en producción: coincide=1 = 432495 = LESA+RUTA6 (sin duplicados por multi-empresa).
+- Diagrama actualizado: Sección 3.3 (bloque `_enrich_siomaavs()`).
+
+### Próximos pasos
+- El scheduler `siomaavs_inc` horario ya aplica este enriquecimiento automáticamente (no requiere cambios).
+- El validador de `siomaavs` NO aplica por ser tablero derivado (source_table, no fuente directa).
+- Preguntar al humano si subir los cambios a Gitea (regla de oro).
+
+### Archivos relevantes
+- /srv/etl/lib/etl_siomal.py — `_enrich_siomaavs()`: ADD COLUMN IF NOT EXISTS "CompanyDB" TEXT + query vinnes con DISTINCT internalSN/CompanyDB + temp (vin, companydb) + UPDATE con JOIN y filtro `"CompanyDB" IS NULL`.
+- /srv/etl/tableros/siomaavs/transformer.py — `enrich_with_vinnes_sql`: versión standalone con el mismo cambio (CompanyDB).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 3.3 actualizada.
+- /srv/etl/docs/MEMORIA.md — esta entrada.

@@ -368,6 +368,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     └─▶ ¿Hay google_sheets? → NO elimina tablas de GS (las preserva)                       │
 │    │                                                                                             │
     │    ├─▶ PASO 3: load_local_transformer(tablero_name) → busca transformer.py local               │
+    │    │     ⚠ (2026-08-18) espera función `transform`, NO `transform_local`: crediticios define  │
+    │    │       transform_local → NO se aplica; gestioncompras define transform (no-op)            │
     │    │                                                                                             │
     │    ├─▶ PASO 3b: PRE-SCAN "sincro_date" (2026-08-10)                                             │
     │    │     ├─▶ sincro_tables = [] (junto a total_queries/total_rows/errors, ANTES del try)       │
@@ -379,7 +381,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │   ├─▶ DETECTAR TIPO DE QUERY:                                                              │
 │    │   │     │                                                                                   │
 │    │   │     ├─▶ ¿Tiene clave "querygsheet_sap"?                                                 │
-│    │   │     │     ├─▶ Extrae query_name, folder_id (gsheet), file_name                          │
+│    │   │     │     ├─▶ Extrae query_name, folder_id (gsheet), file_name; opcionales: "tab"       │
+│    │   │     │     │     (pestaña destino del sheet) y "json_file_name" (nombre JSON distinto)   │
 │    │   │     │     ├─▶ ¿query_filter aplica? → skip si no coincide                              │
 │    │   │     │     ├─▶ Por cada empresa (LESA,RUTA6,MELL,MMSA):                                  │
 │    │   │     │     │     ├─▶ get_query_from_manager() → obtiene SQL del Query Manager           │
@@ -391,11 +394,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │   │     │     ├─▶ Concatena chunks de todas las empresas en df_full                         │
 │    │   │     │     ├─▶ Reindexa columnas para que coincidan todas las empresas                  │
 │    │   │     │     ├─▶ Unifica con pd.concat()                                                   │
-│    │   │     │     ├─▶ Upload a Google Sheets: upload_dataframe_to_gsheet()                      │
-│    │   │     │     │     └─▶ NO crea tabla en PostgreSQL (solo exporta)                         │
+│    │   │     │     ├─▶ Upload: upload_dataframe_to_gsheet(df, folder_id, file_name,              │
+│    │   │     │     │     sheet_name=q.get("tab")) → escribe en PESTAÑA "tab" (2026-08-18);       │
+│    │   │     │     │     mismo file_name en varias queries = UN spreadsheet con VARIAS pestañas  │
+│    │   │     │     │     (gestioncompras: DATOS_METABASE con 2 tabs; NO crea tabla PostgreSQL)   │
 │    │   │     │     ├─▶ ¿"save_json": true? (opcional, default OFF)                               │
-│    │   │     │     │     └─▶ upload_json_to_drive(final_df, folder_id, file_name)               │
-│    │   │     │     │           → sube "<file_name>.json" a la MISMA carpeta Drive                │
+│    │   │     │     │     └─▶ upload_json_to_drive(final_df, folder_id,                          │
+│    │   │     │     │           q.get("json_file_name", file_name))  (2026-08-18)                 │
+│    │   │     │     │           → sube "<json_name>.json" a la MISMA carpeta Drive                │
 │    │   │     │     │             (reutiliza función runners; log_export_ok; default OFF)         │
 │    │   │     │     └─▶ CONTINUE (siguiente query)                                               │
 │    │   │     │                                                                                   │
@@ -651,11 +657,16 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │          │                                                                                       │
 │          └─▶ ¿tablero_name == "siomaavs" Y source_table existe Y row_count > 0?                 │
 │                └─▶ _enrich_siomaavs() → enriquecimiento cross-DB con vinnes:                     │
-│                      ├─▶ ALTER TABLE ADD COLUMN coincide INTEGER DEFAULT 0                      │
-│                      ├─▶ Obtiene DISTINCT "internalSN" de DB vinnes                             │
-│                      ├─▶ Crea tabla temporal _temp_vinnes_match en chunks de 5000               │
-│                      ├─▶ UPDATE siomaavs SET coincide=1 WHERE VIN IN (SELECT FROM temp)         │
-│                      └─▶ DROP TABLE temp                                                        │
+│                      ├─▶ ALTER TABLE ADD COLUMN IF NOT EXISTS coincide INTEGER DEFAULT 0         │
+│                      │        + ADD COLUMN IF NOT EXISTS "CompanyDB" TEXT                        │
+│                      ├─▶ SELECT DISTINCT "internalSN", "CompanyDB" de vinnes:                    │
+│                      │        (vinnes.detalle_de_vines_entregados, SAP multi-empresa)            │
+│                      ├─▶ Crea temp _temp_vinnes_match (vin TEXT, companydb TEXT) chunks 5000    │
+│                      ├─▶ UPDATE t SET coincide=1, "CompanyDB"=v.companydb FROM temp v            │
+│                      │        WHERE v.vin = t."VIN" AND t."CompanyDB" IS NULL                    │
+│                      │        → Filas sin match: CompanyDB = NULL (no se actualizan)             │
+│                      ├─▶ Stats coincide=0/1 → log                                                │
+│                      └─▶ DROP TABLE temp                                                         │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -1029,7 +1040,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── sap_a_dataframe.py                       ← Script legacy SAP a SQLite (no usado)        │
 │  │   ├── gsheet_conn.py                           ← Conexión Google: OAuth2 + SA + retry automático   │
 │  │   ├── gsheet_excel.py                          ← Parseo de Excel desde Drive                   │
-│  │   ├── gsheet_write.py                          ← Escritura a Google Sheets                     │
+│  │   ├── gsheet_write.py                          ← Escritura a Google Sheets (multi-pestaña:     │
+│  │   │                                              _ensure_tab/_list_sheets/_escape_sheet_name;  │
+│  │   │                                              sheet_name opcional; _apply_currency_format   │
+│  │   │                                              usa sheet_id real) — 2026-08-18                │
 │  │   ├── etl_sheets.py                            ← Pipeline Google Sheets                       │
 │  │   ├── etl_drive_export.py                      ← Exportación a Google Drive (Excel + JSON, requiere Shared Drive)│
 │  │   ├── siomaa_conn.py                           ← Conexión API Siomaa (patentamientos)        │
@@ -1101,7 +1115,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_sheets.log                               ← Log de Google Sheets                        │
 │  ├── cron_crediticios.log                          ← Log de crediticios                            │
 │  ├── cron_transporteplanta.log                     ← Log de transporteplanta                       │
-│  ├── cron_gestioncompras.log                       ← gestioncompras: 2 exports Drive             │
+│  ├── cron_gestioncompras.log                       ← gestioncompras: 1 sheet DATOS_METABASE       │
+│  │                                                  (2 pestañas) + 2 JSONs (2026-08-18)            │
 │  ├── cron_asignaciones.log                         ← Log de asignaciones                           │
 │  ├── cron_carros.log                               ← Log de carros (DEPC)                        │
 │  ├── cron_contables_depc.log                       ← Log de contables_depc (DEPC Pedidos)        │
@@ -1199,7 +1214,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  │                                                                                        │  │   │
 │  │  │  2. Transformación Local (tableros/<nombre>/transformer.py):                          │  │   │
 │  │  │     ├─▶ tiers: clasifica motos en 5 Tiers según cilindrada y marca                     │  │   │
-│  │  │     └─▶ Otros: placeholders (devuelven df sin modificar)                              │  │   │
+│  │  │     └─▶ Otros: placeholders (devuelven df sin modificar). ⚠ load_local_transformer     │  │   │
+│  │  │          espera `transform`, NO `transform_local` — crediticios define transform_local  │  │   │
+│  │  │          → no se aplica; gestioncompras/transformer.py = transform() no-op (2026-08-18) │  │   │
 │  │  └──────────────────────────────────────────────────────────────────────────────────────┘  │   │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘   │
 │         │                    │                        │                      │                    │
@@ -1381,6 +1398,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
     │  │                   ¿query == "sincro_date"? → LOG + CONTINUE (marcador, 2026-08-10)           │
     │  │                   ¿sincro_tables no vacío? → finally: CREATE/DELETE/INSERT CURRENT_TIMESTAMP │
     │  │                   (1 fila; no-op sin entry; se escribe aun si la corrida falla)               │
+    │  │                   (2026-08-18) querygsheet_sap: upload con sheet_name=q.get("tab"); JSON     │
+    │  │                   con q.get("json_file_name", file_name) → gestioncompras unifica 2 queries │
+    │  │                   en UN spreadsheet DATOS_METABASE con 2 pestañas (7678 + 76 filas)          │
     │  └─▶ get_query_from_manager(): ¿En OUQR? → ¿En OWTR?                                            │
 │  └─▶ expected_tables (FIX 2026-08-03): incluye queries + siomaa + sqlite + sqlserver + depc +   │
 │        cifs + google_sheets → sync_database_tables (DROP CASCADE) ya NO borra tablas de otras    │
@@ -1552,12 +1572,15 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/pg_conn.py            ← Conexión PostgreSQL: create_engine() desde variables de entorno     │
 │                                                                                                   │
 │  lib/sap_conn.py           ← Conexión SAP HANA + Query Manager (OUQR/OWTR) + fetch por chunks   │
-│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); querygsheet_sap: exporta además JSON a Drive si "save_json": true (2026-08-05); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
+│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
 │  lib/sap_a_dataframe.py    ← Script legacy (no usado) para extraer SAP a SQLite                 │
 │                                                                                                   │
 │  lib/gsheet_conn.py        ← Conexión Google: OAuth2 + SA + retry automático en get_access_token()   │
 │  lib/gsheet_excel.py       ← Parseo de archivos Excel descargados de Drive                      │
-│  lib/gsheet_write.py       ← Escritura a Google Sheets (crea/actualiza spreadsheets)            │
+│  lib/gsheet_write.py       ← Escritura Google Sheets multi-pestaña (2026-08-18): _ensure_tab      │
+│                               reusa pestaña si existe, renombra "Sheet1" solo si es la única      │
+│                               pestaña default, crea con addSheet si no; sheet_name opcional       │
+│                               (None → primera pestaña); _apply_currency_format con sheet_id real  │
 │  lib/etl_sheets.py         ← Pipeline Google Sheets: descubre hojas, clean columns, carga a PG  │
 │  lib/etl_drive_export.py   ← Exporta DataFrames a Google Drive: Excel (upload_to_drive) y JSON (upload_json_to_drive, usada por runners y querygsheet_sap save_json); requiere Shared Drive    │
 │                                                                                                   │
@@ -1580,14 +1603,20 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ⚠ contables: "Trazabilidad Entregas / FC - Motos" (TrazabilidadEntregasFCMotos) incremental     │
 │    lookback 1, date_column "Fecha Entrega" (corregido 2026-08-13; la query filtra por            │
 │    T4."TaxDate" = "Fecha Entrega"; ver Sección 7) — query solo en LESA y RUTA6                   │
-│  ⚠ gestioncompras (2026-08-14): querygsheet_sap ×2 (sheet + JSON save_json:true)               │
-│     → DATOS_METABASE + Promedio_dias_Circuito_Compras-SOLPED; carpeta Drive                  │
-│      folder 1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7; NO crea tablas PG; config UTF-8                  │
+│  ⚠ gestioncompras (2026-08-18): querygsheet_sap ×2 → UN SOLO spreadsheet DATOS_METABASE con     │
+│     2 pestañas: "Promedio días Circuito Compras" (7678 filas) y "... - SOLPED" (76 filas);       │
+│     + 2 JSON separados (DATOS_METABASE.json y Promedio_dias_Circuito_Compras-SOLPED.json);       │
+│     carpeta Drive folder 1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7; NO crea tablas PG; config UTF-8;     │
+│     transformer.py nuevo placeholder transform() (no-op); sheet viejo -SOLPED queda en Drive     │
+│     sin borrar (decisión del usuario). Antes (2026-08-14): 2 spreadsheets separados.             │
 │  ⚠ bicicletas (2026-08-14): incremental CAÍDO → TICKET (no arreglado). date_column "TaxDate"      │
 │     pero el SELECT de 'Informe de Facturación - UN Bicicletas' emite DocDate → PG sin TaxDate →    │
 │     DELETE dedup UndefinedColumn desde 2026-07-28; fix en OUQR imposible (usuario SAP sin UPDATE   │
 │     error 258). Ver Sección 8 DEUDAS.                                                              │
 │  tableros/<nombre>/transformer.py  ← Lógica de transformación específica del tablero            │
+│                              ⚠ (2026-08-18) load_local_transformer espera `transform`, NO       │
+│                              `transform_local`: crediticios define transform_local → no se       │
+│                              aplica; gestioncompras tiene transformer.py con transform() (no-op) │
 │                              ⚠ contables (2026-08-14): fill_numeric_empty_values() usa regex      │
 │                              r'\bnc\b' (word-boundary) + 'descuento' en numeric_patterns y        │
 │                              any(re.search(...)) → NO convierte TEXTO a '0.0' ("Cuenta de         │
