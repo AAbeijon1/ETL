@@ -711,3 +711,27 @@ Agregar la columna `CompanyDB` al tablero `siomaavs` (tabla `PATENTAMIENTOS_VINN
 - /srv/etl/tableros/siomaavs/transformer.py — `enrich_with_vinnes_sql`: versión standalone con el mismo cambio (CompanyDB).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Sección 3.3 actualizada.
 - /srv/etl/docs/MEMORIA.md — esta entrada.
+
+## [2026-08-19] itemName y custmrName en siomaavs (entrega más reciente por VIN desde vinnes)
+
+### Objetivo
+Continuar el enriquecimiento cross-DB de `siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA`: además de `CompanyDB`, sumar `itemName` y `custmrName` (ítem y cliente de la entrega SAP) provenientes de `vinnes.detalle_de_vines_entregados` (SAP multi-empresa de entregas).
+
+### Descubrimientos
+- vinnes tiene 503.512 filas / 503.488 VINs únicos: solo 24 VINs tienen 2 filas (entregas distintas), por eso la query usa `SELECT DISTINCT ON ("internalSN") ... ORDER BY "internalSN", "dlvryDate" DESC NULLS LAST` → toma la entrega más reciente.
+- El guard del UPDATE `(t."CompanyDB" IS NULL OR t."itemName" IS NULL)` hace que el backfill respete filas ya enriquecidas (no pisa coincidencias previas).
+- Verificado en producción: 432.495 filas con coincide=1 y itemName+custmrName; 0 coincidencias sin itemName.
+
+### Logrado
+- `_enrich_siomaavs()` (lib/etl_siomal.py): 2 `ALTER TABLE ADD COLUMN IF NOT EXISTS` extras (`"itemName"`, `"custmrName"` TEXT); query a vinnes con `DISTINCT ON ("internalSN")` trayendo también `"itemName"`/`"custmrName"` y `ORDER BY "dlvryDate" DESC NULLS LAST`; temp `_temp_vinnes_match (vin, companydb, itemname, custmrname)`; `UPDATE ... SET coincide=1, "CompanyDB"=v.companydb, "itemName"=v.itemname, "custmrName"=v.custmrname ... WHERE v.vin = t."VIN" AND (t."CompanyDB" IS NULL OR t."itemName" IS NULL)`.
+- Mismo cambio sincronizado en `tableros/siomaavs/transformer.py` (`enrich_with_vinnes_sql`).
+- Diagrama actualizado: Sección 3.3 (bloque `_enrich_siomaavs()`).
+
+### Próximos pasos
+- Commit a Gitea pendiente (regla de oro: requiere aprobación humana) — cubre este cambio + el de CompanyDB anterior.
+
+### Archivos relevantes
+- /srv/etl/lib/etl_siomal.py — `_enrich_siomaavs()`: ADD COLUMN coincide/CompanyDB/itemName/custmrName + SELECT DISTINCT ON (dlvryDate DESC NULLS LAST) + temp 4 columnas + UPDATE con guard OR.
+- /srv/etl/tableros/siomaavs/transformer.py — `enrich_with_vinnes_sql`: versión standalone sincronizada.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 3.3 actualizada (bloque `_enrich_siomaavs()`).
+- /srv/etl/docs/MEMORIA.md — esta entrada.

@@ -659,12 +659,20 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                └─▶ _enrich_siomaavs() → enriquecimiento cross-DB con vinnes:                     │
 │                      ├─▶ ALTER TABLE ADD COLUMN IF NOT EXISTS coincide INTEGER DEFAULT 0         │
 │                      │        + ADD COLUMN IF NOT EXISTS "CompanyDB" TEXT                        │
-│                      ├─▶ SELECT DISTINCT "internalSN", "CompanyDB" de vinnes:                    │
+│                      │        + ADD COLUMN IF NOT EXISTS "itemName" TEXT                         │
+│                      │        + ADD COLUMN IF NOT EXISTS "custmrName" TEXT                       │
+│                      ├─▶ SELECT DISTINCT ON ("internalSN") "internalSN", "CompanyDB",            │
+│                      │        "itemName", "custmrName" de vinnes:                               │
 │                      │        (vinnes.detalle_de_vines_entregados, SAP multi-empresa)            │
-│                      ├─▶ Crea temp _temp_vinnes_match (vin TEXT, companydb TEXT) chunks 5000    │
-│                      ├─▶ UPDATE t SET coincide=1, "CompanyDB"=v.companydb FROM temp v            │
-│                      │        WHERE v.vin = t."VIN" AND t."CompanyDB" IS NULL                    │
-│                      │        → Filas sin match: CompanyDB = NULL (no se actualizan)             │
+│                      │        ORDER BY "internalSN", "dlvryDate" DESC NULLS LAST                 │
+│                      │        → 24 VINs con 2 filas: DISTINCT ON toma la entrega más reciente   │
+│                      ├─▶ Crea temp _temp_vinnes_match (vin TEXT, companydb TEXT,                 │
+│                      │        itemname TEXT, custmrname TEXT) chunks 5000                     │
+│                      ├─▶ UPDATE t SET coincide=1, "CompanyDB"=v.companydb,                     │
+│                      │        "itemName"=v.itemname, "custmrName"=v.custmrname FROM temp v     │
+│                      │        WHERE v.vin = t."VIN"                                             │
+│                      │          AND (t."CompanyDB" IS NULL OR t."itemName" IS NULL)             │
+│                      │        → Filas sin match: CompanyDB/itemName/custmrName = NULL       │
 │                      ├─▶ Stats coincide=0/1 → log                                                │
 │                      └─▶ DROP TABLE temp                                                         │
 │                                                                                                   │
