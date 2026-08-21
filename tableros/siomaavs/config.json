@@ -10,5 +10,15 @@
         "lookback_days": 3
       }
     }
+  ],
+  "drive_exports": [
+    {
+      "source_table": "PATENTAMIENTOS_VINNES_ENRIQUECIDA",
+      "folder_id": "1HYGT5mzRSRSwycx987kXyOOaenF9BUcd",
+      "file_name": "Patentamientos_Enriquecidos_TVS",
+      "filter": {
+        "MARCA": "TVS"
+      }
+    }
   ]
 }

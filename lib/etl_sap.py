@@ -142,13 +142,14 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     for i, df in enumerate(df_full):
                         df_full[i] = df.reindex(columns=all_cols)
                     final_df = pd.concat(df_full, ignore_index=True)
-                    if upload_dataframe_to_gsheet(final_df, folder_id, file_name):
+                    if upload_dataframe_to_gsheet(final_df, folder_id, file_name, sheet_name=q.get("tab")):
                         total_queries += 1
                         total_rows += len(final_df)
                         log_export_ok("GSHEET", file_name, len(final_df))
                     if q.get("save_json"):
-                        if upload_json_to_drive(final_df, folder_id, file_name):
-                            log_export_ok("DRIVE JSON", file_name, len(final_df))
+                        json_name = q.get("json_file_name", file_name)
+                        if upload_json_to_drive(final_df, folder_id, json_name):
+                            log_export_ok("DRIVE JSON", json_name, len(final_df))
                     del final_df
                     del df_full
                     gc.collect()

@@ -676,6 +676,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                      ├─▶ Stats coincide=0/1 → log                                                │
 │                      └─▶ DROP TABLE temp                                                         │
 │                                                                                                   │
+│          └─▶ drive_exports = config.get("drive_exports", [])                                   │
+│                └─▶ POR CADA exp en drive_exports[]:                                            │
+│                      └─▶ _handle_siomaa_drive_exports(exp):                                    │
+│                            ├─▶ query PostgreSQL de table_name (siomaa/siomaavs)                │
+│                            ├─▶ Aplicar filtros (ej: MARCA == "TVS")                            │
+│                            ├─▶ Exportar a Excel (upload_to_drive en lib/etl_drive_export.py)   │
+│                            └─▶ Carpeta: exp.get("folder_id")                                   │
+│                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -1593,7 +1601,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/etl_drive_export.py   ← Exporta DataFrames a Google Drive: Excel (upload_to_drive) y JSON (upload_json_to_drive, usada por runners y querygsheet_sap save_json); requiere Shared Drive    │
 │                                                                                                   │
 │  lib/siomaa_conn.py        ← Conexión API Siomaa: batching 30d, retry, fetch_and_save           │
-│  lib/etl_siomal.py         ← Pipeline Siomaa: API directa + tablas derivadas + enrich siomaavs  │
+│  lib/etl_siomal.py         ← Siomaa: API + tablas derivadas + enrich + Drive exports (2026-08-21) │
 │                                                                                                   │
 │  lib/depc_conn.py          ← Conexión API DEPC: batching 30d, normaliza JSON, crea vista       │
 │  lib/etl_depc.py           ← Pipeline DEPC: orquesta extracción y carga                          │
@@ -1621,6 +1629,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │     pero el SELECT de 'Informe de Facturación - UN Bicicletas' emite DocDate → PG sin TaxDate →    │
 │     DELETE dedup UndefinedColumn desde 2026-07-28; fix en OUQR imposible (usuario SAP sin UPDATE   │
 │     error 258). Ver Sección 8 DEUDAS.                                                              │
+│  ⚠ siomaavs (2026-08-21): exportación filtrada MARCA "TVS" a Drive vía drive_exports genérico.   │
 │  tableros/<nombre>/transformer.py  ← Lógica de transformación específica del tablero            │
 │                              ⚠ (2026-08-18) load_local_transformer espera `transform`, NO       │
 │                              `transform_local`: crediticios define transform_local → no se       │

@@ -13,7 +13,7 @@ from lib.etl_drive_export import upload_to_drive
 from lib.etl_logger import (
     log_query_start, log_table_mapping, log_table_prepared, log_table_dropped,
     log_source_progress, log_query_ok, log_query_skip, log_info,
-    log_incremental, log_source_total
+    log_incremental, log_source_total, log_export_start, log_export_ok
 )
 
 
@@ -209,6 +209,52 @@ def _enrich_siomaavs(engine, table_name):
         log_info(f"[!] Error en enrichment: {e}")
 
 
+def _handle_siomaa_drive_exports(engine, config):
+    """Maneja exportaciones a Drive configuradas en el tablero Siomaa."""
+    drive_exports = config.get("drive_exports", [])
+    if not drive_exports:
+        return
+
+    for export in drive_exports:
+        source_table = export.get("source_table")
+        folder_id = export.get("folder_id")
+        file_name = export.get("file_name")
+        filters = export.get("filter", {})
+
+        if not source_table or not folder_id or not file_name:
+            log_info(f"[EXPORT] Configuraci\u00f3n incompleta: {export}")
+            continue
+
+        log_export_start("DRIVE EXCEL", file_name)
+        try:
+            # Leer datos de la tabla
+            with engine.connect() as conn:
+                df = pd.read_sql(text(f'SELECT * FROM public."{source_table}"'), conn)
+            
+            if df.empty:
+                log_info(f"Sin datos en tabla '{source_table}' para exportar")
+                continue
+
+            # Aplicar filtros si existen
+            for col, val in filters.items():
+                if col in df.columns:
+                    df = df[df[col] == val]
+                    log_info(f"Aplicado filtro: {col} = {val}")
+
+            if df.empty:
+                log_info(f"Sin datos tras aplicar filtros para '{file_name}'")
+                continue
+
+            # Exportar
+            if upload_to_drive(df, folder_id, file_name):
+                log_export_ok("DRIVE EXCEL", file_name, len(df))
+            else:
+                log_info(f"Error al subir '{file_name}' a Drive")
+
+        except Exception as e:
+            log_info(f"Error procesando exportaci\u00f3n '{file_name}': {e}")
+
+
 def process_siomal_tablero(engine, config, tablero_name, incremental_mode=False):
     siomaa_queries = config.get("siomaa_queries", [])
     if not siomaa_queries:
@@ -299,5 +345,7 @@ def process_siomal_tablero(engine, config, tablero_name, incremental_mode=False)
         elapsed = time.time() - siomaa_start
         log_query_ok(query_name, row_count, _format_elapsed(elapsed))
         total_tables += 1
+
+    _handle_siomaa_drive_exports(engine, config)
 
     return {'tables': total_tables, 'rows': total_rows, 'elapsed': '0s', 'errors': errors}

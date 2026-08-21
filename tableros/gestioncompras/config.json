@@ -1,7 +1,7 @@
 {
   "use_checkpoint": true,
   "queries": [
-    {"querygsheet_sap": "Promedio días Circuito Compras", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "save_json": true},
-    {"querygsheet_sap": "Promedio días Circuito Compras - SOLPED", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "Promedio_dias_Circuito_Compras-SOLPED", "save_json": true}
+    {"querygsheet_sap": "Promedio días Circuito Compras", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "tab": "Promedio días Circuito Compras", "save_json": true},
+    {"querygsheet_sap": "Promedio días Circuito Compras - SOLPED", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "json_file_name": "Promedio_dias_Circuito_Compras-SOLPED", "tab": "Promedio días Circuito Compras - SOLPED", "save_json": true}
   ]
 }

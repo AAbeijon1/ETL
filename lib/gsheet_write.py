@@ -6,7 +6,7 @@ from lib.gsheet_conn import get_access_token
 from lib.etl_logger import log_info
 
 
-def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name):
+def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name, sheet_name=None):
     try:
         log_info(f"[GSHEET EXPORT] Preparando Google Sheet '{spreadsheet_name}'...")
 
@@ -66,7 +66,7 @@ def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name):
 
         max_attempts = 3
         for attempt in range(max_attempts):
-            result = _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name)
+            result = _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name, sheet_name=sheet_name)
             if result:
                 return True
             if attempt < max_attempts - 1:
@@ -82,7 +82,47 @@ def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name):
         return False
 
 
-def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name):
+def _escape_sheet_name(sheet_name):
+    return sheet_name.replace("'", "''")
+
+
+def _list_sheets(spreadsheet_id, headers):
+    url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}?fields=sheets.properties(sheetId,title,gridProperties)"
+    resp = requests.get(url, headers=headers)
+    if resp.status_code != 200:
+        return []
+    return resp.json().get('sheets', [])
+
+
+def _ensure_tab(spreadsheet_id, sheet_name, headers):
+    sheets = _list_sheets(spreadsheet_id, headers)
+    for s in sheets:
+        props = s['properties']
+        if props.get('title') == sheet_name:
+            return props
+    if len(sheets) == 1 and sheets[0]['properties'].get('title') == 'Sheet1':
+        props = sheets[0]['properties']
+        batch_url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}:batchUpdate"
+        body = {"requests": [{
+            "updateSheetProperties": {
+                "properties": {"sheetId": props.get('sheetId'), "title": sheet_name},
+                "fields": "title"
+            }
+        }]}
+        resp = requests.post(batch_url, headers=headers, json=body)
+        if resp.status_code in [200, 204]:
+            props['title'] = sheet_name
+            return props
+    batch_url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}:batchUpdate"
+    body = {"requests": [{"addSheet": {"properties": {"title": sheet_name}}}]}
+    resp = requests.post(batch_url, headers=headers, json=body)
+    if resp.status_code == 200:
+        return resp.json()['replies'][0]['addSheet']['properties']
+    log_info(f"[GSHEET EXPORT] ERROR: no se pudo crear/renombrar pestaña '{sheet_name}' ({resp.status_code})")
+    return None
+
+
+def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name, sheet_name=None):
     try:
         from decimal import Decimal
 
@@ -102,13 +142,29 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
         cols_count = len(df.columns)
 
         range_end_col = _col_number_to_letter(cols_count)
-        range_name = f"A1:{range_end_col}{rows_count}"
 
-        url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/{range_name}"
         headers = {
             "Authorization": f"Bearer {access_token}",
             "Content-Type": "application/json"
         }
+
+        resolve = None
+        if sheet_name:
+            resolve = _ensure_tab(spreadsheet_id, sheet_name, headers)
+            if not resolve:
+                return False
+        else:
+            sheets = _list_sheets(spreadsheet_id, headers)
+            if sheets:
+                resolve = sheets[0]['properties']
+
+        sheet_id = resolve.get('sheetId', 0) if resolve else 0
+        if sheet_name:
+            range_name = f"'{_escape_sheet_name(sheet_name)}'!A1:{range_end_col}{rows_count}"
+        else:
+            range_name = f"A1:{range_end_col}{rows_count}"
+
+        url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/{range_name}"
 
         body = {
             "values": values,
@@ -120,34 +176,27 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
         resp = requests.put(url, headers=headers, params=params, json=body)
 
         if resp.status_code == 200:
-            get_props_url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}?fields=sheets.properties"
-            get_resp = requests.get(get_props_url, headers=headers)
-            if get_resp.status_code == 200:
-                sheets = get_resp.json().get('sheets', [])
-                if sheets:
-                    sheet_props = sheets[0]['properties']
-                    sheet_id = sheet_props.get('sheetId', 0)
-                    current_rows = sheet_props['gridProperties'].get('rowCount', 0)
-                    if current_rows > rows_count:
-                        batch_url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}:batchUpdate"
-                        batch_body = {
-                            "requests": [{
-                                "deleteDimension": {
-                                    "range": {
-                                        "sheetId": sheet_id,
-                                        "dimension": "ROWS",
-                                        "startIndex": rows_count,
-                                        "endIndex": current_rows
-                                    }
-                                }
-                            }]
+            current_rows = resolve.get('gridProperties', {}).get('rowCount', 0)
+            if current_rows > rows_count:
+                batch_url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}:batchUpdate"
+                batch_body = {
+                    "requests": [{
+                        "deleteDimension": {
+                            "range": {
+                                "sheetId": sheet_id,
+                                "dimension": "ROWS",
+                                "startIndex": rows_count,
+                                "endIndex": current_rows
+                            }
                         }
-                        del_resp = requests.post(batch_url, headers=headers, json=batch_body)
-                        if del_resp.status_code not in [200, 204]:
-                            log_info(f"[WARN] No se pudieron eliminar filas sobrantes: {del_resp.status_code}")
+                    }]
+                }
+                del_resp = requests.post(batch_url, headers=headers, json=batch_body)
+                if del_resp.status_code not in [200, 204]:
+                    log_info(f"[WARN] No se pudieron eliminar filas sobrantes: {del_resp.status_code}")
 
-            log_info(f"[GSHEET EXPORT] OK: '{spreadsheet_name}' actualizado con {len(df)} filas.")
-            _apply_currency_format(df, spreadsheet_id, access_token, cols_count)
+            log_info(f"[GSHEET EXPORT] OK: '{spreadsheet_name}'{'/' + sheet_name if sheet_name else ''} actualizado con {len(df)} filas.")
+            _apply_currency_format(df, spreadsheet_id, access_token, cols_count, sheet_id)
             return True
         else:
             log_info(f"[ERROR] Error escribiendo datos: {resp.status_code} - {resp.text}")
@@ -160,7 +209,7 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
         return False
 
 
-def _apply_currency_format(df, spreadsheet_id, access_token, cols_count):
+def _apply_currency_format(df, spreadsheet_id, access_token, cols_count, sheet_id=0):
     try:
         currency_cols = [
             'Importe Cheques', 'Transferencias', 'Efectivo', 'Total Retenciones',
@@ -176,7 +225,7 @@ def _apply_currency_format(df, spreadsheet_id, access_token, cols_count):
                 requests_list.append({
                     "repeatCell": {
                         "range": {
-                            "sheetId": 0,
+                            "sheetId": sheet_id,
                             "startRowIndex": 1,
                             "startColumnIndex": i,
                             "endColumnIndex": i + 1
