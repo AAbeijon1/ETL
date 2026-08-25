@@ -4,9 +4,11 @@ import pandas as pd
 from lib.etl_shared import clean_name, _format_elapsed, load_local_transformer
 from lib.etl_pg import psql_insert_copy
 from lib.sqlserver_conn import get_sqlserver_engine, fetch_sqlserver_to_dataframe
+from lib.gsheet_write import upload_dataframe_to_gsheet
 from lib.etl_logger import (
     log_query_start, log_table_mapping, log_table_prepared,
-    log_query_ok, log_info, log_source_progress
+    log_query_ok, log_info, log_source_progress,
+    log_export_start, log_export_ok
 )
 
 
@@ -66,6 +68,13 @@ def process_sqlserver_tablero(engine, config, tablero_name, incremental_mode=Fal
             log_source_progress("SQL Server", len(df_batch))
             log_query_ok(query_name, len(df_batch), _format_elapsed(elapsed))
             total_tables += 1
+
+            if isinstance(sq, dict) and sq.get("gsheet"):
+                folder_id = sq["gsheet"]
+                file_name = sq.get("file_name", clean_name(query_name))
+                log_export_start("GSHEET", file_name)
+                if upload_dataframe_to_gsheet(df_batch, folder_id, file_name, sheet_name=sq.get("tab")):
+                    log_export_ok("GSHEET", file_name, len(df_batch))
 
             del df_batch
             gc.collect()

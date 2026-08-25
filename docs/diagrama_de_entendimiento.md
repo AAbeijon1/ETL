@@ -914,6 +914,12 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  sqlserver_queries[] (SQL Server SYNC_PROD):                                                      │
 │  └─▶ "Documentos_ruteados" → SELECT * FROM SYNC_PROD.dbo.Documentos_ruteados                      │
 │        → DocumentosRuteados (FULL replace) — 195.516 filas (estado 2026-08-03)                    │
+│        └▶ Desde 2026-08-24 ADEMÁS exporta df_batch (cols MAYÚSCULAS + transform local) a Google   │
+│             Sheets: spreadsheet "Documentos ruteados" (gsheet_id 1OvBOPYIaRBZrb21GQdCck3P0A5FKt107)│
+│             la MISMA spreadsheet/compartida que usan los 4 exports querygsheet_sap de este         │
+│             tablero; vía lib/gsheet_write.upload_dataframe_to_gsheet(sheet dst sq.get("tab"))     │
+│             en process_sqlserver_tablero (lib/etl_sqlserver.py); carga PG a DocumentosRuteados    │
+│             INTACTA (psql_insert_copy). Corrido por pipeline transportes_sqlserver (sin cambio).  │
 │                                                                                                   │
 │  sqlite_queries[] (SQLite local, /srv/iframes-metabase/tablas/sqlite/db/*.db) — NOMBRES = union.db│
 │  prefijados sin union (cada entry usa nueva clave `table`, filtro de tabla interna del .db):       │
@@ -1607,7 +1613,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/etl_depc.py           ← Pipeline DEPC: orquesta extracción y carga                          │
 │                                                                                                   │
 │  lib/sqlserver_conn.py     ← Conexión SQL Server vía pymssql                                    │
-│  lib/etl_sqlserver.py      ← Pipeline SQL Server: ejecuta query y carga a PG                    │
+│  lib/etl_sqlserver.py      ← Pipeline SQL Server: ejecuta query → carga a PG (psql_insert_copy); │
+│                             si el entry sqlserver_queries es dict con clave "gsheet" exporta     │
+│                             df_batch a Google Sheets vía lib/gsheet_write.upload_dataframe_to_   │
+│                             gsheet (folder/file_name/tab por config); log import/ok (2026-08-24)  │
 │                                                                                                   │
 │  lib/etl_sqlite.py         ← Pipeline SQLite: lee archivos .db locales y carga a PG             │
 │  lib/etl_cifs.py           ← Pipeline CIF: lee queries SAP y exporta TXT a share SMB (smbclient);│

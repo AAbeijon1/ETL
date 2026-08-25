@@ -261,3 +261,29 @@ Implementar una funcionalidad genérica en el motor de Siomaa para exportar dato
 - /srv/etl/lib/etl_siomal.py — soporte genérico `drive_exports`.
 - /srv/etl/tableros/siomaavs/config.json — configuración de la exportación TVS.
 - /srv/etl/docs/diagrama_de_entendimiento.md — Sección 3.3 actualizada con el flujo de exportación.
+
+---
+
+## [2026-08-24] Export SQL Server → Google Sheets en transportes ("Documentos ruteados")
+
+### Objetivo
+Agregar una exportación a Google Sheets del DataFrame de SQL Server del tablero transportes (query "Documentos_ruteados" → spreadsheet "Documentos ruteados"), manteniendo intacta la carga a PostgreSQL.
+
+### Descubrimientos
+- "Documentos_ruteados" proviene de SQL Server (`SELECT * FROM SYNC_PROD.dbo.Documentos_ruteados`), NO es una query SAP. Se carga a PG como tabla `DocumentosRuteados` (FULL replace).
+- Los 4 sheets actuales del tablero transportes se generan vía `querygsheet_sap` y TODOS apuntan a la misma spreadsheet compartida `1OvBOPYIaRBZrb21GQdCck3P0A5FKt107` (con `file_name` distintos). El nuevo export de SQL Server reutiliza ESE MISMO id de spreadsheet (diferente pestaña `tab`), es decir no usa una carpeta Drive separada.
+
+### Logrado
+- `lib/etl_sqlserver.py` (`process_sqlserver_tablero`): import nuevo `from lib.gsheet_write import upload_dataframe_to_gsheet`. Tras la carga PG de cada query (después de cerrar `with engine.begin()`, manteniendo `psql_insert_copy`), si el entry de `sqlserver_queries` es dict y tiene clave `gsheet`, exporta `df_batch` (columnas en mayúsculas + transform local) con `upload_dataframe_to_gsheet(df_batch, folder_id, file_name, sheet_name=sq.get("tab"))`. Se loguea con `log_export_start`/`log_export_ok`. La carga PG queda INTACTA.
+- `tableros/transportes/config.json` (entry de "Documentos_ruteados"): agregadas claves `"gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107"` y `"file_name": "Documentos ruteados"`. Ahora además de cargar a PG exporta al spreadsheet compartido del tablero.
+- QA: `code-guardian` y `config-guardian` OK.
+- El export corre por el pipeline existente `transportes_sqlserver` (`main.py transportes sqlserver`), sin cambios en el scheduler.
+
+### Próximos pasos
+- Solicitar aprobación humana para commit a Gitea.
+- Verificar el spreadsheet "Documentos ruteados" generado en la próxima corrida del pipeline `transportes_sqlserver`.
+
+### Archivos relevantes
+- /srv/etl/lib/etl_sqlserver.py — soporte gsheet export en `process_sqlserver_tablero`.
+- /srv/etl/tableros/transportes/config.json — claves `gsheet` + `file_name` en el entry "Documentos_ruteados".
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 3.9 y Sección 9 actualizadas.

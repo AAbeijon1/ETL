@@ -45,13 +45,35 @@
     {
       "query": "PENDIENTES DE ENTREGA MOTOS",
       "table_name": "pendientes_de_entrega_motos"
+    },
+    {
+      "querygsheet_sap": "PENDIENTES DE ENTREGA MOTOS",
+      "gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107",
+      "file_name": "PENDIENTES DE ENTREGA MOTOS"
+    },
+    {
+      "querygsheet_sap": "Series x Depósito",
+      "gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107",
+      "file_name": "Series x Depósito"
+    },
+    {
+      "querygsheet_sap": "Stock x Almacén_Todos los Artículos",
+      "gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107",
+      "file_name": "Stock x Almacen"
+    },
+    {
+      "querygsheet_sap": "Informe de Remitos generados",
+      "gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107",
+      "file_name": "Informe de Remitos generados"
     }
   ],
   "sqlserver_queries": [
     {
       "query": "Documentos_ruteados",
       "sql": "SELECT * FROM SYNC_PROD.dbo.Documentos_ruteados",
-      "table_name": "DocumentosRuteados"
+      "table_name": "DocumentosRuteados",
+      "gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107",
+      "file_name": "Documentos ruteados"
     }
   ],
   "sqlite_queries": [
