@@ -146,7 +146,7 @@ SCHEDULE = [
     {
         "name": "siomaa",
         "interval": 86400,
-        "priority": 5,
+        "priority": 3,
         "window": {"start": 0, "end": 6},
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "siomaa"],
         "log": os.path.join(BASE_DIR, "cron_siomal.log"),
@@ -433,7 +433,22 @@ def main():
             return
 
         due.sort(key=lambda x: x["priority"])
+
+        # Overdue guard: si alguna tarea quedó vencida por más de un intervalo
+        # completo, prioriza por grado de atraso real (atraso/interval) en vez
+        # de solo por prioridad. Evita que pipelines de prioridad alta con
+        # intervalos cortos (ej: contables_inc cada 300s) acaparen el tick y
+        # dejen hambreadas a tareas diarias (ej: siomaa). En grado normal no
+        # altera la priorización.
         task = due[0]
+        best_norm = None
+        for p in due:
+            last = last_run.get(p["name"], 0.0)
+            if last:
+                norm = (now - last) / p["interval"]
+                if norm >= 2 and (best_norm is None or norm > best_norm):
+                    best_norm = norm
+                    task = p
 
         logfile_name = os.path.basename(task["log"])
         if last_run.get(task["name"], 0.0) != 0.0:

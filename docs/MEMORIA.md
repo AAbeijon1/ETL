@@ -287,3 +287,69 @@ Agregar una exportación a Google Sheets del DataFrame de SQL Server del tablero
 - /srv/etl/lib/etl_sqlserver.py — soporte gsheet export en `process_sqlserver_tablero`.
 - /srv/etl/tableros/transportes/config.json — claves `gsheet` + `file_name` en el entry "Documentos_ruteados".
 - /srv/etl/docs/diagrama_de_entendimiento.md — Sección 3.9 y Sección 9 actualizadas.
+
+---
+
+## [2026-08-24] Google Sheets robusto ante datasize grande: "Documentos ruteados" (198.356 filas) OK
+
+### Objetivo
+Que la exportación a Google Sheets de "Documentos ruteados" (SQL Server, tablero transportes) — 198k filas — funcione en la misma spreadsheet compartida que usan los exports SAP del tablero, resolviendo los errores de escritura aparecidos al probarla.
+
+### Descubrimientos
+- Al probar la escritura aparecieron 3 errores en `lib/gsheet_write.py`:
+  1. "Object of type Timestamp is not JSON serializable": `convert_value` no sabía serializar tipos pandas/numpy/datetime.
+  2. HTTP 500 de Google al escribir 198k filas en un único request: `values.update` por toda la hoja a la vez superaba el límite.
+  3. "Range exceeds grid limits. Max rows: 10000": la hoja no tenía espacio en grilla para tantas filas.
+- "Documentos_ruteados" en ese momento traía 198.356 filas de SQL Server (no SAP), todas exportables.
+
+### Logrado
+- `lib/gsheet_write.py` (`_write_dataframe_to_sheet`):
+  - Mejorada `convert_value`: serializa Decimal→float, numpy (integer/floating→.item(), bool_→bool, ndarray→tolist), pandas (NaT→'', Timestamp/Timedelta→str) y datetime/date→str.
+  - Escritura por CHUNKS de 10000 filas: `values.update` por bloque con rangos `A<start>:<col><end>`.
+  - Expansión de `gridProperties.rowCount` de la hoja a `total_rows` vía batchUpdate (`updateSheetProperties`) ANTES del loop de chunks, solo si `total_rows > grid_rows`.
+- Verificado con un run real: `python main.py transportes sqlserver` escribió "Documentos ruteados" con 198.356 filas OK sin errores.
+- QA: `code-guardian` aprobado.
+
+### Próximos pasos
+- No olvidar que falta subir los cambios a Gitea con aprobación humana.
+- `lib/etl_sqlserver.py`: el export a gsheet ya está condicionado a la clave `gsheet` (documentado); mantener.
+
+### Archivos relevantes
+- /srv/etl/lib/gsheet_write.py — serialización robusta, chunking 10k y expansión de grid para >10k filas (2026-08-24).
+- /srv/etl/lib/etl_sqlserver.py — export a gsheet condicionado a clave `gsheet` (ya documentado).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 3.9 y Sección 9 actualizadas (línea de `gsheet_write`).
+
+---
+
+## [2026-08-25] Siomaa patentamientos sin datos desde el 20: causa raíz starvation + fix preventivo en scheduler
+
+### Objetivo
+Investigar por qué la tabla `siomaa.patentamientos` "no traía nada desde el 20" y aplicar un fix preventivo para que el pipeline diario no vuelva a quedar hambreado. Como memory-keeper: actualizar el diagrama y registrar el engram.
+
+### Descubrimientos
+- La API de Sioma respondía OK (HTTP 200 con datos); el problema NO era la fuente. El pipeline `siomaa` no se ejecutaba desde 2026-08-21 02:43 (4 días).
+- **Causa raíz = STARVATION en la ventana 00:00-06:00**: `siomaa` tenía prioridad 5 (la más baja). La ventana estaba saturada por `contables_inc` (prio 1, cada 300s) y ~20 tareas de prio 2-3, y `scheduler.py` solo corre UNA tarea por tick → `siomaa` nunca ganaba un tick.
+- Un tick solo ejecuta el pipeline elegido (`due.sort(key=priority)` + `task = due[0]`), sin mecanismo que corrija tareas degradadas por atraso real.
+- El backfill inicial (`main.py siomaa`, lookback 3d) dejó un hueco: faltaba 08-21 (el lookback arrancaba en 08-22) y 08-20 estaba con undercount (DB 2114 vs API 3173).
+- 08-23 NO tiene datos por diseño: la API devuelve 0 ese día (fin de semana) — esperado, no es un hueco.
+
+### Logrado
+- Backfill + reparación de datos:
+  - `main.py siomaa` → descargó incremental desde API.
+  - Re-fetch desde API en `siomaa.patentamientos` y reproceso de `tiers.patentamientos_tiers` y `siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA` (DELETE >= fecha + reinsert, bulk COPY).
+  - Estado final verificado: max FECHA = 2026-08-24; 08-20=3173, 08-21=3270, 08-22=882, 08-24=4016; total ~3.030.518 filas.
+- Fix preventivo en `/srv/etl/scheduler.py`:
+  1. Prioridad del pipeline `siomaa` en `SCHEDULE` de 5 → 3.
+  2. **Overdue guard** en `main()`: tras `due.sort(key=lambda x: x["priority"])`, itera `due` y elige la tarea con mayor ratio `(now - last_run[name]) / interval` cuando ese ratio >= 2, priorizando tareas diarias hambreadas por grado real de atraso; en estado normal (todas < 2x) respeta `due[0]`.
+- Próxima corrida: el overdue guard + prio 3 sumando la ventana 00-06 asegura que `siomaa` se ejecute en la próxima ventana.
+
+### Próximos pasos
+- Notar que 08-23 no tiene datos por API=0 (fin de semana) — no es un error.
+- Verificar en la próxima ventana 00-06 que el overdue guard corra `siomaa` con normalidad.
+- QA sugerido: `scheduler-auditor` (ventanas/prioridades/locks) y `validador-runner` siomaa para confirmar integridad tras el reproceso.
+- Solicitar aprobación humana para commit a Gitea (cambio en scheduler.py).
+
+### Archivos relevantes
+- /srv/etl/scheduler.py — prioridad `siomaa` 5→3 + overdue guard en main() (2026-08-25).
+- DBs `siomaa`, `tiers`, `siomaavs` — backfill/reparación de `siomaa.patentamientos`, `tiers.patentamientos_tiers`, `siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA`.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 2.1 (SCHEDULE: siomaa prio=3 + overdue guard) y Sección 3.3 (nota incidente/backfill).

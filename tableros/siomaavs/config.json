@@ -18,7 +18,8 @@
       "file_name": "Patentamientos_Enriquecidos_TVS",
       "filter": {
         "MARCA": "TVS"
-      }
+      },
+	  "exclude_blank": ["custmrName"]
     }
   ]
 }

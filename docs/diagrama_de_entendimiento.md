@@ -115,7 +115,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     ├── 15. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 16. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 17. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
-│    │     ├── 18. siomaa              (86400s, prio=5, ventana=00:00-06:00)                      │
+│    │     ├── 18. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
 │    │     ├── 19. carros              (14400s, prio=3, ventana=24/7)                             │
 │    │     ├── 20. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 21. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
@@ -144,7 +144,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     ├─▶ SÍ → log("Nada pendiente [y N fuera de ventana]") → EXIT                           │
 │    │     └─▶ NO → ordenar due[] por prioridad ascendente                                        │
 │    │                                                                                             │
-│    ├─▶ task = due[0] (el de menor prioridad numérica = más prioritario)                         │
+│    ├─▶ OVERDUE GUARD (fix 2026-08-25): itera due[] y calcula ratio de atraso                    │
+│    │     real = (now - last_run[nombre]) / intervalo                                             │
+│    │     ├─▶ ¿Alguna tarea con ratio >= 2? → task = la de MAYOR ratio                          │
+│    │     │     (prioriza tareas degradadas por atraso real, ej: siomaa diario que              │
+│    │     │     nunca ganaba el tick por contables_inc prio=1 cada 300s + ~20 de prio 2-3)       │
+│    │     └─▶ NO (todas < 2x) → respeta due[0] (prioridad)                                       │
+│    │                                                                                             │
+│    ├─▶ task = due[0] (menor prioridad numérica) SALVO que el overdue guard elija otro          │
 │    │                                                                                             │
 │    ├─▶ run_shell(task["cmd"], task["log"], timeout=task.get("timeout", 3600)) → Popen + wait(timeout) + killpg                     │
 │    │     │                                                                                       │
@@ -625,6 +632,18 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │          │     │     └── ¿use_incremental?                                                      │
 │          │     │           ├─▶ DELETE FROM target WHERE FECHA >= inc_start_date                  │
 │          │     │           └─▶ fetch_and_save_siomaa(start_date=inc_start_date)                  │
+│          │     │                                                                                 │
+│          │     │     NOTA INCIDENTE (2026-08-25):                                                │
+│          │     │     - Starvation en ventana 00-06: siomaa (prio=5, la más baja) no              │
+│          │     │       corría desde 2026-08-21 02:43 (4 días); API respondía OK pero no          │
+│          │     │       había datos nuevos → fix: prio 5→3 + overdue guard en scheduler.         │
+│          │     │     - Backfill: main.py siomaa (lookback 3d), luego reparación de hueco:      │
+│          │     │       faltaba 08-21 y 08-20 tenía undercount (2114 vs API 3173). Se re-        │
+│          │     │       fetch desde API en siomaa.patentamientos + reprocesó                    │
+│          │     │       tiers.patentamientos_tiers y siomaavs.PATENTAMIENTOS_VINNES_ENRIQUE-    │
+│          │     │       CIDA (DELETE>=fecha + reinsert, bulk COPY). max FECHA=08-24.            │
+│          │     │     - NOTA 08-23: NO tiene datos porque la API devuelve 0 ese día             │
+│          │     │       (fin de semana), es esperado, no un hueco.                              │
 │          │     │     └── ¿full? → fetch_and_save_siomaa() (desde 2023-01-01)                   │
 │          │     │                                                                                 │
 │          │     │     fetch_and_save_siomaa() (lib/siomaa_conn.py):                              │
@@ -913,13 +932,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                                                                                   │
 │  sqlserver_queries[] (SQL Server SYNC_PROD):                                                      │
 │  └─▶ "Documentos_ruteados" → SELECT * FROM SYNC_PROD.dbo.Documentos_ruteados                      │
-│        → DocumentosRuteados (FULL replace) — 195.516 filas (estado 2026-08-03)                    │
+│        → DocumentosRuteados (FULL replace) — 198.356 filas (estado 2026-08-24)                    │
 │        └▶ Desde 2026-08-24 ADEMÁS exporta df_batch (cols MAYÚSCULAS + transform local) a Google   │
-│             Sheets: spreadsheet "Documentos ruteados" (gsheet_id 1OvBOPYIaRBZrb21GQdCck3P0A5FKt107)│
+│             Sheets: spreadsheet "Documentos ruteados" (gsheet_id 1HvBOPYIaRBZrb21GQdCck3P0A5FKT107)│
 │             la MISMA spreadsheet/compartida que usan los 4 exports querygsheet_sap de este         │
-│             tablero; vía lib/gsheet_write.upload_dataframe_to_gsheet(sheet dst sq.get("tab"))     │
-│             en process_sqlserver_tablero (lib/etl_sqlserver.py); carga PG a DocumentosRuteados    │
-│             INTACTA (psql_insert_copy). Corrido por pipeline transportes_sqlserver (sin cambio).  │
+│             tablero; vía lib/gsheet_write.upload_dataframe_to_gsheet(sheet dst sq.get("tab"));    │
+│             write grande 198.356 filas OK (chunking 10k + grid expand + serialización, ver gsheet  │
+│             write en secc9); en process_sqlserver_tablero (lib/etl_sqlserver.py); carga PG a      │
+│             DocumentosRuteados INTACTA (psql_insert_copy). Transportes_sqlserver (sin cambio).    │
 │                                                                                                   │
 │  sqlite_queries[] (SQLite local, /srv/iframes-metabase/tablas/sqlite/db/*.db) — NOMBRES = union.db│
 │  prefijados sin union (cada entry usa nueva clave `table`, filtro de tabla interna del .db):       │
@@ -942,7 +962,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  (las hojas de Google Sheets se procesan vía el job global `sheets`, NUEVO job explícito)             │
 │                                                                                                   │
 │  Estado DB 'transportes' (todas las tablas cargadas, 2026-08-03):                                 │
-│  AsignaLogist_Asignac 2.381 | Bajada 2.087 | DocumentosRuteados 195.516 | INFOREMIGENE 431.522 |  │
+│  AsignaLogist_Asignac 2.381 | Bajada 2.087 | DocumentosRuteados 198.356 | INFOREMRENE 431.522 |  │
 │  Nomina 62 | OrdenesVta 710.161 | RemitosDetalle 432.378 | SERIEXDEPO 8.313 | Sectores 8 |         │
 │  StockAlmacen 73.103 | diasH_DiasH 5 | maestroclientes_LogisticaCl 510 | maestromotos_Trans 418 | │
 │  objetivosTransMyM 123 | objetivosTrans_2 | objetivosTrans_old 4 | objetivos_Objet 53 |            │
@@ -1066,6 +1086,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │                                              _ensure_tab/_list_sheets/_escape_sheet_name;  │
 │  │   │                                              sheet_name opcional; _apply_currency_format   │
 │  │   │                                              usa sheet_id real) — 2026-08-18                │
+│  │   │                                              + chunking 10k/grid expand/serialización       │
+│  │   │                                              robusta (2026-08-24)                          │
 │  │   ├── etl_sheets.py                            ← Pipeline Google Sheets                       │
 │  │   ├── etl_drive_export.py                      ← Exportación a Google Drive (Excel + JSON, requiere Shared Drive)│
 │  │   ├── siomaa_conn.py                           ← Conexión API Siomaa (patentamientos)        │
@@ -1601,8 +1623,15 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/gsheet_excel.py       ← Parseo de archivos Excel descargados de Drive                      │
 │  lib/gsheet_write.py       ← Escritura Google Sheets multi-pestaña (2026-08-18): _ensure_tab      │
 │                               reusa pestaña si existe, renombra "Sheet1" solo si es la única      │
-│                               pestaña default, crea con addSheet si no; sheet_name opcional       │
-│                               (None → primera pestaña); _apply_currency_format con sheet_id real  │
+│                               pestaña default, crea con addSheet si no existe pending; sheet_name │
+│                               opcional (None → primera pestaña); _apply_currency_format con sheet_id real
+│                               Soporte datasize grande (2026-08-24): convert_value serializa        │
+│                               Decimal→float, numpy (int/float→.item, bool_→bool, ndarray→tolist),│
+│                               pandas (NaT→None/str, Timestamp/Timedelta→str) y datetime/date→str;│
+│                               escritura por CHUNKS de 10k filas (values.update por bloque          │
+│                               A<start>:<col><end>); expande gridProperties.rowCount a rownos via  │
+│                               batchUpdate ANTES del loop si total_rows > grid_rows — verificado    │
+│                               198.356 filas OK (Documentos ruteados, transportes)                 │
 │  lib/etl_sheets.py         ← Pipeline Google Sheets: descubre hojas, clean columns, carga a PG  │
 │  lib/etl_drive_export.py   ← Exporta DataFrames a Google Drive: Excel (upload_to_drive) y JSON (upload_json_to_drive, usada por runners y querygsheet_sap save_json); requiere Shared Drive    │
 │                                                                                                   │

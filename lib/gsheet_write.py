@@ -125,10 +125,31 @@ def _ensure_tab(spreadsheet_id, sheet_name, headers):
 def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name, sheet_name=None):
     try:
         from decimal import Decimal
+        from datetime import datetime, date
 
         def convert_value(v):
             if isinstance(v, Decimal):
                 return float(v)
+            try:
+                import numpy as np
+                if isinstance(v, (np.integer, np.floating)):
+                    return v.item()
+                if isinstance(v, np.bool_):
+                    return bool(v)
+                if isinstance(v, np.ndarray):
+                    return v.tolist()
+            except ImportError:
+                pass
+            try:
+                import pandas as pd
+                if v is pd.NaT:
+                    return ''
+                if isinstance(v, (pd.Timestamp, pd.Timedelta)):
+                    return str(v)
+            except ImportError:
+                pass
+            if isinstance(v, (datetime, date)):
+                return str(v)
             return v
 
         def convert_row(row):
@@ -138,10 +159,7 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
         rows = [convert_row(row) for row in df.fillna('').values.tolist()]
         values = header + rows
 
-        rows_count = len(values)
         cols_count = len(df.columns)
-
-        range_end_col = _col_number_to_letter(cols_count)
 
         headers = {
             "Authorization": f"Bearer {access_token}",
@@ -159,48 +177,78 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
                 resolve = sheets[0]['properties']
 
         sheet_id = resolve.get('sheetId', 0) if resolve else 0
-        if sheet_name:
-            range_name = f"'{_escape_sheet_name(sheet_name)}'!A1:{range_end_col}{rows_count}"
-        else:
-            range_name = f"A1:{range_end_col}{rows_count}"
+        sheet_ref = f"'{_escape_sheet_name(sheet_name)}'!" if sheet_name else ""
 
-        url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}/values/{range_name}"
-
-        body = {
-            "values": values,
-            "majorDimension": "ROWS"
-        }
-
+        base_url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}"
         params = {"valueInputOption": "RAW"}
 
-        resp = requests.put(url, headers=headers, params=params, json=body)
+        total_rows = len(values)
+        total_cols = cols_count
+        range_end_col = _col_number_to_letter(total_cols)
 
-        if resp.status_code == 200:
-            current_rows = resolve.get('gridProperties', {}).get('rowCount', 0)
-            if current_rows > rows_count:
-                batch_url = f"https://sheets.googleapis.com/v4/spreadsheets/{spreadsheet_id}:batchUpdate"
-                batch_body = {
-                    "requests": [{
-                        "deleteDimension": {
-                            "range": {
-                                "sheetId": sheet_id,
-                                "dimension": "ROWS",
-                                "startIndex": rows_count,
-                                "endIndex": current_rows
-                            }
+        grid_rows = resolve.get('gridProperties', {}).get('rowCount', 0)
+        if total_rows > grid_rows:
+            expand_url = f"{base_url}:batchUpdate"
+            expand_body = {
+                "requests": [{
+                    "updateSheetProperties": {
+                        "properties": {
+                            "sheetId": sheet_id,
+                            "gridProperties": {"rowCount": total_rows}
+                        },
+                        "fields": "gridProperties.rowCount"
+                    }
+                }]
+            }
+            expand_resp = requests.post(expand_url, headers=headers, json=expand_body)
+            if expand_resp.status_code not in [200, 204]:
+                log_info(f"[WARN] No se pudo expandir el grid a {total_rows} filas: {expand_resp.status_code}")
+
+        chunk_size = 10000
+        header_written = False
+
+        for start in range(0, total_rows, chunk_size):
+            chunk = values[start:start + chunk_size]
+            if not chunk:
+                continue
+            if not header_written:
+                chunk_range = f"{sheet_ref}A1:{range_end_col}{len(chunk)}"
+                header_written = True
+            else:
+                data_start = start + 1
+                data_end = start + len(chunk)
+                chunk_range = f"{sheet_ref}A{data_start}:{range_end_col}{data_end}"
+
+            url = f"{base_url}/values/{chunk_range}"
+            body = {"values": chunk, "majorDimension": "ROWS"}
+            resp = requests.put(url, headers=headers, params=params, json=body)
+
+            if resp.status_code != 200:
+                log_info(f"[ERROR] Error escribiendo bloque ({chunk_range}): {resp.status_code} - {resp.text}")
+                return False
+
+        current_rows = resolve.get('gridProperties', {}).get('rowCount', 0)
+        if current_rows > total_rows:
+            batch_url = f"{base_url}:batchUpdate"
+            batch_body = {
+                "requests": [{
+                    "deleteDimension": {
+                        "range": {
+                            "sheetId": sheet_id,
+                            "dimension": "ROWS",
+                            "startIndex": total_rows,
+                            "endIndex": current_rows
                         }
-                    }]
-                }
-                del_resp = requests.post(batch_url, headers=headers, json=batch_body)
-                if del_resp.status_code not in [200, 204]:
-                    log_info(f"[WARN] No se pudieron eliminar filas sobrantes: {del_resp.status_code}")
+                    }
+                }]
+            }
+            del_resp = requests.post(batch_url, headers=headers, json=batch_body)
+            if del_resp.status_code not in [200, 204]:
+                log_info(f"[WARN] No se pudieron eliminar filas sobrantes: {del_resp.status_code}")
 
-            log_info(f"[GSHEET EXPORT] OK: '{spreadsheet_name}'{'/' + sheet_name if sheet_name else ''} actualizado con {len(df)} filas.")
-            _apply_currency_format(df, spreadsheet_id, access_token, cols_count, sheet_id)
-            return True
-        else:
-            log_info(f"[ERROR] Error escribiendo datos: {resp.status_code} - {resp.text}")
-            return False
+        log_info(f"[GSHEET EXPORT] OK: '{spreadsheet_name}'{'/' + sheet_name if sheet_name else ''} actualizado con {len(df)} filas.")
+        _apply_currency_format(df, spreadsheet_id, access_token, cols_count, sheet_id)
+        return True
 
     except Exception as e:
         log_info(f"[ERROR] Exception escribiendo hoja: {e}")

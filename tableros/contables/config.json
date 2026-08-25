@@ -19,6 +19,11 @@
       "table_name": "Informe_de_Auditoria_de_Stocks"
     },
     {
+      "query": "Stock Valorizado por Almacén",
+      "table_name": "Stock_Valorizado_por_Almacen"
+    },
+
+    {
       "query": "Informe Ofertas de Venta_Reporte x LÃ­nea (Todas las UN - Sin Filtros)",
       "table_name": "Informe Ofertas de Venta_Reporte ",
       "incremental": {

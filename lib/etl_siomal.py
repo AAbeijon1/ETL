@@ -220,6 +220,7 @@ def _handle_siomaa_drive_exports(engine, config):
         folder_id = export.get("folder_id")
         file_name = export.get("file_name")
         filters = export.get("filter", {})
+        exclude_blank_cols = export.get("exclude_blank", [])
 
         if not source_table or not folder_id or not file_name:
             log_info(f"[EXPORT] Configuraci\u00f3n incompleta: {export}")
@@ -230,16 +231,22 @@ def _handle_siomaa_drive_exports(engine, config):
             # Leer datos de la tabla
             with engine.connect() as conn:
                 df = pd.read_sql(text(f'SELECT * FROM public."{source_table}"'), conn)
-            
+
             if df.empty:
                 log_info(f"Sin datos en tabla '{source_table}' para exportar")
                 continue
 
-            # Aplicar filtros si existen
+            # Aplicar filtros inclusivos si existen
             for col, val in filters.items():
                 if col in df.columns:
                     df = df[df[col] == val]
                     log_info(f"Aplicado filtro: {col} = {val}")
+
+            # Excluir registros con valores en blanco en las columnas indicadas
+            for col in exclude_blank_cols:
+                if col in df.columns:
+                    df = df[df[col].notna() & (df[col].astype(str).str.strip() != '')]
+                    log_info(f"Excluidos blancos en: {col}")
 
             if df.empty:
                 log_info(f"Sin datos tras aplicar filtros para '{file_name}'")
