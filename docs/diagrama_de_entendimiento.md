@@ -1539,9 +1539,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 ║  encontraron columnas'). PG quedó con HUECOS en agosto: faltan 08-01..08-09,                    ║
 ║  08-16 y 08-25..08-29: el incremental no pudo cargar ni dedupear en esa ventana.                ║
 ║  Nombre ya corregido (UTF-8, 2026-09-01) → hoy al día (max DocDate 2026-09-08).                 ║
-║  BACKFILL PENDIENTE: correr full de esa query (o confirmar hueco con el usuario).               ║
-║  ⚠ La expectativa de ~90.000 uds en agosto NO calza con SAP (~13.133 uds                        ║
-║  'Venta de Motos') → pendiente aclarar la medida con el usuario.                                ║
+║  BACKFILL EJECUTADO (2026-09-08): full de la query → 410.746 filas, 1m 4s;                     ║
+║  gap de agosto cubierto: 08-25..08-29 (antes faltantes) ya tienen datos (el resto               ║
+║  del hueco 08-01..08-09 / 08-16 quedó recargado por el full histórico).                        ║
+║  ⚠ Expectativa 90.000 (Metabase) NO corresponde a esta tabla/consulta                          ║
+║  (AcctName='Venta de Motos' ∧ CardName<>'ACCIONES DE MARKETING'): sin filtro fecha             ║
+║  → LESA 484.548 / RUTA6 44.467; agosto 2026 → LESA 9.911 (2.327 filas) / RUTA6                 ║
+║  3.305 (682 filas) = ~13.216 uds. SAP fuente tampoco da 90.000 en agosto → la                  ║
+║  medida consultada era otra (probablemente otra query/filtro en Metabase).                     ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 
 ---
@@ -1644,7 +1649,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   vacíos/null con 'SIN MODELO PLANEAMIENTO'/'SIN CÓDIGO PLANEAMIENTO'; si el df no trae las    
 │  │   columnas (RUTA6: 16 vs 20 en LESA) las CREA con el default. Full corrido: 3.125 filas        
 │  │   (LESA 2.325 + RUTA6 800); PG 0 vacíos en ambas columnas (803 'SIN MODELO PLANEAMIENTO',      
-│  │   luego BLITZ ONE 418, BLITZ FULL ONE 347...). Config: 2 nombres U+FFFD pendientes (ver       
+│  │   luego BLITZ ONE 418, BLITZ FULL ONE 347...). Config: 2 nombres U+FFFD corregidos (2026-09-08) → 4/4 en SAP (ver       
 │  │   Sección 9).                                                                                  
 │  transportes/config.json (2026-08-03):                                                            │
 │  └─▶ SAP: 3 full (Qy Asignaciones, Series x Depósito, Stock x Almacén) + 2 incremental lookback 2│
@@ -1740,18 +1745,20 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 ```
 
 ╔════════════════════════════════════════════════════════════════════════════════════════════════╗
-║  ⚠ (2026-09-08) CONTABLES — resumen del día: config.json reescrito a UTF-8                      ║
-║  (mtime 2026-09-01 13:46) → la query 'Informe Ofertas de Venta_Reporte x Línea                  ║
-║  (Todas las UN - Sin Filtros)' resolvió el problema de 'No se encontraron columnas'             ║
-║  (etl_sap.py:239) → tabla en PG sin actualizar desde 2026-08-25 → FIX: full OK                  ║
-║  (max DocDate 2026-09-08). GAP AGOSTO: hueco 08-01..08-09, 08-16, 08-25..08-29                  ║
-║  → backfill pendiente (correr full de esa query). Expectativa 90.000 ≠ SAP ~13.133              ║
-║  uds 'Venta de Motos' agosto → aclarar la medida con el usuario. PENDIENTES DE                   ║
-║  ENTREGA: transformer rellena 'Modelo Planeamiento'/'Código Planeamiento' vacíos con             ║
-║  'SIN MODELO PLANEAMIENTO'/'SIN CÓDIGO PLANEAMIENTO' (y las CREA si RUTA6 no las trae:            ║
-║  20 cols LESA vs 16 RUTA6). Full: 3.125 filas (LESA 2.325 + RUTA6 800), 0 vacíos.                ║
-║  PENDIENTE: corregir los 2 nombres U+FFFD del config.json (ver Sección 9); preguntar             ║
-║  si se commitea (regla de oro) — nunca commit sin OK humano.                                     ║
+║  ⚠ (2026-09-08) CONTABLES — resumen del día (cierre): config.json reescrito a UTF-8             ║
+║  (mtime 2026-09-01 13:46) → 'Informe Ofertas de Venta_Reporte x Línea (Todas las UN -           ║
+║  Sin Filtros)' resolvió 'No se encontraron columnas' (etl_sap.py:239) → tabla PG al día         ║
+║  (max DocDate 2026-09-08). BACKFILL EJECUTADO (2026-09-08): full de 'Informe Ofertas de         ║
+║  Venta_Reporte ' → 410.746 filas (1m 4s); gap de agosto cubierto (08-25..08-29 con datos).      ║
+║  Expectativa 90.000 ≠ esta consulta: con datos completos agosto 2026 = ~13.216 uds               ║
+║  (LESA 9.911 / RUTA6 3.305) → la medida consultada era otra (aclarar en Metabase).              ║
+║  'PENDIENTES DE ENTREGA' y 'Trazabilidad Entregas / FC - Motos' dan 2/4 porque NO               ║
+║  existen en MELL/MMSA (preexistente, NO bug de encoding). PENDIENTES DE ENTREGA:                ║
+║  transformer rellena 'Modelo Planeamiento'/'Código Planeamiento' vacíos con                     ║
+║  'SIN MODELO PLANEAMIENTO'/'SIN CÓDIGO PLANEAMIENTO' (las CREA si RUTA6 no las trae:             ║
+║  20 cols LESA vs 16 RUTA6). Full: 3.125 filas (LESA 2.325 + RUTA6 800), 0 vacíos.               ║
+║  Los 2 nombres U+FFFD quedaron CORREGIDOS (ver Sección 9). Cambios commiteados a Gitea          ║
+║  con OK humano (4576e17/68ada31/01d7b69 → origin/master, 2026-09-08).                          ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 
 ---
@@ -1872,11 +1879,12 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    columnas" (etl_sap.py:239) → tabla en PG sin actualizar desde 2026-08-25. Tras la             
 │    reescritura el nombre resuelve 4/4 empresas; los incrementales ya la recargaron y el full     
 │    quedó al día (max DocDate 2026-09-08).                                                        
-│  ⚠ contables/config.json (2026-09-08, PENDIENTE): quedan 2 nombres con U+FFFD corruptos —        
-│    'Stock Valorizado por Almacén' y 'Producción: análisis de EP y RP...' — que NO resuelven       
-│    en SAP (0/4 empresas) → sus queries quedaron sin actualizar. Backup del estado previo         
-│    (latin-1, 2026-08-31) en tableros/contables/config.json.bkp. Corregir los 2 nombres con OK    
-│    del usuario (regla de oro: no commit sin aprobación humana).                                  
+│  ⚠ contables/config.json (2026-09-08, CORREGIDO): los 2 nombres U+FFFD quedaron                  
+│    reparados → 'Stock Valorizado por Almacén' y 'Producción: análisis de EP y RP vinculdas        
+│    a Orden de Fab. v1' resuelven 4/4 en SAP (verificado). Backup del estado previo (latin-1,     
+│    2026-08-31) en tableros/contables/config.json.bkp. Nota: 'PENDIENTES DE ENTREGA' y            
+│    'Trazabilidad Entregas / FC - Motos' dan 2/4 porque NO existen en MELL/MMSA (preexistente,    
+│    NO bug de encoding). Cambio commiteado (4576e17 → origin/master, 2026-09-08).                                  
 │  ⚠ gestioncompras (2026-08-18/2026-08-31/2026-09-08): querygsheet_sap ×3 (2 → DATOS_METABASE     │
 │     + 1 nueva consolidada). DATOS_METABASE con 2 pestañas: "Promedio días Circuito Compras"       │
 │     (7678 filas) y "... - SOLPED" (76 filas) — sheet intacto; JSON COMBINADO (save_json +         │
@@ -1945,7 +1953,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  conf/*.json                       ← Credenciales OAuth2 y Service Account para Google APIs     │
 │  .env.template                     ← Plantilla (valores vacíos) de variables de conf/*.env y monitor/.env (2026-08-14)    │
 │  .gitignore                        ← Bloques secretos/logs/runtime del repo: conf/, monitor/.env, *.env reales, *.log, .locks/, cache/, exports/, *.db, .venv/, __pycache__, monitor/pylibs, .opencode/, .agents/, .vscode/, .idea/ (2026-08-14)   │
-│  .git/ (repo Gitea)                ← Repo git rama master → https://gitea.lesa.ba/aabeijon/ETL.git · primer commit 2026-08-14 (208 archivos, solo código, SIN secretos) · remote sin token · http.sslVerify false repo-local · identidad aabeijon (2026-08-14) · REGLA DE ORO: commits SOLO con aprobación humana    │
+│  .git/ (repo Gitea)                ← Repo git rama master → https://gitea.lesa.ba/aabeijon/ETL.git · primer commit 2026-08-14 (208 archivos, solo código, SIN secretos) · http.sslVerify false repo-local · identidad aabeijon (2026-08-14) · (2026-09-08) push HABILITADO: token en conf/gitea.env (permisos 600, NO versionado) + credential helper conf/gitea_cred_helper.sh (700, lee el token en runtime sin exponerlo) registrado globalmente en git config · commits pusheados 4576e17 (contables encoding+Modelo Planeamiento), 68ada31 (feat working tree: comex, DEPC multi-empresa, watchers), 01d7b69 (docs §13 Git) · REGLA DE ORO: commits SOLO con aprobación humana    │
 │                                                                                                   │
 │  .locks/*.lock                     ← Archivos de lock (PID|timestamp) para evitar concurrencia  │
 │  .locks/scheduler_state.json       ← Persistencia de timestamps de última ejecución             │

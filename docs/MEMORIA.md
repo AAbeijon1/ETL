@@ -610,3 +610,38 @@ Responder 5 consultas del usuario sobre el tablero contables: (a) fecha del últ
 - /srv/etl/lib/etl_sap.py — get_all_columns / "No se encontraron columnas" (línea 239) y reindex de columnas (línea 299).
 - /srv/etl/lib/sap_conn.py, /srv/etl/cron_sap.log, /srv/etl/cron_inc.log, /srv/etl/scheduler.py — evidencia de corridas (inc ~cada 5 min, sap_full ~1.7/día).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.1, 7, 8 y 9 actualizadas.
+
+---
+
+## [2026-09-08] Cierre contables: 2 nombres U+FFFD corregidos + FULL BACKFILL "Informe Ofertas de Venta_Reporte " (gap agosto cubierto) + Git/Gitea habilitado (3 commits a origin/master)
+
+### Objetivo
+Cerrar la sesión de contables abierta en la entrada previa: corregir los 2 nombres dañados (U+FFFD) del config.json pendientes de OK, ejecutar el FULL BACKFILL de la tabla `Informe Ofertas de Venta_Reporte ` para cubrir el hueco de agosto, cerrar la investigación de la expectativa de ~90.000 uds, y destrabar el push a Gitea (bloqueado por falta de credenciales).
+
+### Descubrimientos
+- Los 2 nombres U+FFFD corregidos en `/srv/etl/tableros/contables/config.json`: "Stock Valorizado por Almacén" (antes 'Stock Valorizado por Almac\uFFFDn') y "Producción: análisis de EP y RP vinculdas a Orden de Fab. v1" (antes con \uFFFD). Verificado que AMBOS resuelven 4/4 en SAP ahora.
+- Nota aclaratoria (preexistente, NO bug de encoding): "PENDIENTES DE ENTREGA" y "Trazabilidad Entregas / FC - Motos" dan 2/4 porque NO existen en MELL/MMSA.
+- FULL BACKFILL de "Informe Ofertas de Venta_Reporte " en PG contables ejecutado: 410.746 filas en 1m 4s. Confirmado que el gap de agosto quedó cubierto: los días 08-25..08-29 (antes faltantes) ahora tienen datos.
+- La query exacta de Metabase (AcctName='Venta de Motos' y CardName<>'ACCIONES DE MARKETING') con datos completos da: sin filtro fecha → LESA 484.548 / RUTA6 44.467; filtrando agosto 2026 → LESA 9.911 (2.327 filas) / RUTA6 3.305 (682 filas) → total ~13.216 uds. CONCLUSIÓN: la expectativa de 90.000 NO corresponde a esta tabla/consulta (ni siquiera SAP fuente da 90.000 en agosto); probablemente el usuario miraba otra medida o filtro en Metabase.
+- GIT/GITEA (nuevo): el push quedaba bloqueado por falta de credenciales HTTP. Resuelto creando `conf/gitea.env` (permisos 600, `conf/` en .gitignore → NO versionado) con GITEA_USER=aabeijon y el token, y un credential helper `conf/gitea_cred_helper.sh` (permisos 700) que lee el token en runtime (no lo expone en git config ni en línea de comandos). Registrado: `git config --global credential.https://gitea.lesa.ba.helper '!/srv/etl/conf/gitea_cred_helper.sh'`. El token se guardó con aprobación explícita del usuario ("guardalo en un .env que sea seguro y no quede expuesto"). Documentado en docs/AGENTS.md como NUEVA Sección 13.
+
+### Logrado
+- Corregidos los 2 nombres U+FFFD en `tableros/contables/config.json`; ambos resuelven 4/4 en SAP.
+- BACKFILL full de `Informe Ofertas de Venta_Reporte ` ejecutado (410.746 filas, 1m 4s); gap de agosto cubierto (08-25..08-29 con datos).
+- Investigación 90.000 cerrada: NO corresponde a esta consulta; con datos completos agosto 2026 = ~13.216 uds (referencia para el usuario en Metabase).
+- Git/Gitea OPERATIVO: credenciales resueltas sin exponer el token (conf/gitea.env + helper en runtime); 3 commits pusheados a origin/master: (a) 4576e17 fix(contables) encoding + Modelo Planeamiento, (b) 68ada31 feat acumulado working tree (tablero comex, DEPC multi-empresa LESA/MAGNY, monitoreo/watchers, etc.), (c) 01d7b69 docs sección 13 Git. git log verificado con los 3.
+- Diagrama actualizado: Sección 7 (backfill ejecutado + conclusión 90.000), Sección 8 (notas transformer corregidas + recuadro resumen día actualizado), Sección 9 (config.json CORREGIDO en lugar de PENDIENTE + línea .git/ con la config de push).
+
+### Próximos pasos
+- Monitorear que el incremental mantenga al día `Informe Ofertas de Venta_Reporte ` (sin huecos nuevos).
+- En Metabase, revisar qué medida/filtro daba ~90.000 en agosto (no es esta consulta).
+- No versionar nunca `conf/`: el token de Gitea vive SOLO en conf/gitea.env. Si en otra máquina el push falla con "could not read Username", re-registrar el helper global (detalle en docs/AGENTS.md §13).
+- Pendientes NO bloqueantes de sesiones previas: incremental DEPC sin DELETE WHERE (riesgo duplicados), main_validador.py no pagina DEPC, use_checkpoint sin lógica, fechas en TEXT.
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — 2 nombres U+FFFD corregidos ('Stock Valorizado por Almacén', 'Producción: análisis de EP y RP vinculdas a Orden de Fab. v1'); ambos resuelven 4/4 SAP (2026-09-08).
+- /srv/etl/conf/gitea.env — GITEA_USER/GITEA_TOKEN (permisos 600, NO versionado; token guardado con OK explícito del usuario).
+- /srv/etl/conf/gitea_cred_helper.sh — credential helper (permisos 700) que lee el token de conf/gitea.env en runtime.
+- /srv/etl/docs/AGENTS.md — NUEVA Sección 13 "Git / Gitea — Configuración y Push".
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 7, 8 y 9 actualizadas (backfill, conclusión 90.000, U+FFFD corregidos, línea .git/).
+- PG contables — tabla "Informe Ofertas de Venta_Reporte " backfilleada (410.746 filas, 1m 4s); gap 08-25..08-29 cubierto.
