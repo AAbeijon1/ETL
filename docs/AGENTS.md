@@ -254,3 +254,35 @@ Los triggers `_trigger_siomaavs_update()` / `_trigger_tiers_update()` **YA NO EX
 - Queries sin `incremental` se saltan en modo incremental
 - `PENDIENTES DE ENTREGA` no tiene parámetros SAP [%0]/[%1] → solo full load
 - Lock file: `/srv/etl/.locks/cron_inc.lock` con expiración 15 min
+
+## 13. Git / Gitea — Configuración y Push (para que «no falle» cada commit)
+
+El repo vive en `https://gitea.lesa.ba/aabeijon/ETL.git` (rama `master`). El push por HTTPS exige credenciales HTTP.
+
+### Credenciales (NO versionadas)
+- El token se guarda en `/srv/etl/conf/gitea.env` (directorio `conf/` está en `.gitignore` → **nunca** se versiona). Permisos `600`.
+  Variables esperadas:
+  ```
+  GITEA_USER=aabeijon
+  GITEA_TOKEN=<token de acceso personal de Gitea>
+  ```
+- El credential helper es `/srv/etl/conf/gitea_cred_helper.sh` (permisos `700`). Lee el token de `conf/gitea.env` **en tiempo de ejecución** para no exponerlo en `git config`, en el historial de comandos ni en los procesos del push.
+- Registrado globalmente:
+  ```
+  git config --global credential.https://gitea.lesa.ba.helper '!/srv/etl/conf/gitea_cred_helper.sh'
+  ```
+  (Si en otra máquina no está registrado, re-ejecutar ese comando. La lectura remota `git ls-remote` funciona anónimo; el **push** necesita el helper.)
+
+### Flujo de commit/push (regla de oro con aprobación humana)
+1. Nunca commitear/pushear sin OK explícito del humano.
+2. Antes de commitear: `git status --short`, `git diff`, `git log --oneline -10`; stagear solo los archivos intencionales (nunca secretos `conf/`, `monitor/.env`, logs, `*.db`, `cache/`, `exports/`).
+3. Backup opcional de cambios sin trackear si hay dudas de pérdida:
+   ```
+   git diff > /tmp/opencode/backup_git/diff_$(date +%Y%m%d_%H%M).patch
+   tar -czf /tmp/opencode/backup_git/untracked_$(date +%Y%m%d_%H%M).tgz <archivos_untracked>
+   ```
+4. Commit con mensaje claro (estilo del repo: `fix(scope):`, `feat(scope):`, `chore:`).
+5. Push: `git push origin master`. Si falla con `could not read Username`, el helper no está registrado → re-ejecutar paso de registro o verificar `conf/gitea.env`.
+
+### Nota histórica (2026-09-08)
+- El push `87adaf9..68ada31` quedó bloqueado por falta de credenciales. Se resolvió con `conf/gitea.env` + helper `conf/gitea_cred_helper.sh`. Antes de esa fecha no había token persistente en el repo.
