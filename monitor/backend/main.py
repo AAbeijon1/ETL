@@ -105,7 +105,7 @@ async def lifespan(_app: FastAPI):
 
     task_heartbeat = asyncio.create_task(heartbeat())
     task_metabase = asyncio.create_task(metabase_poll())
-    print("ETL Monitor backend started on http://0.0.0.0:8001")
+    print("ETL Monitor backend started on http://0.0.0.0:8002")
     yield
     heartbeat_running = False
     metabase_running = False

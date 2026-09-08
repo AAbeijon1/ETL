@@ -61,22 +61,16 @@ El pipeline soporta el modo `source_table` para evitar llamadas redundantes a la
 
 - **Uso típico:** Tableros que consumen datos previamente ingestados (ej: `tiers` → `patentamientos`)
 
-## 7. Triggers Automáticos Post-Carga
-Cuando `process_siomal_tablero()` finaliza la carga de `Patentamientos`, ejecuta automáticamente:
+## 7. Actualización de Dependientes Post-Carga
+Cuando `process_siomal_tablero()` finaliza la carga de `Patentamientos`, los tableros dependientes se actualizan **vía filtro de fuente** (`main.py siomaa`), no mediante triggers automáticos:
 
-1. **`_trigger_siomaavs_update()`** (`lib/etl_siomal.py:216-244`):
-   - Lee `Patentamientos` desde base `siomaa`
-   - Enriquece con tabla `detalle_de_vines_entregados` de `vinnes`
-   - Guarda resultado en base `siomaavs`, tabla `patentamientos`
-   - Solo si `tablero_name == "siomaa"`
+1. **`main.py siomaa`** (filtro de fuente):
+   - Recorre todos los tableros con `siomaa_queries` + tableros `siomaa` y `siomaavs`
+   - Actualiza en cadena: `siomaa.patentamientos` → `tiers.patentamientos_tiers` → `siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA` + export Drive
 
-2. **`_trigger_tiers_update()`** (`lib/etl_siomal.py:247-274`):
-   - Lee `patentamientos` desde base `siomaavs`
-   - Aplica clasificación de Tiers (segmentación de mercado)
-   - Guarda resultado en base `tiers`, tabla `patentamientos`
-   - Solo si el trigger anterior fue exitoso
+Los triggers `_trigger_siomaavs_update()` / `_trigger_tiers_update()` **YA NO EXISTEN** en el código (grep 0 matches en `lib/etl_siomal.py`). Los dependientes solo se actualizan vía el filtro de fuente `siomaa`.
 
-Estos triggers evitan llamadas redundantes a la API Siomaa y aseguran consistencia entre tableros dependientes.
+**Nota**: `tiers_inc` (`main.py tiers sap incremental`) solo toca fuente SAP — **NO** actualiza `tiers.patentamientos_tiers`.
 
 ## 8. Manejo de Errores
 - Errores de red/API se loggean pero no detienen el proceso

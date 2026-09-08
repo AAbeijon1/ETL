@@ -1,5 +1,6 @@
 import gc
 import time
+import json
 import logging
 import pandas as pd
 from datetime import datetime
@@ -35,6 +36,7 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
     total_rows = 0
     errors = []
     sincro_tables = []
+    combined_json = {}
     for q in queries:
         if isinstance(q, dict) and q.get("query", "").strip().lower() == "sincro_date":
             sincro_tables.append(q.get("table_name", "sincro_date"))
@@ -110,19 +112,24 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     continue
                 log_export_start("GSHEET", query_name)
                 df_full = []
+                single_run = q.get("single_run", False)
+                single_tag = q.get("companydb_tag", "CONSOLIDADO")
                 for empresa in EMPRESAS:
                     query_sql = get_query_from_manager(empresa, query_name)
                     if not query_sql: continue
+                    etiqueta = single_tag if single_run else empresa
                     empresa_total = 0
                     for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):
                         if df_chunk is not None and not df_chunk.empty:
-                            df_chunk['CompanyDB'] = empresa
-                            df_chunk = transform_global(df_chunk, empresa)
+                            df_chunk['CompanyDB'] = etiqueta
+                            df_chunk = transform_global(df_chunk, etiqueta)
                             if local_transform:
                                 df_chunk = local_transform(df_chunk)
                             df_full.append(df_chunk)
                             empresa_total += len(df_chunk)
-                    log_source_progress(empresa, empresa_total)
+                    log_source_progress(etiqueta, empresa_total)
+                    if single_run and empresa_total > 0:
+                        break
                 if df_full:
                     for i, df in enumerate(df_full):
                         df.columns = df.columns.str.upper()
@@ -148,7 +155,9 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                         log_export_ok("GSHEET", file_name, len(final_df))
                     if q.get("save_json"):
                         json_name = q.get("json_file_name", file_name)
-                        if upload_json_to_drive(final_df, folder_id, json_name):
+                        if q.get("json_combined"):
+                            combined_json.setdefault((folder_id, json_name), []).append((query_name, final_df.copy()))
+                        elif upload_json_to_drive(final_df, folder_id, json_name):
                             log_export_ok("DRIVE JSON", json_name, len(final_df))
                     del final_df
                     del df_full
@@ -323,6 +332,15 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                 log_query_ok(query_name, 0, _format_elapsed(elapsed))
 
             time.sleep(1.5)
+
+        for (combined_folder, combined_name), entries in combined_json.items():
+            records = []
+            for q_name, df_item in entries:
+                df_export = df_item.copy()
+                df_export['Query'] = q_name
+                records.extend(json.loads(df_export.to_json(orient="records", date_format="iso", force_ascii=False)))
+            if upload_json_to_drive(records, combined_folder, combined_name):
+                log_export_ok("DRIVE JSON", combined_name, len(records))
 
     finally:
         if sincro_tables:

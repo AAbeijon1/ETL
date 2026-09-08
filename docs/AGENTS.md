@@ -200,13 +200,18 @@ El directorio `monitor/` contiene un sistema de watchers en tiempo real:
 - `backend/`: Backend FastAPI para recibir eventos vía webhook
 - `database.py`: SQLite con historial de sincronizaciones (`sync_run`, `tablero_run`, `query_run`)
 
-## 10. Triggers Automáticos (Siomaa → Dependientes)
+## 10. Actualización de Dependientes (Siomaa → Tiers → Siomaavs)
 
-Cuando se cargan datos de `Patentamientos` desde la API Siomaa, se disparan automáticamente:
-1. **`_trigger_siomaavs_update()`**: Actualiza tablero `siomaavs` con enriquecimiento VINNES
-2. **`_trigger_tiers_update()`**: Actualiza tablero `tiers` con clasificación de Tiers
+Cuando se cargan datos de `Patentamientos` desde la API Siomaa, los tableros dependientes se actualizan **vía filtro de fuente** (`main.py siomaa`), no mediante triggers automáticos:
 
-Estos triggers evitan llamadas redundantes a la API y aseguran consistencia entre tableros dependientes.
+1. `main.py siomaa` (filtro de fuente) actualiza en un solo run:
+   - `siomaa.patentamientos` (API incremental)
+   - `tiers.patentamientos_tiers` (2209 filas)
+   - `siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA` (enriquecimiento VINNES + export Drive)
+
+Los triggers `_trigger_siomaavs_update()` / `_trigger_tiers_update()` **YA NO EXISTEN** en el código (grep 0 matches). Los dependientes solo se actualizan vía el filtro de fuente `siomaa` o manualmente con `main.py tiers siomaa incremental`.
+
+**Nota**: `tiers_inc` (scheduler, `main.py tiers sap incremental`) solo toca fuente SAP — **NO** actualiza `tiers.patentamientos_tiers`. Para eso debe correr `main.py siomaa` diario en ventana 00:00-06:00.
 
 ## 11. Comandos de Ejecución Comunes
 

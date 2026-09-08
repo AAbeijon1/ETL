@@ -118,7 +118,10 @@ def upload_json_to_drive(df, folder_id, file_name):
     try:
         log_info(f"[DRIVE JSON EXPORT] Preparando JSON para '{file_name}'...")
 
-        json_data = df.to_json(orient='records', date_format='iso', indent=2, force_ascii=False)
+        if isinstance(df, list):
+            json_data = json.dumps(df, ensure_ascii=False, indent=2, default=str)
+        else:
+            json_data = df.to_json(orient='records', date_format='iso', indent=2, force_ascii=False)
         json_bytes = json_data.encode('utf-8')
 
         access_token = get_access_token()

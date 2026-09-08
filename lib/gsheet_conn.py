@@ -202,7 +202,7 @@ def _discover_gsheet_hojas(document_id, headers):
     return resp.json().get('sheets', []) if resp.status_code == 200 else []
 
 
-def _get_sheet_data(document_id, hoja_nombre, mode):
+def _get_sheet_data(document_id, hoja_nombre, mode, use_cache=True):
     access_token = get_access_token()
     if not access_token:
         return None if mode == 'data' else set()
@@ -216,7 +216,7 @@ def _get_sheet_data(document_id, hoja_nombre, mode):
             mime = resp.json().get('mimeType')
             if mime in ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'application/vnd.ms-excel']:
                 local_path = f'cache/excel/{document_id}.xlsx' if mime.endswith('sheet') else f'cache/excel/{document_id}.xls'
-                download_excel_from_drive(document_id, local_path)
+                download_excel_from_drive(document_id, local_path, use_cache=use_cache)
                 return get_columns_from_excel(local_path, hoja_nombre) if mode == 'cols' else fetch_dataframe_from_excel(local_path, hoja_nombre)
             
             if mime == 'text/csv':
@@ -259,12 +259,12 @@ def _get_sheet_data(document_id, hoja_nombre, mode):
     return set() if mode == 'cols' else None
 
 
-def get_columns_direct(document_id, hoja_nombre):
-    return _get_sheet_data(document_id, hoja_nombre, 'cols')
+def get_columns_direct(document_id, hoja_nombre, use_cache=True):
+    return _get_sheet_data(document_id, hoja_nombre, 'cols', use_cache=use_cache)
 
 
-def fetch_sheet_dataframe_direct(document_id, hoja_nombre):
-    return _get_sheet_data(document_id, hoja_nombre, 'data')
+def fetch_sheet_dataframe_direct(document_id, hoja_nombre, use_cache=True):
+    return _get_sheet_data(document_id, hoja_nombre, 'data', use_cache=use_cache)
 
 
 def _load_gsheets_config():

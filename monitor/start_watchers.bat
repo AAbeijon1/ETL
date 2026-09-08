@@ -6,7 +6,7 @@ set -e
 MONITOR_DIR="/srv/etl/monitor"
 PYTHONPATH="/srv/etl/monitor/pylibs${PYTHONPATH:+:$PYTHONPATH}"
 export PYTHONPATH
-WEBHOOK_URL="${WEBHOOK_URL:-http://192.168.82.15:8001/webhook/etl-status}"
+WEBHOOK_URL="${WEBHOOK_URL:-http://localhost:8002/webhook/etl-status}"
 TAIL_RUNS=1
 
 echo "=== ETL Monitor — Watchers ==="
@@ -23,7 +23,7 @@ echo "   ✓ Procesos anteriores terminados"
 echo ""
 
 # ── Iniciar watchers ──
-echo "[2/3] Iniciando 30 watchers..."
+echo "[2/3] Iniciando 31 watchers..."
 
 start_watcher() {
   local fuente="$1"
@@ -63,6 +63,7 @@ start_watcher unificacion      "/srv/etl/cron_unificacion.log"
 start_watcher series           "/srv/etl/cron_series.log"
 start_watcher repuestos        "/srv/etl/cron_repuestos.log"
 start_watcher compras          "/srv/etl/cron_compras.log"
+start_watcher comex            "/srv/etl/cron_comex.log"
 start_watcher biciscargapedidos "/srv/etl/cron_biciscargapedidos.log"
 start_watcher stockmotos "/srv/etl/cron_stockmotos.log"
 start_watcher javi "/srv/etl/cron_javi.log"
@@ -80,14 +81,14 @@ echo ""
 # ── Verificar ──
 echo "[3/3] Verificando procesos..."
 COUNT=$(ps aux | grep run_watcher | grep -v grep | wc -l)
-echo "   → $COUNT watchers corriendo (esperados: 30)"
+echo "   → $COUNT watchers corriendo (esperados: 31)"
 
-if [ "$COUNT" -ge 30 ]; then
+if [ "$COUNT" -ge 31 ]; then
   echo "=== ✅ $COUNT watchers corriendo ==="
   echo ""
   echo "Para ver logs: tail -f $MONITOR_DIR/watcher_{fuente}.log"
 else
-  echo "=== ⚠️  Solo $COUNT/30 watchers activos ==="
+  echo "=== ⚠️  Solo $COUNT/31 watchers activos ==="
   echo "   Revisá errores:"
   echo "   for f in $MONITOR_DIR/watcher_*.log; do"
   echo "     echo \"--- \$f ---\"; tail -5 \"\$f\"; echo"

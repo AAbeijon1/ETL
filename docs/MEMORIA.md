@@ -353,3 +353,260 @@ Investigar por qué la tabla `siomaa.patentamientos` "no traía nada desde el 20
 - /srv/etl/scheduler.py — prioridad `siomaa` 5→3 + overdue guard en main() (2026-08-25).
 - DBs `siomaa`, `tiers`, `siomaavs` — backfill/reparación de `siomaa.patentamientos`, `tiers.patentamientos_tiers`, `siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA`.
 - /srv/etl/docs/diagrama_de_entendimiento.md — Sección 2.1 (SCHEDULE: siomaa prio=3 + overdue guard) y Sección 3.3 (nota incidente/backfill).
+
+---
+
+## [2026-08-31] Actualización manual siomaa → dependientes + triggers obsoletos en docs (discrepancia)
+
+### Objetivo
+Registrar el run manual de `main.py siomaa` (filtro de fuente) que actualizó la cadena siomaa → tiers → siomaavs, y documentar la discrepancia de que la doc menciona triggers automáticos que YA NO existen en el código. El objetivo del run era dejar al día `siomaa.patentamientos` y sus dependientes tras el corte de fin de semana (28, 29-30 sáb/dom = API 0).
+
+### Descubrimientos
+- **`main.py siomaa` interpreta `siomaa` como FILTRO DE FUENTE** (no como "tablero siomaa"). `filter_tableros_by_source('siomaa')` (lib/etl_config.py:30) devuelve TODOS los tableros con `siomaa_queries` + los tableros `siomaa` y `siomaavs`. Por eso un solo run actualizó en cadena: siomaa.patentamientos → tiers.patentamientos_tiers → siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA + export Drive.
+- **Discrepancia de doc**: AGENTS.md (sección 10), docs/pipeline-siomaa.md y docs/AGENTS.md mencionan los triggers `_trigger_siomaavs_update()` y `_trigger_tiers_update()` en lib/etl_siomal.py. El grep confirma 0 matches en el código: esos triggers YA NO EXISTEN. El código real solo actualiza dependientes cuando se los corre vía el filtro de fuente siomaa (`main.py siomaa`).
+- **Scheduler**: `siomaavs_inc` (scheduler.py:225, `main.py siomaavs siomaa incremental`, cada 3600s) SÍ corre la fuente siomaa (y dispara el enrich VINNES). Pero `tiers_inc` (scheduler.py:211) es `main.py tiers sap incremental` → SOLO fuente SAP, NO siomaa. Por lo tanto `tiers.patentamientos_tiers` SOLO se actualiza cuando corre el pipeline fuertemente `main.py siomaa` (diario 00-06) o manualmente con `main.py tiers siomaa incremental`. NO queda al día por scheduler fuera de eso. Esto contradice lo documentado de "reproceso automático de tiers al cargar siomaa".
+- `contables_siomaa` (scheduler.py:41, `main.py contables siomaa` cada 600s) tiene `siomaa_queries` que leen de `source_table "Informe Ofertas de Venta_Reporte "` en la DB contables (tablas internas), NO de `siomaa.patentamientos`.
+- En la salida del run NO aparece contables: verificar si el filtro de fuente siomaa lo excluye o lo procesa (tiene `siomaa_queries`, así que por etl_config.py:30 debería entrar; motivo de su ausencia a confirmar).
+
+### Logrado
+- Run `main.py siomaa` exitoso (exit=0, cron_siomal.log) el 2026-08-31 ~08:13-08:15. Fueron: siomaa.patentamientos (API, incremental desde 2026-08-28, 2209 filas) → tiers.patentamientos_tiers (2209) → siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA (2209, enrich VINNES OK) + export Drive Excel `Patentamientos_Enriquecidos_TVS.xlsx` (8233 filas, filtro MARCA=TVS excluyendo custmrName vacío).
+- Estado DB verificado: max FECHA=2026-08-28 en las 3 tablas, 2209 filas (28; 29-30 fin de semana, API devuelve 0 — patrón ya documentado). 9 filas MARCA=TVS en rango.
+- NO se aplicó ningún cambio de código: tarea solo de registro/actualización de memoria.
+
+### Próximos pasos
+- Evaluar si `tiers_inc` debería incluir también la fuente siomaa (o documentar que tiers se actualiza solo vía `main.py siomaa` diario). NO se decidió ni se aplicó cambio de código.
+- Verificar por qué `contables` no aparece en el output del run `main.py siomaa`.
+- Corregir la doc obsoleta (AGENTS.md §10, docs/pipeline-siomaa.md) que aún menciona los triggers inexistentes.
+- No hubo cambios en archivos versionados → no aplica commit a Gitea salvo futuras correcciones.
+
+### Archivos relevantes
+- lib/etl_config.py — `filter_tableros_by_source('siomaa')` (filtro de fuente; por eso el run recorre todos los tableros con siomaa_queries).
+- lib/etl_siomal.py — `process_siomal_tablero`, `_enrich_siomaavs`, `_handle_siomaa_drive_exports`. Confirmado: NO tiene triggers `_trigger_*`.
+- lib/etl_cli.py — `_run_tablero` / filtro de fuente siomaa.
+- scheduler.py — entries `siomaa` (147), `contables_siomaa` (41), `tiers_inc` (211), `siomaavs_inc` (225).
+- tableros/{siomaa,siomaavs,tiers,contables}/config.json — siomaa_queries y dependencias.
+- cron_siomal.log — run 2026-08-31 exit=0.
+- docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.3, 8 y 9 actualizadas (filtro de fuente, ausencia de triggers, tiers_inc solo SAP, contables_siomaa interno).
+
+---
+
+## [2026-08-31] Incorporación de MAGNY al tablero carros (DEPC multi-empresa: LESA + MAGNY)
+
+### Objetivo
+Incorporar la empresa MAGNY al pipeline DEPC de pedidos del tablero `carros`, discriminando por `CompanyDB` entre LESA y MAGNY. El proveedor pasó la URL `https://pedidos.magny.com.ar/api/motomel/reporte/pedidos` con clave en `X-API-KEY` (mismo backend "depcsuite"; DNS `pedidos.magny.com.ar` → `webprincipal.depcsuite.com`).
+
+### Descubrimientos
+- El backend DEPC es multi-tenant: la key de MAGNY es válida (da 401 contra host motomel con tenant Magny), pero el host `pedidos.magny.com.ar` responde **404** para `/api/motomel/reporte/pedidos` desde esta red (con la key Magny Y también con la de Motomel) → la ruta no está publicada en ese host desde acá.
+- El ETL no rompe la corrida ante el 404: loguea por rango `[DEPC] BATCH 2026-01-01: ERROR Status 404` y sigue.
+- Riesgo pre-existente detectado por code-guardian: el incremental DEPC hace append SIN `DELETE WHERE date_column BETWEEN` → duplicados si se corre incremental repetido (carros usa lookback_days=1).
+- `main_validador.py` no pagina las consultas DEPC (si un bloque supera 1000/el límite podría subestimar vs loader).
+- `DEFAULT_BASE_URL` hardcodeado en lib para el path legacy de contables (práctica heredada).
+- Al agregar `DEPC_MAGNY_API_KEY` a `conf/depc.env`, el archivo no tenía newline final y se pegó a `DEPC_API_KEY`; se corrigió.
+
+### Logrado
+- **lib/depc_conn.py**: `fetch_depc_batch` con params `base_url`, `api_key`, `page`; URL `base + '/api/motomel/reporte/pedidos'`; `fetch_and_save_depc` con `base_url`, `api_key`, `companydb`, `reset`, `include_companydb`; agrega `COMPANYDB` en cada batch; paginación por `page` con `recordsFiltered`/`recordsTotal` dentro de cada rango de 30 días; vista `{table}_Detalle` incluye `p."COMPANYDB"` con `include_companydb=True`; DROP de tabla/vista SOLO cuando `reset=True` (primera empresa).
+- **lib/etl_depc.py**: si un query de `depc_queries` tiene clave `companies` (lista de `{companydb, base_url, api_key_env}`), itera empresas: primera con `reset=True` (DROP+replace), siguientes `append`; `include_companydb=True`. Sin `companies` → comportamiento legacy idéntico (protege `contables`).
+- **tableros/carros/config.json**: query "Pedidos" ahora tiene `companies` con LESA (https://pedidos.motomel.com.ar, DEPC_API_KEY) y MAGNY (https://pedidos.magny.com.ar, DEPC_MAGNY_API_KEY).
+- **conf/depc.env** (secreto, no versionado): agregada `DEPC_MAGNY_API_KEY`.
+- Verificado en PG `carros`: tabla `Pedidos` con columna `COMPANYDB`; 2196 filas TODAS de LESA; vista `Pedidos_Detalle` con columna COMPANYDB (sample pedido_id 24445 → LESA, resultado esperado). Magny NO cargó (404 del host); el plan queda operativo: cuando el proveedor exponga la ruta, MAGNY cargará automáticamente.
+- QA: code-guardian y config-guardian SIN FAIL (solo notas INFO pre-existentes).
+
+### Próximos pasos
+- Esperar confirmación del proveedor del endpoint correcto de Magny (o IP/host accesible).
+- Opcional: aplicar DELETE WHERE en incremental DEPC y paginar `main_validador.py`.
+- No hubo commit (a Gitea corresponde solicitar aprobación humana).
+
+### Archivos relevantes
+- /srv/etl/lib/depc_conn.py — params base_url/api_key/page/companydb/reset/include_companydb; paginación por page; vista _Detalle con COMPANYDB.
+- /srv/etl/lib/etl_depc.py — orquestación multi-empresa vía clave `companies` (1ª reset=True, siguientes append); legacy sin companies intacto.
+- /srv/etl/tableros/carros/config.json — query "Pedidos" con companies LESA + MAGNY.
+- /srv/etl/conf/depc.env — DEPC_MAGNY_API_KEY (secreto, no versionado).
+
+---
+
+## [2026-08-31] JSON combinado en querygsheet_sap (save_json + json_combined) → UN solo archivo con campo "Query"
+
+### Objetivo
+Implementar soporte para un JSON combinado en los tableros exportadores `querygsheet_sap`: que UN SOLO archivo JSON agrupe los records de varias queries (como Google Sheets agrupa varias queries en pestañas de un solo spreadsheet), discriminándolos con un campo `Query` que contiene el nombre exacto de cada query.
+
+### Descubrimientos
+- La key de agrupación del combinado es `(folder_id, json_name)`: ambas queries de `gestioncompras` comparten carpeta gsheet y `json_file_name: "DATOS_METABASE"` → se agrupan en UN solo `DATOS_METABASE.json`.
+- Comportamiento **all-or-nothing**: si alguna query del loop falla, el bloque combinado NO corre → el JSON queda stale hasta la próxima corrida exitosa (scheduler `gestioncompras` cada 3600s, prio 3).
+- Los records conservan columnas propias de cada query, fechas ISO y nulls legítimos: se agrega la columna `Query` por serie (`df['Query'] = query_name`), SIN `pd.concat`, para no rellenar columnas de la otra query.
+- El tablero `compras` (config en latin-1, queries a PG) sigue separado y NO cambió.
+- `Promedio_dias_Circuito_Compras-SOLPED.json` queda huérfano en Drive: decisión del usuario de conservarlo (como el sheet viejo), NO se borra.
+
+### Logrado
+- **lib/etl_sap.py**: nuevo `import json`; dict `combined_json = {}` inicializado en `process_sap_tablero`; en la rama `querygsheet_sap`, bloque `save_json`: si `q.get("json_combined")` acumula `(query_name, final_df.copy())` en `combined_json.setdefault((folder_id, json_name), [])`; si no, comportamiento anterior (subida individual vía `upload_json_to_drive`). Tras el loop `for q in queries` (antes del `finally`), por cada `(folder_id, json_name)` agrega `df['Query'] = query_name` a cada df (serie por query, SIN `pd.concat`) y sube los records combinados con `upload_json_to_drive(records, folder_id, json_name)`.
+- **lib/etl_drive_export.py**: `upload_json_to_drive` ahora acepta una lista de records además de DataFrame (si es list: `json.dumps(df, ensure_ascii=False, indent=2, default=str)`).
+- **tableros/gestioncompras/config.json**: las 2 queries `querygsheet_sap` ahora tienen `"save_json": true, "json_combined": true` y `"json_file_name": "DATOS_METABASE"` en AMBAS (antes la 2ª tenía su propio JSON `Promedio_dias_Circuito_Compras-SOLPED`).
+- Resultado verificado (run real `main.py gestioncompras` 2026-08-31 13:27): deja de subirse `Promedio_dias_Circuito_Compras-SOLPED.json`; `DATOS_METABASE.json` en Drive con 7.886 records (7.800 de "Promedio días Circuito Compras" + 86 de "... - SOLPED"), cada record con campo `Query` = nombre exacto de la query; columnas propias, fechas ISO y nulls legítimos conservados; el sheet DATOS_METABASE (2 pestañas) y el tablero compras (PG) quedan intactos.
+
+### Próximos pasos
+- Solicitar aprobación humana para commit a Gitea (cambios en lib/etl_sap.py, lib/etl_drive_export.py, tableros/gestioncompras/config.json).
+- Monitorear la próxima corrida automática del scheduler `gestioncompras` (3600s, prio 3) para confirmar la regeneración del JSON combinado.
+
+### Archivos relevantes
+- /srv/etl/lib/etl_sap.py — acumulación `combined_json` + upload combinado con columna `Query` (json_combined).
+- /srv/etl/lib/etl_drive_export.py — `upload_json_to_drive` acepta lista de records además de DataFrame.
+- /srv/etl/tableros/gestioncompras/config.json — `save_json` + `json_combined` + `json_file_name: "DATOS_METABASE"` en ambas queries.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.1, 5, 8 y 9 actualizadas.
+
+---
+
+## [2026-08-31] Cierre DEPC multi-empresa: endpoint MAGNY responde 200 y carros queda sincronizado (LESA + MAGNY)
+
+### Objetivo
+Cerrar la incorporación de MAGNY al pipeline DEPC de pedidos del tablero `carros`, iniciada en la sesión previa (lib/depc_conn.py + lib/etl_depc.py + tableros/carros/config.json con `companies` LESA/MAGNY + conf/depc.env DEPC_MAGNY_API_KEY). El endpoint de Magny pasó de responder 404 a 200 y se ejecutó la sincronización completa para verificar el plan.
+
+### Descubrimientos
+- El endpoint de Magny `https://pedidos.magny.com.ar/api/motomel/reporte/pedidos` YA responde 200 (antes 404 desde este server) → el plan de la sesión previa quedó operativo SIN cambios de código.
+- La estructura de la respuesta MAGNY es IDÉNTICA a la de Motomel: `estado` y `area` vienen como NOMBRE ("Enviado a administración", "TVS"), NO como ID. Los mappings del proveedor (idEstado 4=Enviado, idArea 4690=TVS etc.) NO son necesarios para cargar; se cargaron sin filtro.
+- La paginación por `page` funcionó: cada bloque respetó `recordsTotal` (p.ej. MAGNY 2026-07-30→08-28 = 102 filas = recordsTotal 102).
+
+### Logrado
+- `main.py carros depc` (full reload desde 2026-01-01) sincronizó ambas empresas:
+  - LESA (pedidos.motomel.com.ar, DEPC_API_KEY): 2187 filas, COMPANYDB='LESA', max FECHA 2026-08-30.
+  - MAGNY (pedidos.magny.com.ar, DEPC_MAGNY_API_KEY): 696 filas, COMPANYDB='MAGNY', max FECHA 2026-09-01; estados: Enviado a administración (695) + Borrador (1); rango de fechas del tenant desde 2026-01-08.
+  - Total carros = 2883 filas (2187+696).
+- Vista `Pedidos_Detalle` con columna COMPANYDB, verificada consultando pedidos MAGNY (ej. pedido 796 TVS RAIDER).
+- El pipeline scheduler `carros` (cada 4h, full desde 2026-01-01) ya queda con ambas empresas automáticamente (sin cambios en scheduler.py).
+
+### Próximos pasos
+- Pendientes de sesiones previas (NO bloqueantes): incremental DEPC sin `DELETE WHERE` (riesgo duplicados; el scheduler de carros corre full, así que no dispara); `main_validador.py` no pagina DEPC.
+- Solicitar aprobación humana para commit a Gitea (cambios de código de la sesión previa + este cierre).
+
+### Archivos relevantes
+- /srv/etl/lib/depc_conn.py — params base_url/api_key/page/companydb/reset/include_companydb + paginación por page (sesión previa; verificado E2E en este cierre).
+- /srv/etl/lib/etl_depc.py — orquestación multi-empresa vía clave `companies` (sesión previa; verificado E2E).
+- /srv/etl/tableros/carros/config.json — companies LESA (motomel) + MAGNY (magny); sincronizado 2187+696 = 2883 pedidos (2026-08-31).
+- /srv/etl/conf/depc.env — DEPC_MAGNY_API_KEY (secreto, no versionado).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.4, 6, 8 y 9 actualizadas (verificación E2E + endpoint Magny 200 + counts por empresa).
+
+---
+
+## [2026-09-01] Fix export a Google Sheets de "Informe de Remitos generados" (transportes): límite 10M celdas → two-step grid resize + guard en gsheet_write
+
+### Objetivo
+Resolver el fallo de `python main.py transportes` en el export a Google Sheets de la query "Informe de Remitos generados" (439.700 filas × 15 columnas), que fallaba 3 veces con "Range (Sheet1!A10001:O20000) exceeds grid limits. Max rows: 10000, max columns: 26" y causa raíz previa "No se pudo expandir el grid a 439700 filas: 400".
+
+### Descubrimientos
+- Google Sheets impone un límite de 10M celdas por spreadsheet. El spreadsheet tenía la grilla default 10000×26.
+- `lib/gsheet_write.py::_write_dataframe_to_sheet` expandía SOLO `gridProperties.rowCount`, dejando `columnCount=26` → target 439700×26 = 11,43M celdas → 400.
+- El fix aparentemente simple (setear también `columnCount=15` en el MISMO batchUpdate) NO alcanza: Google evalúa el resize como worst-case `max(filas)×max(columnas)` = 439700×26 > 10M → 400 también (probado empíricamente).
+- La solución es TWO-STEP: (1) encoger primero `columnCount` a 15 manteniendo filas actuales, (2) expandir luego `rowCount` al final (439701×15 = 6,6M celdas) → 200 OK.
+- Otros 4 exports del tablero (PENDIENTES DE ENTREGA MOTOS, Series x Depósito, Stock x Almacén, Documentos ruteados) no se vieron afectados.
+
+### Logrado
+- Modificado `/srv/etl/lib/gsheet_write.py`, función `_write_dataframe_to_sheet`:
+  1. Guard defensivo: si `total_rows * total_cols > 10_000_000` → log de error claro y `return False` (aborta limpio).
+  2. Expansión de grilla en 2 pasos cuando `total_cols < grid_cols` (primero `_expand(grid_rows, total_cols)` encogiendo columnas, luego `_expand(total_rows, total_cols)`); si la expansión falla ahora retorna `False` (antes seguía escribiendo sin grid).
+  3. En error de expansión se loguea el `resp.text`.
+- Verificación con run real: `python main.py transportes sap` OK; grid final del spreadsheet "Informe de Remitos generados" (id 1taYSAXZZsYFKb0JPZmqLHlQisgselIMtzPewJsTmyNU) = 439733 × 15 = 6.595.995 celdas; export "actualizado con 439732 filas". Los otros 4 exports del tablero siguen OK. QA: code-guardian PASS en 6 reglas de oro.
+- Diagrama actualizado: Sección 3 (bloque transportes: nota del export + fix), Sección 5 (entrada lib/gsheet_write.py) y Sección 9 (comportamiento two-step + guard 10M + verificación).
+
+### Próximos pasos
+- Solicitar aprobación humana para commit a Gitea (cambio en lib/gsheet_write.py). No hubo commit en esta sesión.
+- Monitorear la próxima corrida del scheduler del tablero transportes (export "Informe de Remitos generados" con incremental lookback 2) para confirmar estabilidad en el tamaño actual de la grilla (segunda expansión ya no debería hacer falta si el grid queda en 439733×15).
+
+### Archivos relevantes
+- /srv/etl/lib/gsheet_write.py — `_write_dataframe_to_sheet`: guard 10M + two-step grid resize + log de resp.text (modificado 2026-09-01).
+- /srv/etl/tableros/transportes/config.json — sin cambios (solo contexto del export afectado).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3, 5 y 9 actualizadas.
+
+---
+
+## [2026-09-01] Nuevo tablero SAP→Postgres "comex" (Ofertas de Compras Comex OC) + fila scheduler + monitoreo
+
+### Objetivo
+Crear el tablero `comex` (comercio exterior / ofertas de compras) en el ETL: config SAP→PG + transformer passthrough + base de datos Postgres, registrarlo en el scheduler (`comex_inc`), en logrotate y en el sistema de monitoreo, y validar la corrida inicial (full + incremental + validador).
+
+### Descubrimientos
+- La query real en SAP es "Consultas de Oferta de Compras - Comex (OC)" (con ACENTO en "Oferta"): existe solo en LESA, MMSA y RUTA6; NO existe en MELL. El ETL salta silenciosamente las empresas sin la query (sin log de error; comportamiento genérico de etl_sap.py).
+- En la carga full inicial: RUTA6 trae 0 filas y MELL no aporta (query ausente). Total 27.196 filas desde 2021-06-01; rango DocDate 2023-08-03 a 2026-08-27.
+- El pipeline global `main.py sap` (sap_full del scheduler, cada 8h) incluye automáticamente a comex en su full, como todos los tableros SAP con "queries".
+- LOCK_MAP de etl_cli.py NO incluye "comex" (igual que compras/ventas): la protección corre por el lock genérico 'sap' / 'sap_incremental' del source.
+
+### Logrado
+- `/srv/etl/tableros/comex/config.json`: query "Consultas de Oferta de Compras - Comex (OC)" → tabla `ofertas_compras_comex`, incremental {lookback_days: 2, date_column: "DocDate"}; más tabla especial `sincro_date`.
+- `/srv/etl/tableros/comex/transformer.py`: passthrough (patrón ventas) — `transform(df)` devuelve df sin modificar.
+- Base de datos PostgreSQL "comex" creada (owner tableros, UTF8).
+- `scheduler.py`: fila `comex_inc` (interval 3600, priority 3, cmd `main.py comex sap incremental`, log cron_comex.log) insertada tras compras_inc → SCHEDULE ahora tiene 35 pipelines.
+- `logrotate.conf`: bloque para `/srv/etl/cron_comex.log` (daily, rotate 7, compress, missingok, notifempty).
+- Monitor: `/srv/etl/monitor/watchers/comex.py` (ComexWatcher hereda de `_NuevoSapBase`, FUENTE "comex", label "COMEX"); registrado en `monitor/watchers/__init__.py` (WATCHERS["comex"]) y en `monitor/start_watchers.bat` (conteo 30→31 watchers).
+- Corrida inicial full: 27.196 filas (LESA 24.941, MMSA 2.255, RUTA6 0, MELL sin query). Test incremental OK: DEDUP por DocDate entre lookback + append sin duplicados (total sigue 27.196). Validador: 27.196 = 27.196, 7 columnas validadas, 0 diffs.
+
+### Próximos pasos
+- Monitorear las primeras corridas del scheduler (`comex_inc` cada 1h y `sap_full` cada 8h) para confirmar estabilidad del incremental.
+- Solicitar aprobación humana para commit a Gitea (nuevo tablero comex + scheduler + watcher + docs).
+
+### Archivos relevantes
+- /srv/etl/tableros/comex/config.json — query "Consultas de Oferta de Compras - Comex (OC)" → ofertas_compras_comex (inc lookback 2 DocDate) + sincro_date.
+- /srv/etl/tableros/comex/transformer.py — passthrough (patrón ventas).
+- /srv/etl/scheduler.py — fila comex_inc (3600s, prio 3, log cron_comex.log) tras compras_inc; SCHEDULE = 35.
+- /srv/etl/logrotate.conf — bloque cron_comex.log (daily, rotate 7, compress).
+- /srv/etl/monitor/watchers/comex.py — ComexWatcher (FUENTE comex, label COMEX, hereda _NuevoSapBase).
+- /srv/etl/monitor/watchers/__init__.py — WATCHERS["comex"] registrado (31 watchers).
+- /srv/etl/monitor/start_watchers.bat — start_watcher comex; conteo 30→31.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 5, 6, 8, 9 y 10 actualizadas.
+
+## [2026-09-08] gestioncompras: 3ª query exportadora consolidada "REPUESTOS v1" + soporte single_run/companydb_tag en etl_sap.py
+
+### Objetivo
+Agregar al tablero gestioncompras una 3ª query exportadora vía querygsheet_sap ("Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1") con sheet y JSON PROPIOS (separados de DATOS_METABASE), e implementar soporte de corrida única en lib/etl_sap.py para reportes CONSOLIDADO que devuelven los mismos registros sin importar contra qué empresa SAP se corren.
+
+### Descubrimientos
+- La query "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" devuelve datos IDÉNTICOS (mismas claves DOCENTRY/DOCUMENTO/ITEMCODE) para LESA, RUTA6 y MMSA → es un reporte consolidado que NO discrimina empresa. No existe en el Query Manager de MELL (se saltea en silencio, comportamiento genérico de etl_sap.py).
+- Primera corrida multi-empresa quedó TRIPLICADO: 233.121 filas (LESA + RUTA6 + MMSA con los mismos registros).
+- Tras aplicar single_run + companydb_tag="CONSOLIDADO": 77.707 filas únicas (77.336 keys distintas) catalogadas CompanyDB="CONSOLIDADO".
+- Dentro del conjunto hay ~371 filas que comparten clave (probablemente líneas de documento): dato de la fuente, sin acción.
+- DATOS_METABASE (sheet 2 tabs + JSON combinado) intacto; el JSON combinado pasó de 7886 a 7.965 records (data fresca de las 2 queries originales).
+
+### Logrado
+- `/srv/etl/tableros/gestioncompras/config.json`: 3 entries querygsheet_sap (2 a DATOS_METABASE combinado + la nueva individual). La nueva: file_name = nombre de la query, tab="Datos", json_file_name="Reporte_Gestion_Ventas_REPUESTOS_v1", save_json=true, single_run=true, companydb_tag="CONSOLIDADO". Misma carpeta Drive 1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7.
+- `/srv/etl/lib/etl_sap.py` rama querygsheet_sap: claves opcionales `single_run` (bool) y `companydb_tag` (string, default "CONSOLIDADO"); etiqueta = single_tag si single_run sino empresa; se pasa a transform_global(etiqueta) (CompanyDB sale del argumento); `if single_run and empresa_total > 0: break` (corre solo contra la 1ª empresa con la query y datos); log_source_progress con etiqueta.
+- Resultado verificado en Drive (run 2026-09-08 18:40): sheet nuevo "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" (ID 1LQejsILqHwTv8oNI04qZ5ixyb15ACYJ1jZwqRlxR5ig), pestaña Datos, 77.707 filas; JSON nuevo Reporte_Gestion_Ventas_REPUESTOS_v1.json (ID 1nzBqu7H_IczRCozjM53_yr4N20ny7Yqz), 77.707 records, CompanyDB=CONSOLIDADO; DATOS_METABASE sheet y JSON combinado intactos.
+
+### Próximos pasos
+- Monitorear las corridas siguientes del scheduler gestioncompras (3600s, prio 3) para confirmar que la corrida única consolida siempre ~77.707 filas y DATOS_METABASE sigue intacto.
+- Solicitar aprobación humana para commit a Gitea (config.json + etl_sap.py + docs).
+
+### Archivos relevantes
+- /srv/etl/tableros/gestioncompras/config.json — 3º entry querygsheet_sap "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" (tab Datos, json propio, single_run + companydb_tag).
+- /srv/etl/lib/etl_sap.py — rama querygsheet_sap: soporte single_run / companydb_tag / break tras la 1ª empresa con datos (2026-09-08).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.1, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — entrada [2026-09-08] (esta).
+
+---
+
+## [2026-09-08] Contables: query "Informe Ofertas de Venta_Reporte" caída (encoding de config), huecos de agosto y "Modelo Planeamiento" vacío — diagnóstico + fix en transformer
+
+### Objetivo
+Responder 5 consultas del usuario sobre el tablero contables: (a) fecha del último dato en PG, (b) por qué la query "Informe Ofertas de Venta_Reporte" aparecía desactualizada en Metabase, (c) informe de las queries SAP de contables con duración y frecuencia, (d) por qué la query de ventas daba ~7.000 (y no ~90.000) al filtrar agosto, y (e) por qué el campo "Modelo Planeamiento" de PENDIENTES DE ENTREGA viene vacío + su solución.
+
+### Descubrimientos
+- La tabla `Informe Ofertas de Venta_Reporte ` (PG contables) dejó de actualizarse desde 2026-08-25 por "No se encontraron columnas" (lib/etl_sap.py:239): el nombre en config.json no matcheaba el QName real en SAP. El config.json del tablero contables fue reescrito a UTF-8 (mtime 2026-09-01 13:46) y el nombre volvió a resolver 4/4 empresas; los incrementales la recargaron y el full quedó al día (max DocDate 2026-09-08).
+- Quedaron 2 nombres con U+FFFD corruptos en tableros/contables/config.json ('Stock Valorizado por Almacén' y 'Producción: análisis de EP y RP...') que NO resuelven en SAP (0/4 empresas) → sus queries quedaron sin actualizar. Existe backup restaurable: tableros/contables/config.json.bkp (latin-1, 2026-08-31). NO se corrigieron aún (pendiente OK del usuario).
+- Hueco de agosto en la tabla de ofertas de venta: faltan 08-01..08-09, 08-16 y 08-25..08-29 porque la query falló en esa ventana (el incremental no pudo cargar ni dedupear). Aun así, el origen SAP solo tiene ~13.133 uds de 'Venta de Motos' en agosto (no 90.000) → la expectativa de 90.000 probablemente refiere a otra medida (pendiente de aclarar con el usuario).
+- "Modelo Planeamiento" vacío — causa raíz en SAP: la query devuelve 20 columnas en LESA pero solo 16 en RUTA6 (faltan 'Código Planeamiento' y 'Modelo Planeamiento'); el ETL creaba las columnas por reindex (etl_sap.py:299) como NULL. Además el maestro OITM está mayormente sin UDF U_MM_MODELPLAN (98-100% de artículos vacíos en las 4 empresas), pero esos items no aparecen en pendientes salvo repuestos RUTA6.
+- Scheduler contables confirmado: contables_inc (interval 300s, priority 1, corre las 5 queries con config incremental) y sap_full (28800s, priority 4, timeout 7200, recarga full). Real en logs: ~201 corridas diarias de inc (~cada 5 min) y ~1.7/día de sap_full.
+
+### Logrado
+- /srv/etl/tableros/contables/transformer.py (función transform): rellena 'Modelo Planeamiento'/'Código Planeamiento' vacío/null con 'SIN MODELO PLANEAMIENTO'/'SIN CÓDIGO PLANEAMIENTO'; y si el df de PENDIENTES DE ENTREGA no trae esas columnas (rama RUTA6), las crea directamente con el valor por defecto.
+- Full reload corrido: `python main.py contables sap "PENDIENTES DE ENTREGA"` → 3.125 filas (LESA 2.325 + RUTA6 800). Verificado en PG: 0 vacíos en ambas columnas ('SIN MODELO PLANEAMIENTO' 803, luego BLITZ ONE 418, BLITZ FULL ONE 347, etc.).
+- Diagnóstico (sin corregir aún): gap de agosto de `Informe Ofertas de Venta_Reporte ` en PG; falta correr full de esa query (backfill) o confirmar con usuario. La query de ofertas hoy ya está al día (2026-09-08).
+- Diagrama actualizado: Sección 3.1 (nota caso real + PENDIENTES 20 vs 16 columnas), Sección 7 (huecos por query caída + backfill), Sección 8 (nota inline transformer + recuadro resumen (2026-09-08)) y Sección 9 (config.json UTF-8/U+FFFD + transformer Modelo Planeamiento).
+
+### Próximos pasos
+- Corregir los 2 nombres con U+FFFD en tableros/contables/config.json ('Stock Valorizado por Almacén', 'Producción: análisis de EP y RP...') para que sus queries SAB resuelvan y no queden sin actualizar. Pendiente de OK del usuario.
+- Decidir backfill del hueco de agosto en la tabla `Informe Ofertas de Venta_Reporte ` (full reload) y aclarar la expectativa de ~90.000 uds.
+- Posible solución A complementaria en Metabase (COALESCE) NO implementada.
+- Preguntar al humano si quiere commitear los cambios (regla de oro: NUNCA commit sin aprobación humana).
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/transformer.py — transform(): rellena/crea 'Modelo Planeamiento' y 'Código Planeamiento' (modificado 2026-09-08).
+- /srv/etl/tableros/contables/config.json — reescrito a UTF-8 (mtime 2026-09-01 13:46); quedan 2 nombres U+FFFD pendientes de corregir.
+- /srv/etl/tableros/contables/config.json.bkp — backup latin-1 del config previo (2026-08-31).
+- /srv/etl/lib/etl_sap.py — get_all_columns / "No se encontraron columnas" (línea 239) y reindex de columnas (línea 299).
+- /srv/etl/lib/sap_conn.py, /srv/etl/cron_sap.log, /srv/etl/cron_inc.log, /srv/etl/scheduler.py — evidencia de corridas (inc ~cada 5 min, sap_full ~1.7/día).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.1, 7, 8 y 9 actualizadas.

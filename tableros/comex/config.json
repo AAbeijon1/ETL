@@ -1,0 +1,17 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Consultas de Oferta de Compras - Comex (OC)",
+      "table_name": "ofertas_compras_comex",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "sincro_date",
+      "table_name": "sincro_date"
+    }
+  ]
+}

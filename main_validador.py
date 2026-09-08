@@ -321,15 +321,28 @@ def fetch_sheets_df(doc_id, hoja_name):
 
 
 def fetch_depc_pedidos(start_date_str, end_date_str, estado=None):
-    """Descarga pedidos de DEPC por bloques de 30 días."""
-    from lib.depc_conn import get_date_ranges, fetch_depc_batch
+    """Descarga pedidos de DEPC por bloques de 30 días, paginando todas las páginas."""
+    from lib.depc_conn import get_date_ranges, fetch_depc_batch, MAX_LIMIT
     pedidos = []
     for f_desde, f_hasta in get_date_ranges(start_date_str, end_date_str):
-        result = fetch_depc_batch(f_desde, f_hasta, estado=estado)
-        if result.get('success') and result.get('data') and result['data'].get('data'):
-            pedidos.extend(result['data']['data'])
-        else:
-            print(f"    [WARN] Bloque {f_desde}->{f_hasta} sin datos ({result.get('status') or result.get('error') or 'vacío'})")
+        page = 1
+        while True:
+            result = fetch_depc_batch(f_desde, f_hasta, estado=estado, limit=MAX_LIMIT, page=page)
+            if not result.get('success') or not result.get('data'):
+                if result.get('status'):
+                    print(f"    [WARN] Bloque {f_desde}->{f_hasta} status {result['status']} page {page}")
+                elif result.get('error'):
+                    print(f"    [WARN] Bloque {f_desde}->{f_hasta} error: {result['error']}")
+                break
+            data = result['data']
+            batch_pedidos = data.get('data', [])
+            if not batch_pedidos:
+                break
+            pedidos.extend(batch_pedidos)
+            total = data.get('recordsFiltered') or data.get('recordsTotal') or len(batch_pedidos)
+            if len(pedidos) >= total:
+                break
+            page += 1
     return pedidos
 
 

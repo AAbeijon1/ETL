@@ -187,22 +187,50 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
         range_end_col = _col_number_to_letter(total_cols)
 
         grid_rows = resolve.get('gridProperties', {}).get('rowCount', 0)
-        if total_rows > grid_rows:
+        grid_cols = resolve.get('gridProperties', {}).get('columnCount', 0)
+
+        target_total_cells = total_rows * total_cols
+        if target_total_cells > 10_000_000:
+            log_info(
+                f"[ERROR] Export no realizado: {total_rows} filas x {total_cols} "
+                f"columnas = {target_total_cells:,} celdas superan el límite de "
+                f"10M celdas de Google Sheets."
+            )
+            return False
+
+        if total_rows > grid_rows or total_cols > grid_cols:
             expand_url = f"{base_url}:batchUpdate"
-            expand_body = {
-                "requests": [{
-                    "updateSheetProperties": {
-                        "properties": {
-                            "sheetId": sheet_id,
-                            "gridProperties": {"rowCount": total_rows}
-                        },
-                        "fields": "gridProperties.rowCount"
-                    }
-                }]
-            }
-            expand_resp = requests.post(expand_url, headers=headers, json=expand_body)
-            if expand_resp.status_code not in [200, 204]:
-                log_info(f"[WARN] No se pudo expandir el grid a {total_rows} filas: {expand_resp.status_code}")
+
+            def _expand(row_count, col_count):
+                payload = {
+                    "requests": [{
+                        "updateSheetProperties": {
+                            "properties": {
+                                "sheetId": sheet_id,
+                                "gridProperties": {
+                                    "rowCount": row_count,
+                                    "columnCount": col_count
+                                }
+                            },
+                            "fields": "gridProperties.rowCount,gridProperties.columnCount"
+                        }
+                    }]
+                }
+                resp = requests.post(expand_url, headers=headers, json=payload)
+                if resp.status_code not in [200, 204]:
+                    log_info(
+                        f"[WARN] No se pudo expandir el grid a {row_count} filas x "
+                        f"{col_count} cols: {resp.status_code} - {resp.text}"
+                    )
+                    return False
+                return True
+
+            if total_cols < grid_cols:
+                if not _expand(grid_rows, total_cols):
+                    return False
+            if total_rows > grid_rows or total_cols > grid_cols:
+                if not _expand(total_rows, total_cols):
+                    return False
 
         chunk_size = 10000
         header_written = False

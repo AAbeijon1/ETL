@@ -27,7 +27,10 @@ def get_date_ranges(start_date_str, end_date_str, days_per_block=30):
         curr = c_end + timedelta(days=1)
 
 
-def fetch_depc_batch(f_desde, f_hasta, estado=None, limit=1000):
+DEFAULT_BASE_URL = "https://pedidos.motomel.com.ar"
+
+
+def fetch_depc_batch(f_desde, f_hasta, estado=None, limit=1000, base_url=None, api_key='', page=1):
     """Obtiene un batch de pedidos desde la API.
     
     Args:
@@ -35,9 +38,13 @@ def fetch_depc_batch(f_desde, f_hasta, estado=None, limit=1000):
         f_hasta: Fecha hasta (YYYY-MM-DD)
         estado: ID del estado (si None, no filtra por estado)
         limit: Límite de registros por request
+        base_url: Host base de la API (por defecto Motomel)
+        api_key: API key de la empresa (por defecto DEPC_API_KEY)
+        page: Número de página (paginación)
     """
-    api_key = os.getenv('DEPC_API_KEY', '')
-    url = "https://pedidos.motomel.com.ar/api/motomel/reporte/pedidos"
+    api_key = api_key or os.getenv('DEPC_API_KEY', '')
+    base = (base_url or DEFAULT_BASE_URL).rstrip('/')
+    url = f"{base}/api/motomel/reporte/pedidos"
     
     headers = {
         "X-API-KEY": api_key
@@ -47,6 +54,7 @@ def fetch_depc_batch(f_desde, f_hasta, estado=None, limit=1000):
         "limit": limit,
         "fecha_desde": f_desde,
         "fecha_hasta": f_hasta,
+        "page": page,
     }
     
     if estado is not None:
@@ -56,11 +64,11 @@ def fetch_depc_batch(f_desde, f_hasta, estado=None, limit=1000):
         r = requests.get(url, headers=headers, params=params, timeout=60)
         if r.status_code == 200:
             data = r.json()
-            return {'f_desde': f_desde, 'f_hasta': f_hasta, 'data': data, 'success': True}
+            return {'f_desde': f_desde, 'f_hasta': f_hasta, 'data': data, 'success': True, 'page': page}
         else:
-            return {'f_desde': f_desde, 'f_hasta': f_hasta, 'data': None, 'success': False, 'status': r.status_code}
+            return {'f_desde': f_desde, 'f_hasta': f_hasta, 'data': None, 'success': False, 'status': r.status_code, 'page': page}
     except Exception as e:
-        return {'f_desde': f_desde, 'f_hasta': f_hasta, 'data': None, 'success': False, 'error': str(e)}
+        return {'f_desde': f_desde, 'f_hasta': f_hasta, 'data': None, 'success': False, 'error': str(e), 'page': page}
 
 
 def _clean_unicode(text):
@@ -91,80 +99,98 @@ def normalize_pedido(row):
 
 
 def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_date=None,
-                        estado=None, transform_func=None):
+                        estado=None, transform_func=None, base_url=None, api_key='',
+                        companydb=None, reset=True, include_companydb=False):
     if not start_date:
         start_date = "2026-01-01"
     if not end_date:
         end_date = datetime.now().strftime('%Y-%m-%d')
 
     is_initial_load = (start_date == "2026-01-01")
+    api_key_final = api_key or os.getenv('DEPC_API_KEY', '')
 
     log_info(f"[API DEPC] Descargando {'total' if is_initial_load else 'incremental'} desde {start_date}...")
 
     date_ranges = list(get_date_ranges(start_date, end_date))
     log_info(f"[API DEPC] Bloques a procesar: {len(date_ranges)}")
 
-    results = []
-    for f_desde, f_hasta in date_ranges:
-        result = fetch_depc_batch(f_desde, f_hasta, estado=estado)
-        results.append(result)
-
-    first_batch = True
     total_records = 0
+    first_batch = True
 
-    for r in results:
-        if not r.get('success') or not r.get('data'):
-            if r.get('status'):
-                log_batch_err("DEPC", r['f_desde'], f"Status {r['status']}")
-            elif r.get('error'):
-                log_batch_err("DEPC", r['f_desde'], r['error'])
-            continue
+    for f_desde, f_hasta in date_ranges:
+        page = 1
+        accumulated = 0
+        total = None
 
-        data = r['data']
-        pedidos = data.get('data', [])
+        while True:
+            result = fetch_depc_batch(f_desde, f_hasta, estado=estado, limit=MAX_LIMIT,
+                                      base_url=base_url, api_key=api_key_final, page=page)
 
-        if not pedidos:
-            log_batch_warn("DEPC", r['f_desde'], r['f_hasta'])
-            continue
+            if not result.get('success') or not result.get('data'):
+                if result.get('status'):
+                    log_batch_err("DEPC", f_desde, f"Status {result['status']}")
+                elif result.get('error'):
+                    log_batch_err("DEPC", f_desde, result['error'])
+                break
 
-        df_batch = pd.DataFrame([normalize_pedido(p) for p in pedidos])
+            data = result['data']
+            pedidos = data.get('data', [])
 
-        if 'fecha' in df_batch.columns:
-            df_batch['fecha'] = df_batch['fecha'].str.split('T').str[0]
+            if not pedidos:
+                if first_batch and page == 1:
+                    log_batch_warn("DEPC", f_desde, f_hasta)
+                break
 
-        df_batch.columns = [c.upper() for c in df_batch.columns]
+            if total is None:
+                total = data.get('recordsFiltered') or data.get('recordsTotal') or len(pedidos)
 
-        if transform_func:
-            df_batch = transform_func(df_batch)
+            df_batch = pd.DataFrame([normalize_pedido(p) for p in pedidos])
 
-        mode = 'replace' if (is_initial_load and first_batch) else 'append'
+            if 'fecha' in df_batch.columns:
+                df_batch['fecha'] = df_batch['fecha'].str.split('T').str[0]
 
-        if mode == 'replace':
-            with engine.begin() as conn:
-                conn.execute(text(f'DROP VIEW IF EXISTS "{table_name}_Detalle" CASCADE'))
-                conn.execute(text(f'DROP TABLE IF EXISTS "{table_name}" CASCADE'))
+            df_batch.columns = [c.upper() for c in df_batch.columns]
 
-        try:
-            with engine.begin() as conn:
-                df_batch.to_sql(
-                    table_name,
-                    con=conn,
-                    if_exists='append' if mode == 'append' else 'fail',
-                    index=False,
-                    method=psql_method,
-                    chunksize=5000
-                )
-        except Exception as e:
-            logger.error(f"[ERROR] Fallo carga transaccional para {table_name}: {e}")
-            raise
+            if companydb:
+                df_batch['COMPANYDB'] = companydb
 
-        log_batch("DEPC", r['f_desde'], r['f_hasta'], len(pedidos))
-        total_records += len(pedidos)
-        del df_batch
-        gc.collect()
-        first_batch = False
+            if transform_func:
+                df_batch = transform_func(df_batch)
 
-    if is_initial_load and total_records > 0:
+            mode = 'replace' if (is_initial_load and first_batch and reset) else 'append'
+
+            if mode == 'replace':
+                with engine.begin() as conn:
+                    conn.execute(text(f'DROP VIEW IF EXISTS "{table_name}_Detalle" CASCADE'))
+                    conn.execute(text(f'DROP TABLE IF EXISTS "{table_name}" CASCADE'))
+
+            try:
+                with engine.begin() as conn:
+                    df_batch.to_sql(
+                        table_name,
+                        con=conn,
+                        if_exists='append' if mode == 'append' else 'fail',
+                        index=False,
+                        method=psql_method,
+                        chunksize=5000
+                    )
+            except Exception as e:
+                logger.error(f"[ERROR] Fallo carga transaccional para {table_name}: {e}")
+                raise
+
+            log_batch("DEPC", f_desde, f_hasta, len(pedidos))
+            total_records += len(pedidos)
+            accumulated += len(pedidos)
+            del df_batch
+            gc.collect()
+            first_batch = False
+
+            if total and accumulated >= total:
+                break
+            page += 1
+
+    if is_initial_load and reset and total_records > 0:
+        companydb_select = '\n            p."COMPANYDB",  ' if include_companydb else ''
         view_sql = f'''
         CREATE OR REPLACE VIEW "{table_name}_Detalle" AS
         SELECT 
@@ -175,7 +201,7 @@ def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_da
             p."FECHA",
             p."TOTAL",
             p."CANTIDAD_UNIDADES",
-            p."AREA",
+            p."AREA",{companydb_select}
             json_array_elements(p."DETALLES"::json)->>'producto' as producto,
             json_array_elements(p."DETALLES"::json)->>'nombre_modelo' as modelo,
             json_array_elements(p."DETALLES"::json)->>'codigo_sap' as codigo_sap,

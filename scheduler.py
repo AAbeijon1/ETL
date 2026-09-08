@@ -136,6 +136,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_compras.log"),
     },
     {
+        "name": "comex_inc",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "comex", "sap", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_comex.log"),
+    },
+    {
         "name": "sap_full",
         "interval": 28800,
         "priority": 4,
@@ -211,7 +218,7 @@ SCHEDULE = [
         "name": "tiers_inc",
         "interval": 3600,
         "priority": 3,
-        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "tiers", "sap", "incremental"],
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "tiers", "incremental"],
         "log": os.path.join(BASE_DIR, "cron_tiers.log"),
     },
     {
@@ -415,6 +422,15 @@ def main():
         last_run = load_state()
         now = time.time()
 
+        # ═══ ALERTA: pipelines que no corrieron en 2x su intervalo ═══
+        for p in SCHEDULE:
+            last = last_run.get(p["name"], 0.0)
+            if last and p["interval"] > 0:
+                age = (now - last) / p["interval"]
+                if age >= 2:
+                    log(f"⚠ ALERTA: {p['name']} no corre desde hace {age:.1f}x su intervalo "
+                        f"({(now-last)/3600:.1f}h) → revisar")
+
         due = []
         skipped = []
         for p in SCHEDULE:
@@ -457,16 +473,18 @@ def main():
         else:
             log(f"→ {task['name']} (cada {task['interval']}s → {logfile_name}) (primera ejecucion)")
 
-        run_shell(task["cmd"], task["log"], timeout=task.get("timeout", DEFAULT_TASK_TIMEOUT))
+        t0 = time.time()
+        result = run_shell(task["cmd"], task["log"], timeout=task.get("timeout", DEFAULT_TASK_TIMEOUT))
+        actual_duration = time.time() - t0
+        dur_min = actual_duration / 60
 
-        # En dry-run no se actualiza estado ni se duerme: no se debe marcar
-        # un pipeline como corrido si no se ejecutó nada.
+        if actual_duration > task["interval"]:
+            log(f"⚠ {task['name']} | duracion {dur_min:.1f}m > intervalo {task['interval']}s | REST {REST_SECONDS}s")
+        else:
+            log(f"✓ {task['name']} | duracion {dur_min:.1f}m | REST {REST_SECONDS}s")
         if not DRY_RUN:
             last_run[task["name"]] = time.time()
             save_state(last_run)
-
-        log(f"✓ {task['name']} | REST {REST_SECONDS}s")
-        if not DRY_RUN:
             time.sleep(REST_SECONDS)
 
     finally:

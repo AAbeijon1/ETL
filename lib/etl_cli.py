@@ -37,24 +37,29 @@ LOCK_MAP = {
 
 
 def check_lock(lock_file):
-    """Verifica lock con expiración automática."""
+    """Verifica lock con expiración automática por timestamp."""
     if not lock_file.exists():
         return True
-    
+
     content = lock_file.read_text().strip()
     if '|' not in content:
         lock_file.unlink(missing_ok=True)
         return True
-    
+
     try:
         pid, timestamp_str = content.split('|')
         lock_time = datetime.fromisoformat(timestamp_str)
+        age_minutes = (datetime.now() - lock_time).total_seconds() / 60
         pid = int(pid)
 
-        # ¿El proceso que tomó el lock sigue vivo? Si sí, bloquear SIEMPRE,
-        # aunque el lock tenga más de LOCK_EXPIRATION_MINUTES. Expirar por
-        # edad con el PID vivo permitía corridas paralelas contra un proceso
-        # colgado (mismo bug que se corrigió en scheduler.py).
+        # Expiración por edad: si el lock tiene más de LOCK_EXPIRATION_MINUTES,
+        # se considera abandonado independientemente del PID.
+        if age_minutes > LOCK_EXPIRATION_MINUTES:
+            print(f"    - [LOCK] Lock expirado ({age_minutes:.0f}min > {LOCK_EXPIRATION_MINUTES}min). Eliminando...")
+            lock_file.unlink(missing_ok=True)
+            return True
+
+        # PID vivo: bloquear para evitar carreras contra proceso activo.
         try:
             os.kill(pid, 0)
             return False
@@ -80,6 +85,10 @@ def run(args=None):
         print(f">>> MODO INCREMENTAL ACTIVADO <<<")
         if filter_arg == 'sap':
             filter_arg = 'sap_incremental'
+    
+    if len(args) >= 2 and args[1].lower() == 'incremental' and not incremental_mode:
+        incremental_mode = True
+        print(f">>> MODO INCREMENTAL ACTIVADO <<<")
     
     if filter_arg in LOCK_MAP:
         lock_file = LOCK_MAP[filter_arg]

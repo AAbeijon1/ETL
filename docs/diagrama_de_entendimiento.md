@@ -34,6 +34,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  │  $ python main.py ventas "DocDate"          → Tablero, filtro por nombre de query    │  │    │
 │  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
 │  │  Archivo: /srv/etl/main.py → lib/etl_cli.py::run()                                        │    │
+│  │  ⚠ (2026-08-31) "main.py siomaa" es FILTRO DE FUENTE: recorre TODOS los tableros con      │    │
+│  │     siomaa_queries (+ siomaa, siomaavs) → actualiza siomaa→tiers→siomaavs en un run.      │    │
 │  │                                                                                           │    │
 │  ├───────────────────────────────────────────────────────────────────────────────────────────┤    │
 │  │  ENTRY POINT 3: VALIDADOR (main_validador.py)                                             │    │
@@ -114,24 +116,25 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     ├── 14. series_inc          (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 15. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 16. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 17. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
-│    │     ├── 18. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
-│    │     ├── 19. carros              (14400s, prio=3, ventana=24/7)                             │
-│    │     ├── 20. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 21. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 22. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 23. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
-│    │     ├── 24. bicicletas_inc      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 25. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 26. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 27. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 28. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 29. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
-│    │     ├── 30. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 31. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 32. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 33. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
-│    │     └── 34. contables_depc      (14400s, prio=3, ventana=24/7)                             │
+│    │     ├── 17. comex_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 18. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
+│    │     ├── 19. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
+│    │     ├── 20. carros              (14400s, prio=3, ventana=24/7)                             │
+│    │     ├── 21. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 22. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 23. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 24. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
+│    │     ├── 25. bicicletas_inc      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 26. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 27. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 28. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 29. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 30. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
+│    │     ├── 31. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 32. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 33. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 34. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
+│    │     └── 35. contables_depc      (14400s, prio=3, ventana=24/7)                             │
 │    │                                                                                             │
 │    │     ├─▶ ¿last == 0.0 O (now - last) >= intervalo?                                          │
 │    │     │     └─▶ SÍ → pipeline "due" (pendiente de ejecución)                                 │
@@ -173,6 +176,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │  │ series_inc          → python main.py series_retenidas_y_en_proceso sap → cron_series.log│   │
 │    │     │  │ repuestos_inc       → python main.py repuestos sap              → cron_repuestos.log│   │
 │    │     │  │ compras_inc         → python main.py compras sap                → cron_compras.log│   │
+│    │     │  │ comex_inc          → python main.py comex sap incremental     → cron_comex.log│   │
 │    │     │  │ sap_full            → python main.py sap                        → cron_sap.log│   │
 │    │     │  │ siomaa              → python main.py siomaa                     → cron_siomal.log│   │
 │    │     │  │ carros              → python main.py carros depc                → cron_carros.log│   │
@@ -199,10 +203,26 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
 │  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
 │  El próximo tick (60s después) tomará el siguiente pipeline due.
-│  ⚠ ACTUALIZADO 2026-08-03: la lista de pipelines de arriba ya refleja las 33 entradas        │
-│  reales de scheduler.py::SCHEDULE (verificadas en el código; se agregaron contables_siomaa,   │
-│  stockmotos, asignaciones_magny, bicicletas_inc, lys_inc, tiers_inc, vinnes_inc, siomaavs_inc,│
-│  finanzas_sheets y los 4 javi_cifs). 2026-08-03: + transportes_sqlserver (solo fuente sqlserver) y + transportes_sqlite (solo fuente sqlite de transportes, 2ª migración con nombres union.db). 2026-08-13: + contables_depc (34º, full DEPC Pedidos en DB contables, mismo ritmo que carros). El código manda.                                          │
+│  ⚠ ACTUALIZADO 2026-09-01: la lista de arriba refleja las 35 entradas reales de          │
+│  scheduler.py::SCHEDULE. Historial: + contables_siomaa, stockmotos, asignaciones_magny,     │
+│  bicicletas_inc, lys_inc, tiers_inc, vinnes_inc, siomaavs_inc, finanzas_sheets, 4 javi_cifs,│
+│  transportes_sqlserver, transportes_sqlite, contables_depc (2026-08-13) y comex_inc         │
+│  (2026-09-01, SAP incremental lookback 2 DocDate, 3600s/prio3 → cron_comex.log).            │
+│  El código manda.                                                                            │
+│                                                                                                   │
+│  ⚠ NOTA SIOMAA→DEPENDIENTES (2026-08-31, verificado en código):                                   │
+│  - "main.py siomaa" es FILTRO DE FUENTE: recorre TODOS los tableros con siomaa_queries            │
+│    (+ siomaa, siomaavs) → UN run actualiza en cadena: siomaa.patentamientos →                     │
+│    tiers.patentamientos_tiers → siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA (+ exports).           │
+│  - NO existen triggers automáticos en etl_siomal.py (grep 0; la doc §10 AGENTS.md y               │
+│    pipeline-siomaa.md los mencionan pero son OBSOLETOS). Los dependientes solo se                 │
+│    actualizan vía el filtro de fuente siomaa.                                                     │
+│  - tiers_inc (26) = main.py tiers sap incremental → SOLO fuente SAP: NO toca                      │
+│    tiers.patentamientos_tiers; queda al día solo con el siomaa diario (00-06) o manual            │
+│    (main.py tiers siomaa incremental).                                                            │
+│  - siomaavs_inc (28) = main.py siomaavs siomaa incremental → SÍ fuente siomaa (enrich).           │
+│  - contables_siomaa (3, 600s) = main.py contables siomaa → lee de tablas internas de              │
+│    contables (source_table "Informe Ofertas de Venta_Reporte "), NO de siomaa.patentamientos.     │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -389,24 +409,35 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │   │     │                                                                                   │
 │    │   │     ├─▶ ¿Tiene clave "querygsheet_sap"?                                                 │
 │    │   │     │     ├─▶ Extrae query_name, folder_id (gsheet), file_name; opcionales: "tab"       │
-│    │   │     │     │     (pestaña destino del sheet) y "json_file_name" (nombre JSON distinto)   │
+│    │   │     │     │     (pestaña destino del sheet), "json_file_name" (nombre JSON distinto) y  │
+│    │   │     │     │     "json_combined" (2026-08-31: agrupa varias queries en UN solo JSON),    │
+│    │   │     │     │     "single_run" (2026-09-08: bool, corre SOLO contra la 1ª empresa con     │
+│    │   │     │     │     la query que devuelva datos) y "companydb_tag" (string, default         │
+│    │   │     │     │     "CONSOLIDADO": etiqueta CompanyDB en reemplazo de la empresa)           │
 │    │   │     │     ├─▶ ¿query_filter aplica? → skip si no coincide                              │
 │    │   │     │     ├─▶ Por cada empresa (LESA,RUTA6,MELL,MMSA):                                  │
 │    │   │     │     │     ├─▶ get_query_from_manager() → obtiene SQL del Query Manager           │
 │    │   │     │     │     │     ├─▶ Busca en OUQR (queries compartidas)                          │
 │    │   │     │     │     │     └─▶ Si no, busca en OWTR (queries personales)                    │
+│    │   │     │     │     ├─▶ etiqueta = single_tag si single_run, sino empresa (2026-09-08)     │
 │    │   │     │     │     ├─▶ execute_query_to_df_chunks() → fetch SAP en chunks de 5000        │
-│    │   │     │     │     ├─▶ transform_global() → agrega CompanyDB, normaliza fechas            │
-│    │   │     │     │     └─▶ local_transform() si existe                                         │
+│    │   │     │     │     ├─▶ df_chunk['CompanyDB'] = etiqueta; transform_global(df, etiqueta)  │
+│    │   │     │     │     │     (CompanyDB sale del ARGUMENTO de transform_global)               │
+│    │   │     │     │     ├─▶ local_transform() si existe                                         │
+│    │   │     │     │     └─▶ ¿single_run y empresa_total > 0? → BREAK (solo la 1ª con datos)   │
 │    │   │     │     ├─▶ Concatena chunks de todas las empresas en df_full                         │
 │    │   │     │     ├─▶ Reindexa columnas para que coincidan todas las empresas                  │
 │    │   │     │     ├─▶ Unifica con pd.concat()                                                   │
 │    │   │     │     ├─▶ Upload: upload_dataframe_to_gsheet(df, folder_id, file_name,              │
 │    │   │     │     │     sheet_name=q.get("tab")) → escribe en PESTAÑA "tab" (2026-08-18);       │
 │    │   │     │     │     mismo file_name en varias queries = UN spreadsheet con VARIAS pestañas  │
-│    │   │     │     │     (gestioncompras: DATOS_METABASE con 2 tabs; NO crea tabla PostgreSQL)   │
+│    │   │     │     │     (gestioncompras: DATOS_METABASE con 2 tabs + hoja propia de la 3ª       │
+│    │   │     │     │     query consolidada REPUESTOS v1 (2026-09-08); NO crea tabla PostgreSQL)  │
 │    │   │     │     ├─▶ ¿"save_json": true? (opcional, default OFF)                               │
-│    │   │     │     │     └─▶ upload_json_to_drive(final_df, folder_id,                          │
+│    │   │     │     │     ├─▶ ¿"json_combined": true? (2026-08-31)                               │
+│    │   │     │     │     │     └─▶ acumula (query_name, final_df.copy()) en                    │
+│    │   │     │     │     │           combined_json[(folder_id, json_name)][] → NO sube aún      │
+│    │   │     │     │     └─▶ si NO: upload_json_to_drive(final_df, folder_id,                  │
 │    │   │     │     │           q.get("json_file_name", file_name))  (2026-08-18)                 │
 │    │   │     │     │           → sube "<json_name>.json" a la MISMA carpeta Drive                │
 │    │   │     │     │             (reutiliza función runners; log_export_ok; default OFF)         │
@@ -494,6 +525,16 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │   ├─▶ sleep(1.5) entre queries                                                              │
     │    │   └─▶ gc.collect() → limpia memoria                                                         │
     │    │                                                                                             │
+    │    ├─▶ PASO 4b (2026-08-31): ¿combined_json no vacío? → JSON COMBINADO:                        │
+    │    │     └─▶ Por cada (folder_id, json_name): a CADA df acumulado agrega                       │
+    │    │           df['Query'] = query_name (serie por query, SIN pd.concat → no rellena           │
+    │    │           columnas de la otra query) y sube los records combinados con                    │
+    │    │           upload_json_to_drive(records, folder_id, json_name) → UN solo                   │
+    │    │           "<json_name>.json" con todos los records + campo "Query"                        │
+    │    │           ⚠ All-or-nothing: si alguna query del loop falló, este bloque NO corre          │
+    │    │             (JSON stale hasta próxima corrida exitosa; scheduler gestioncompras            │
+    │    │             3600s prio 3)                                                                  │
+    │    │                                                                                             │
     │    ├─▶ FINALLY (2026-08-10): ¿sincro_tables no vacío?                                          │
     │    │     └─▶ Por cada tabla (dict.fromkeys):                                                    │
     │    │           ├─▶ CREATE TABLE IF NOT EXISTS "T" ("sincro_date" TIMESTAMP)                     │
@@ -507,6 +548,18 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+╔════════════════════════════════════════════════════════════════════════════════════════════════╗
+║  ⚠ (2026-09-08, contables) "Informe Ofertas de Venta_Reporte x Línea (Todas                   ║
+║  Filtros)" NO matcheaba el QName real en SAP → "No se encontraron columnas"                    ║
+║  (etl_sap.py:239) → SKIP (len(all_cols)<=1) → tabla en PG sin datos desde                      ║
+║  2026-08-25. FIX: config.json reescrito como UTF-8 (2026-09-01) → resuelve 4/4;                ║
+║  full al día (max DocDate 2026-09-08). PENDIENTES DE ENTREGA: query da 20 cols                  ║
+║  en LESA pero 16 en RUTA6 (faltan 'Código Planeamiento' y 'Modelo Planeamiento')                ║
+║  → el reindex las creaba NULL; hoy el transformer de contables las rellena.                     ║
+║  (2026-09-08). Full test: 'PENDIENTES DE ENTREGA' 3.125 filas (LESA 2.325 + RUTA6               ║
+║  800) = 3.125 pdtes, 0 vacíos. Detalle y pendientes en Secciones 7/8/9.                         ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 
 ### 3.2 Pipeline Google Sheets → process_sheets_tablero() en lib/etl_sheets.py
 
@@ -703,6 +756,19 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                            ├─▶ Exportar a Excel (upload_to_drive en lib/etl_drive_export.py)   │
 │                            └─▶ Carpeta: exp.get("folder_id")                                   │
 │                                                                                                   │
+│  ╔════════════════════════════════════════════════════════════════════════════════════════════╗ │
+│  ║ NOTA DEPENDENCIAS SIOMAA (2026-08-31, verificado en código):                                ║ │
+│  ║ - "main.py siomaa" = FILTRO DE FUENTE: recorre TODOS los tableros con siomaa_queries        ║ │
+│  ║   (+ siomaa, siomaavs) vía filter_tableros_by_source('siomaa') (lib/etl_config.py:30).      ║ │
+│  ║   UN run actualiza en cadena: siomaa.patentamientos → tiers.patentamientos_tiers →          ║ │
+│  ║   siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA (+ drive_exports, ej: MARCA TVS).              ║ │
+│  ║ - NO existen triggers automáticos '_trigger_siomaavs_update'/'_trigger_tiers_update'        ║ │
+│  ║   en el código (grep 0 matches); la doc docs/AGENTS.md §10 y docs/pipeline-siomaa.md        ║ │
+│  ║   los mencionan pero son OBSOLETOS. Dependientes se actualizan SOLO vía el filtro de         ║ │
+│  ║   fuente siomaa (siomaa diario 00-06, siomaavs_inc c/3600s, o manual tiers siomaa           ║ │
+│  ║   incremental). tiers_inc es SOLO SAP. Ver Secciones 1, 2.1, 8 y 9.                         ║ │
+│  ╚════════════════════════════════════════════════════════════════════════════════════════════╝ │
+│                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
@@ -724,25 +790,48 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │                                                                                             │
 │    └─▶ POR CADA dq en depc_queries[]:                                                          │
 │          │                                                                                       │
-│          ├─▶ Extraer: query_name, table_name, estado (filtro), lookback_days                   │
+│          ├─▶ Extraer: query_name, table_name, estado (filtro), lookback_days, companies         │
 │          │                                                                                       │
 │          ├─▶ DETERMINAR start_date:                                                             │
 │          │     ├─▶ ¿incremental_mode? → hoy - lookback_days                                    │
 │          │     └─▶ ¿full? → "2026-01-01"                                                        │
 │          │                                                                                       │
-│          └─▶ fetch_and_save_depc(engine, table_name, psql_method, start_date, estado,           │
-│                                   transform_func=local_transform)                               │
+│          ├─▶ ¿dq tiene clave "companies"? (lista de {companydb, base_url, api_key_env})?        │
+│          │     └─▶ MODO MULTI-EMPRESA (agrega columna COMPANYDB):                               │
+│          │           └─▶ POR CADA comp en companies (idx 0..n):                                 │
+│          │                 ├─▶ comp_url = comp["base_url"]; comp_key = os.getenv(api_key_env)   │
+│          │                 ├─▶ fetch_and_save_depc(... companydb=comp["companydb"],             │
+│          │                 │     base_url=comp_url, api_key=comp_key,                           │
+│          │                 │     reset=(idx == 0),          ◀─ solo la 1ª hace DROP+replace     │
+│          │                 │     include_companydb=True)    ◀─ vista _Detalle con COMPANYDB     │
+│          │                 └─▶ acumula total_records                                            │
+│          │                                                                                       │
+│          └─▶ ¿SIN "companies"? → MODO LEGACY (comportamiento previo idéntico,                   │
+│               protege `contables`): fetch_and_save_depc(... transform_func)                     │
 │                │                                                                                 │
-│                ├─▶ fetch_and_save_depc() (lib/depc_conn.py:93):                                 │
+│                ├─▶ fetch_and_save_depc() (lib/depc_conn.py:101):                                │
 │                │     │                                                                           │
 │                │     ├─▶ Genera rangos de 30 días (get_date_ranges)                             │
 │                │     │                                                                           │
 │                │     ├─▶ Por cada rango:                                                         │
-│                │     │     └─▶ fetch_depc_batch(f_desde, f_hasta, estado):                      │
-│                │     │           ├─▶ GET https://pedidos.motomel.com.ar/api/motomel/reporte/     │
-│                │     │           │      pedidos?limit=1000&fecha_desde=...&fecha_hasta=...      │
-│                │     │           │      + Header X-API-KEY                                       │
-│                │     │           └─▶ ¿200? → retorna data JSON                                  │
+│                │     │     ├─▶ page = 1; total = None                                           │
+│                │     │     └─▶ WHILE (paginación dentro del rango):                             │
+│                │     │           ├─▶ fetch_depc_batch(f_desde, f_hasta, estado, limit,          │
+│                │     │           │     base_url, api_key, page):                                │
+│                │     │           │     ├─▶ GET {base_url}/api/motomel/reporte/pedidos           │
+│                │     │           │     │      ?limit=1000&fecha_desde=...&fecha_hasta=...       │
+│                │     │           │     │      &page=N&estado=...  + Header X-API-KEY            │
+│                │     │           │     │      (base_url default https://pedidos.motomel.com.ar) │
+│                │     │           │     └─▶ ¿200? → retorna data JSON                           │
+│                │     │           │                                                              │
+│                │     │           ├─▶ ¿Error/status ≠ 200? → log "[DEPC] BATCH ...: ERROR       │
+│                │     │           │     Status <code>" + BREAK (no rompe la corrida)             │
+│                │     │           │                                                              │
+│                │     │           ├─▶ ¿pedidos vacío? → BREAK (fin de rango)                     │
+│                │     │           ├─▶ total = recordsFiltered o recordsTotal (para paginar)      │
+│                │     │           ├─▶ ¿acumulado >= total? → BREAK  ◀─ fin de paginación del      │
+│                │     │           │     rango                                                     │
+│                │     │           └─▶ page += 1                                                  │
 │                │     │                                                                           │
 │                │     ├─▶ Por cada batch exitoso:                                                 │
 │                │     │     ├─▶ normalize_pedido() → extrae campos del JSON                      │
@@ -750,13 +839,16 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                │     │     │     │   cantidad_unidades, area, detalles (JSON array)              │
 │                │     │     │     └─▶ _clean_unicode() → reemplaza caracteres Unicode            │
 │                │     │     ├─▶ Columnas a UPPER                                                  │
+│                │     │     ├─▶ ¿companydb? → df_batch['COMPANYDB'] = companydb                  │
 │                │     │     ├─▶ Aplica transform_func si existe                                  │
-│                │     │     ├─▶ ¿Primer batch en full? → DROP VIEW + DROP TABLE + create         │
+│                │     │     ├─▶ mode = 'replace' SOLO si (full Y primer batch Y reset)           │
+│                │     │     │     → DROP VIEW + DROP TABLE + create; si no → 'append'            │
 │                │     │     └─▶ to_sql(if_exists='append', method=COPY)                          │
 │                │     │                                                                           │
-│                │     ├─▶ ¿Full load con datos? → CREA VISTA "{table}_Detalle":                  │
+│                │     ├─▶ ¿Full load Y reset Y con datos? → CREA VISTA "{table}_Detalle":        │
 │                │     │     └─▶ json_array_elements("DETALLES"::json) → desanida el array        │
 │                │     │           ├─▶ producto, modelo, codigo_sap, cantidad, subtotal            │
+│                │     │           └─▶ ¿include_companydb? → incluye p."COMPANYDB" en el SELECT  │
 │                │     │                                                                           │
 │                │     └─▶ RETORNA: total_records                                                  │
 │                │                                                                                 │
@@ -764,6 +856,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+> **NOTA VERIFICACIÓN E2E (2026-08-31, cierre):** El endpoint de Magny `https://pedidos.magny.com.ar/api/motomel/reporte/pedidos` YA responde 200 (antes 404 desde este server). `main.py carros depc` (full reload desde 2026-01-01) sincronizó AMBAS empresas automáticamente: LESA 2187 filas (COMPANYDB='LESA', max FECHA 2026-08-30) + MAGNY 696 filas (COMPANYDB='MAGNY', max FECHA 2026-09-01; 695 "Enviado a administración" + 1 "Borrador"; rango del tenant desde 2026-01-08) = 2883 pedidos. La paginación por page respetó `recordsTotal` (ej. MAGNY 2026-07-30→08-28 = 102 filas = recordsTotal 102). La estructura de respuesta MAGNY es IDÉNTICA a la de Motomel: `estado` y `area` vienen como NOMBRE ("Enviado a administración", "TVS"), NO como ID → los mappings del proveedor (idEstado 4=Enviado, idArea 4690=TVS) NO son necesarios para cargar (se usan sin filtro). Vista `Pedidos_Detalle` con COMPANYDB verificada con pedido MAGNY 796 (TVS RAIDER). El scheduler `carros` (cada 4h, full 2026-01-01→hoy) ya corre ambas empresas sin cambios.
 
 ### 3.5 Pipeline SQL Server → process_sqlserver_tablero() en lib/etl_sqlserver.py
 
@@ -937,10 +1031,18 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │             Sheets: spreadsheet "Documentos ruteados" (gsheet_id 1HvBOPYIaRBZrb21GQdCck3P0A5FKT107)│
 │             la MISMA spreadsheet/compartida que usan los 4 exports querygsheet_sap de este         │
 │             tablero; vía lib/gsheet_write.upload_dataframe_to_gsheet(sheet dst sq.get("tab"));    │
-│             write grande 198.356 filas OK (chunking 10k + grid expand + serialización, ver gsheet  │
-│             write en secc9); en process_sqlserver_tablero (lib/etl_sqlserver.py); carga PG a      │
-│             DocumentosRuteados INTACTA (psql_insert_copy). Transportes_sqlserver (sin cambio).    │
-│                                                                                                   │
+│             write grande 198.356 filas OK (chunking 10k + two-step grid resize + serialización,     │
+│             ver gsheet secc9); en process_sqlserver_tablero (lib/etl_sqlserver.py); carga PG a      │
+│             DocumentosRuteados INTACTA (psql_insert_copy). Transportes_sqlserver (sin cambio).      │
+│  ⚠ (2026-09-01) export a Sheets de "Informe de Remitos generados" (querygsheet_sap, 439.700 filas)  │
+│     × 15 cols: fallaba 3 veces "Range (Sheet1!A10001:O20000) exceeds grid limits" (grid default     │
+│     10000×26 → 439700×26 = 11,43M celdas > límite 10M de Google Sheets). Fix en gsheet_write:       │
+│     guard 10M + two-step grid resize (1º encoge columnas, 2º expande filas) → grid final            │
+│     439733×15 = 6.595.995 celdas, export "actualizado con 439732 filas" OK (run 2026-09-01).         │
+│     Resto de exports del tablero (PENDIENTES DE ENTREGA MOTOS, Series x Depósito, Stock x Almacen,  │
+│     Documentos ruteados) sin cambios. Google evalúa el resize como worst-case max(filas)×max(cols): │
+│     setear ambos en UN solo batchUpdate también daba 400 (probado).                                  │
+│                                                                                                      │
 │  sqlite_queries[] (SQLite local, /srv/iframes-metabase/tablas/sqlite/db/*.db) — NOMBRES = union.db│
 │  prefijados sin union (cada entry usa nueva clave `table`, filtro de tabla interna del .db):       │
 │  ├─▶ diashabiles.db → DiasHabiles            → diashabiles_DiasHabiles                            │
@@ -1086,14 +1188,15 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │                                              _ensure_tab/_list_sheets/_escape_sheet_name;  │
 │  │   │                                              sheet_name opcional; _apply_currency_format   │
 │  │   │                                              usa sheet_id real) — 2026-08-18                │
-│  │   │                                              + chunking 10k/grid expand/serialización       │
-│  │   │                                              robusta (2026-08-24)                          │
+│  │   │                                              + chunking 10k/two-step grid resize/guard 10M │
+│  │   │                                              (2026-08-24/2026-09-01)                       │
 │  │   ├── etl_sheets.py                            ← Pipeline Google Sheets                       │
 │  │   ├── etl_drive_export.py                      ← Exportación a Google Drive (Excel + JSON, requiere Shared Drive)│
 │  │   ├── siomaa_conn.py                           ← Conexión API Siomaa (patentamientos)        │
 │  │   ├── etl_siomal.py                            ← Pipeline Siomaa                              │
-│  │   ├── depc_conn.py                             ← Conexión API DEPC (pedidos Motomel)         │
-│  │   ├── etl_depc.py                              ← Pipeline DEPC                                │
+│  │   ├── depc_conn.py                             ← Conexión API DEPC (pedidos, multi-host:        │
+│  │   │                                              Motomel + Magny vía base_url, X-API-KEY)       │
+│  │   ├── etl_depc.py                              ← Pipeline DEPC (multi-empresa vía "companies")  │
 │  │   ├── sqlserver_conn.py                        ← Conexión SQL Server                          │
 │  │   ├── etl_sqlserver.py                         ← Pipeline SQL Server                          │
 │  │   ├── etl_sqlite.py                            ← Pipeline SQLite (archivos .db locales)      │
@@ -1112,7 +1215,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── tiers/config.json + transformer.py        ← 2 SAP + 1 Siomaa (clasifica en 5 Tiers)    │
 │  │   ├── lys/config.json + transformer.py          ← 4 queries SAP, incremental parcial          │
 │  │   ├── vinnes/config.json                        ← 1 query SAP, incremental                    │
-│  │   ├── carros/config.json                        ← 1 DEPC query, incremental                   │
+│  │   ├── carros/config.json                        ← 1 DEPC query, incremental, MULTI-EMPRESA     │
+│  │   │                                              (companies: LESA motomel + MAGNY magny, 2026-08-31)│
 │  │   ├── repuestos/config.json + transformer.py    ← 5 queries SAP                               │
 │  │   ├── siomaa/config.json + transformer.py       ← 1 Siomaa API query                          │
 │  │   ├── siomaavs/config.json                      ← 1 Siomaa derivado + enrichment cross-DB     │
@@ -1121,6 +1225,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── series_retenidas_y_en_proceso/config.json ← 1 query SAP                                │
 │  │   ├── calidad/config.json                       ← 1 query SAP, incremental                    │
 │  │   ├── compras/config.json + transformer.py      ← 1 query SAP                                │
+│  │   ├── comex/config.json + transformer.py        ← 2 SAP queries (NUEVO 2026-09-01):          │
+│  │   │                                              "Consultas de Oferta de Compras - Comex (OC)"│
+│  │   │                                              → ofertas_compras_comex (inc lookback 2      │
+│  │   │                                              DocDate) + sincro_date; passthrough (ventas) │
 │  │   └── lys/transformer.py                        ← Transformador local L&Y (placeholder)       │
 │  │                                                                                                │
 │  ├── conf/                                          ← Credenciales y variables de entorno        │
@@ -1130,7 +1238,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── credentials.json                          ← OAuth2 credentials (access + refresh token) │
 │  │   ├── service_account.json                      ← Service Account para Google APIs            │
 │  │   ├── siomaa.env                                ← API Siomaa (user, password)                 │
-│  │   ├── depc.env                                  ← API DEPC (X-API-KEY)                        │
+│  │   ├── depc.env                                  ← API DEPC (X-API-KEY): DEPC_API_KEY (Motomel) + DEPC_MAGNY_API_KEY (Magny, 2026-08-31) │
 │  │   ├── sqlserver.env                             ← SQL Server (address, user, password)        │
 │  │   ├── cifs.env                                  ← CIFS/SMB (CIFS_USER, CIFS_PASSWORD)         │
 │  │   └── metabase.env                              ← Metabase: URLs no secretas + credenciales de migración (MB_SRC_*/MB_DST_*); METABASE_URL/USER/PASSWORD (scripts); ya no hay secretos en el código (2026-08-06) │
@@ -1159,8 +1267,12 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_sheets.log                               ← Log de Google Sheets                        │
 │  ├── cron_crediticios.log                          ← Log de crediticios                            │
 │  ├── cron_transporteplanta.log                     ← Log de transporteplanta                       │
-│  ├── cron_gestioncompras.log                       ← gestioncompras: 1 sheet DATOS_METABASE       │
-│  │                                                  (2 pestañas) + 2 JSONs (2026-08-18)            │
+│  ├── cron_gestioncompras.log                       ← gestioncompras: sheets DATOS_METABASE        │
+│  │                                                  (2 pestañas) + hoja propia "REPUESTOS v1"     │
+│  │                                                  (1 pestaña Datos, 2026-09-08); JSON combinado │
+│  │                                                  DATOS_METABASE.json ("Query") + JSON          │
+│  │                                                  individual Reporte_Gestion_Ventas_           │
+│  │                                                  REPUESTOS_v1.json (2026-09-08)               │
 │  ├── cron_asignaciones.log                         ← Log de asignaciones                           │
 │  ├── cron_carros.log                               ← Log de carros (DEPC)                        │
 │  ├── cron_contables_depc.log                       ← Log de contables_depc (DEPC Pedidos)        │
@@ -1171,6 +1283,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_ventas.log, cron_transportes.log, cron_transportes_sqlserver.log, cron_calidad.log, cron_vendedores.log, cron_unificacion.log, │
 │  ├── cron_series.log, cron_repuestos.log, cron_compras.log, cron_bicicletas.log, cron_lys.log,          │
 │  ├── cron_tiers.log, cron_vinnes.log, cron_siomaavs.log, cron_finanzas.log, cron_javi.log (4 marcas)   │
+│  ├── cron_comex.log                               ← Log de comex_inc (SAP incremental, 2026-09-01)     │
 │  │                                                                                                │
 │  ├── cache/excel/                                   ← Cache de archivos Excel descargados        │
 │  │                                                                                                │
@@ -1207,7 +1320,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │   ├── base.py                               ← Clase BaseWatcher (patrones comunes)        │
 │  │   │   ├── sap.py                                ← Watcher SAP                                 │
 │  │   │   ├── sheets.py                             ← Watcher Sheets                              │
-│  │   │   └── finanzas.py                           ← Watcher Finanzas                            │
+│  │   │   ├── finanzas.py                           ← Watcher Finanzas                            │
+│  │   │   └── comex.py                              ← ComexWatcher (hereda _NuevoSapBase, FUENTE   │
+│  │   │                                               "comex", label "COMEX"; 2026-09-01)          │
+│  │   │   ⚠ __init__.py → WATCHERS registra 31 watchers; start_watchers.bat arranca 31 (30→31     │
+│  │   │     con comex: `start_watcher comex /srv/etl/cron_comex.log`)                              │
 │  │   └── backend/                                   ← Backend FastAPI + WebSocket                 │
 │  │       ├── main.py                               ← FastAPI (puerto 8001, webhooks, WS)         │
 │  │       └── watchers/                             ← Watchers backend (segunda implementación)   │
@@ -1239,7 +1356,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                                                                                   │
 │  ┌─────────────┐    ┌──────────────────┐    ┌──────────────────┐    ┌──────────────────┐          │
 │  │   SAP HANA   │    │  Google Sheets   │    │   Siomaa API     │    │   DEPC API       │          │
-│  │  (4 empresas)│    │  (Drive + API)   │    │  (Patentamientos)│    │  (Pedidos Moto)  │          │
+│  │  (4 empresas)│    │  (Drive + API)   │    │  (Patentamientos)│  │  (Motomel+Magny) │          │
 │  └──────┬───────┘    └────────┬─────────┘    └────────┬─────────┘    └────────┬──────────┘        │
 │         │                    │                        │                      │                    │
 │         ▼                    ▼                        ▼                      ▼                    │
@@ -1298,7 +1415,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐   │
 │  │                         BASES DE DATOS POSTGRESQL                                          │   │
 │  │                                                                                             │   │
-│  │  19+ bases de datos, una por tablero:                                                       │   │
+│  │  20+ bases de datos, una por tablero (2026-09-01: + comex):                                │   │
 │  │  ┌────────────┬────────────┬────────────┬────────────┬────────────┬────────────┐           │   │
 │  │  │  ventas    │  finanzas  │ contables  │ transportes│ crediticios│ vendedores │           │   │
 │  │  ├────────────┼────────────┼────────────┼────────────┼────────────┼────────────┤           │   │
@@ -1307,6 +1424,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  │  siomaa    │  siomaavs  │asignaciones│ unificacion│ series_ret │  calidad   │           │   │
 │  │  └────────────┴────────────┴────────────┴────────────┴────────────┴────────────┤           │   │
 │  │                                                                  │  compras   │           │   │
+│  │                                                                  │  comex     │           │   │
 │  │                                                                  └────────────┘           │   │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘   │
 │                              │                                                                   │
@@ -1391,6 +1509,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════════╝ │
 │                                                                                                   │
 │  ╔═══════════════════════════════════════════════════════════════════════════════════════════════╗ │
+│  ║  ⚠ DEPC incremental (2026-08-31, riesgo pre-existente señalado por code-guardian):             ║ │
+│  ║  fetch_and_save_depc en modo incremental hace append SIN `DELETE WHERE date_column BETWEEN`    ║ │
+│  ║  (carros usa lookback_days=1 pero no hay dedup por fecha ni COMPANYDB) → duplicados si se      ║ │
+│  ║  corre incremental repetido sobre el mismo rango. Pendiente opcional: aplicar DELETE en el     ║ │
+│  ║  incremental DEPC. (A diferencia de SAP incremental, que sí hace el DELETE dedup.)             ║ │
+│  ╚═══════════════════════════════════════════════════════════════════════════════════════════════╝ │
+│                                                                                                   │
+│  ╔═══════════════════════════════════════════════════════════════════════════════════════════════╗ │
 │  ║  DIFERENCIAS CLAVE:                                                                          ║ │
 │  ║  ┌──────────────────────────┬─────────────────────────────┬─────────────────────────────────╢ │
 │  ║  │  Aspecto                 │  FULL                        │  INCREMENTAL                    ║ │
@@ -1406,6 +1532,17 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
+
+╔════════════════════════════════════════════════════════════════════════════════════════════════╗
+║  ⚠ (2026-09-08) HUECOS POR QUERY CAÍDA: contables 'Informe Ofertas de Venta_Reporte'           ║
+║  sin actualizar desde 2026-08-25 (nombre corrupto en config.json → 'No se                      ║
+║  encontraron columnas'). PG quedó con HUECOS en agosto: faltan 08-01..08-09,                    ║
+║  08-16 y 08-25..08-29: el incremental no pudo cargar ni dedupear en esa ventana.                ║
+║  Nombre ya corregido (UTF-8, 2026-09-01) → hoy al día (max DocDate 2026-09-08).                 ║
+║  BACKFILL PENDIENTE: correr full de esa query (o confirmar hueco con el usuario).               ║
+║  ⚠ La expectativa de ~90.000 uds en agosto NO calza con SAP (~13.133 uds                        ║
+║  'Venta de Motos') → pendiente aclarar la medida con el usuario.                                ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 
 ---
 
@@ -1444,8 +1581,25 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
     │  │                   (1 fila; no-op sin entry; se escribe aun si la corrida falla)               │
     │  │                   (2026-08-18) querygsheet_sap: upload con sheet_name=q.get("tab"); JSON     │
     │  │                   con q.get("json_file_name", file_name) → gestioncompras unifica 2 queries │
-    │  │                   en UN spreadsheet DATOS_METABASE con 2 pestañas (7678 + 76 filas)          │
+    │  │                   en UN spreadsheet DATOS_METABASE con 2 pestañas (7678 + 76 filas);         │
+    │  │                   (2026-08-31) save_json + json_combined: acumula (query_name, df) y al     │
+    │  │                   final sube UN SOLO JSON por (folder_id, json_name) con columna "Query"    │
+    │  │                   → gestioncompras: UN DATOS_METABASE.json combinado (7886 records;         │
+    │  │                   7.965 en 2026-09-08)                                                      │
+    │  │                   (2026-09-08) single_run + companydb_tag (querygsheet_sap): etiqueta =      │
+    │  │                   companydb_tag si single_run, sino empresa; transform_global(df, etiqueta);│
+    │  │                   if single_run and empresa_total > 0: break → corre SOLO contra la 1ª       │
+    │  │                   empresa que tenga la query y devuelva datos. Caso gestioncompras 3ª query  │
+    │  │                   "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" (reporte        │
+    │  │                   CONSOLIDADO: mismos datos DOCENTRY/DOCUMENTO/ITEMCODE en LESA/RUTA6/MMSA;  │
+    │  │                   MELL sin la query → skip silencioso): multi-empresa quedó TRIPLICADO      │
+    │  │                   (233.121 filas); con single_run + companydb_tag=CONSOLIDADO → 77.707      │
+    │  │                   filas únicas, CompanyDB="CONSOLIDADO".                                    │
     │  └─▶ get_query_from_manager(): ¿En OUQR? → ¿En OWTR?                                            │
+│  ⚠ (2026-09-01, tablero comex) Las empresas SIN la query en SAP se saltan SILENCIOSAMENTE:     │
+│     "Consultas de Oferta de Compras - Comex (OC)" (con acento en "Oferta") existe en            │
+│     LESA/MMSA/RUTA6 pero NO en MELL → ofertas_compras_comex quedó sin filas MELL (RUTA6 también │
+│     0 filas). Es comportamiento genérico de etl_sap.py (no log de error por query ausente).     │
 │  └─▶ expected_tables (FIX 2026-08-03): incluye queries + siomaa + sqlite + sqlserver + depc +   │
 │        cifs + google_sheets → sync_database_tables (DROP CASCADE) ya NO borra tablas de otras    │
 │        fuentes en tableros con queries SAP (contables había perdido stock_actual por esta causa).│
@@ -1459,10 +1613,20 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├─▶ process():      ¿source_table? → ¿use_incremental? → ¿Tabla origen existe?                   │
 │  │                   ¿tablero == "siomaavs"? → ¿Vinnes existe? → ¿Enrichment ok?                │
 │  └─▶ _write():       ¿Error DependentObjectsStillExist? → Detecta MVs                            │
+│  ⚠ (2026-08-31) NO hay triggers automáticos (_trigger_siomaavs_update / _trigger_tiers_update)  │
+│     en el código (grep 0). Los dependientes (tiers, siomaavs) se actualizan SOLO cuando corren   │
+│     vía el filtro de fuente siomaa (main.py siomaa); tiers_inc es solo SAP. Ver Sección 3.3.     │
 │                                                                                                   │
 │  etl_depc.py:                                                                                    │
 │  ├─▶ process():      ¿estado filter? → ¿incremental_mode? → ¿API responde?                       │
-│  └─▶ fetch_and_save(): ¿Primer batch en full? → DROP VIEW + DROP TABLE                          │
+│  ├─▶ ¿dq tiene "companies"? → MODO MULTI-EMPRESA: itera {companydb, base_url, api_key_env};      │
+│  │                   primera con reset=True (DROP+replace), siguientes append; include_companydb │
+│  │                   (vista _Detalle con COMPANYDB); sin companies → legacy idéntico (contables) │
+│  └─▶ fetch_and_save(): ¿full Y reset? → DROP VIEW + DROP TABLE; ¿acumulado >= total? → página    │
+│  ⚠ VERIFICADO (2026-08-31 cierre, main.py carros depc full): endpoint Magny responde 200; LESA    │
+│    2187 + MAGNY 696 = 2883 pedidos con COMPANYDB (LESA/MAGNY); vista Pedidos_Detalle con          │
+│    COMPANYDB; paginación por page respetó recordsTotal; estructura MAGNY idéntica a Motomel:      │
+│    estado/area como NOMBRE (no ID) → mappings del proveedor NO necesarios (se carga sin filtro).  │
 │                                                                                                   │
 │  etl_pg.py:                                                                                      │
 │  └─▶ sync_tables():  Por cada tabla: ¿Está en expected_tables? → DROP TABLE CASCADE; también      │
@@ -1476,6 +1640,12 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                   texto ya NO se toca                                                          │
 │  └─▶ transform():    ¿_is_depc_pedidos()? → passthrough (guard DEPC, 2026-08-13)                   │
 │                                                                                                   │
+│  │   (2026-09-08) PENDIENTES DE ENTREGA (contables): rellena 'Modelo Planeamiento'/'Código'      
+│  │   vacíos/null con 'SIN MODELO PLANEAMIENTO'/'SIN CÓDIGO PLANEAMIENTO'; si el df no trae las    
+│  │   columnas (RUTA6: 16 vs 20 en LESA) las CREA con el default. Full corrido: 3.125 filas        
+│  │   (LESA 2.325 + RUTA6 800); PG 0 vacíos en ambas columnas (803 'SIN MODELO PLANEAMIENTO',      
+│  │   luego BLITZ ONE 418, BLITZ FULL ONE 347...). Config: 2 nombres U+FFFD pendientes (ver       
+│  │   Sección 9).                                                                                  
 │  transportes/config.json (2026-08-03):                                                            │
 │  └─▶ SAP: 3 full (Qy Asignaciones, Series x Depósito, Stock x Almacén) + 2 incremental lookback 2│
 │      (Informe de Remitos, Listado de Órdenes de Venta) → SQL Server FULL replace (documentos     │
@@ -1569,6 +1739,21 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
+╔════════════════════════════════════════════════════════════════════════════════════════════════╗
+║  ⚠ (2026-09-08) CONTABLES — resumen del día: config.json reescrito a UTF-8                      ║
+║  (mtime 2026-09-01 13:46) → la query 'Informe Ofertas de Venta_Reporte x Línea                  ║
+║  (Todas las UN - Sin Filtros)' resolvió el problema de 'No se encontraron columnas'             ║
+║  (etl_sap.py:239) → tabla en PG sin actualizar desde 2026-08-25 → FIX: full OK                  ║
+║  (max DocDate 2026-09-08). GAP AGOSTO: hueco 08-01..08-09, 08-16, 08-25..08-29                  ║
+║  → backfill pendiente (correr full de esa query). Expectativa 90.000 ≠ SAP ~13.133              ║
+║  uds 'Venta de Motos' agosto → aclarar la medida con el usuario. PENDIENTES DE                   ║
+║  ENTREGA: transformer rellena 'Modelo Planeamiento'/'Código Planeamiento' vacíos con             ║
+║  'SIN MODELO PLANEAMIENTO'/'SIN CÓDIGO PLANEAMIENTO' (y las CREA si RUTA6 no las trae:            ║
+║  20 cols LESA vs 16 RUTA6). Full: 3.125 filas (LESA 2.325 + RUTA6 800), 0 vacíos.                ║
+║  PENDIENTE: corregir los 2 nombres U+FFFD del config.json (ver Sección 9); preguntar             ║
+║  si se commitea (regla de oro) — nunca commit sin OK humano.                                     ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════╝
+
 ---
 
 ## 9. MAPA DE CADA ARCHIVO Y SU RESPONSABILIDAD
@@ -1603,7 +1788,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              fetch_siomaa_df() usa requests.get(url, params=...) y redacta        │
 │                              password en errores (str(e).replace(pwd,'***')) → sin leak de        │
 │                              secrets a logs (hallazgo code-guardian, Regla 5).                     │
-│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 34 pipelines (2026-08-13: + contables_depc)          │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 35 pipelines (2026-09-01: + comex_inc)          │
 │                                                                                                   │
 │  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 14 fuentes incl. biciscargapedidos+cifs), check_lock PID-vivo, filtro de fuentes incluye sqlite            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
@@ -1616,7 +1801,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/pg_conn.py            ← Conexión PostgreSQL: create_engine() desde variables de entorno     │
 │                                                                                                   │
 │  lib/sap_conn.py           ← Conexión SAP HANA + Query Manager (OUQR/OWTR) + fetch por chunks   │
-│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
+│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
+│                              (2026-09-08) querygsheet_sap single_run/companydb_tag: etiqueta =   │
+│                              companydb_tag si single_run (default "CONSOLIDADO") sino empresa;    │
+│                              if single_run and empresa_total > 0: break → reportes CONSOLIDADO    │
+│                              corren una sola vez (1ª empresa con la query y datos)               │
 │  lib/sap_a_dataframe.py    ← Script legacy (no usado) para extraer SAP a SQLite                 │
 │                                                                                                   │
 │  lib/gsheet_conn.py        ← Conexión Google: OAuth2 + SA + retry automático en get_access_token()   │
@@ -1629,17 +1818,37 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                               Decimal→float, numpy (int/float→.item, bool_→bool, ndarray→tolist),│
 │                               pandas (NaT→None/str, Timestamp/Timedelta→str) y datetime/date→str;│
 │                               escritura por CHUNKS de 10k filas (values.update por bloque          │
-│                               A<start>:<col><end>); expande gridProperties.rowCount a rownos via  │
-│                               batchUpdate ANTES del loop si total_rows > grid_rows — verificado    │
-│                               198.356 filas OK (Documentos ruteados, transportes)                 │
+│                               A<start>:<col><end>). Expansión de grilla TWO-STEP (2026-09-01):     │
+│                               1º si total_cols < grid_cols → _expand(grid_rows, total_cols)        │
+│                               (encoge columnas manteniendo filas actuales); 2º _expand(total_rows, │
+│                               total_cols) al tamaño final (ambos por batchUpdate ANTES del loop).  │
+│                               GUARD 10M: total_rows*total_cols > 10_000_000 → log de error claro + │
+│                               abort (return False); error de expansión loguea resp.text.          │
+│                               Verificado: Documentos ruteados 198.356 filas OK y 'Informe de      │
+│                               Remitos generados' 439.733×15 = 6.595.995 celdas OK (antes 400:      │
+│                               grid default 10000×26 → 439700×26 = 11,43M celdas > 10M).           │
 │  lib/etl_sheets.py         ← Pipeline Google Sheets: descubre hojas, clean columns, carga a PG  │
-│  lib/etl_drive_export.py   ← Exporta DataFrames a Google Drive: Excel (upload_to_drive) y JSON (upload_json_to_drive, usada por runners y querygsheet_sap save_json); requiere Shared Drive    │
+│  lib/etl_drive_export.py   ← Exporta DataFrames a Google Drive: Excel (upload_to_drive) y JSON (upload_json_to_drive, usada por runners y querygsheet_sap save_json; 2026-08-31 acepta lista de records además de DataFrame: json.dumps(list, ensure_ascii=False, indent=2, default=str)); requiere Shared Drive    │
 │                                                                                                   │
 │  lib/siomaa_conn.py        ← Conexión API Siomaa: batching 30d, retry, fetch_and_save           │
 │  lib/etl_siomal.py         ← Siomaa: API + tablas derivadas + enrich + Drive exports (2026-08-21) │
+│                             ⚠ (2026-08-31) dependientes (tiers/siomaavs) SOLO vía el filtro de  │
+│                             fuente siomaa (main.py siomaa); NO hay triggers automáticos (los    │
+│                             de la doc §10 AGENTS.md y pipeline-siomaa.md son OBSOLETOS).        │
+│                             tiers_inc (main.py tiers sap incremental) es SOLO SAP → no toca      │
+│                             tiers.patentamientos_tiers (queda al día con el siomaa diario 00-06  │
+│                             o manual main.py tiers siomaa incremental).                          │
 │                                                                                                   │
-│  lib/depc_conn.py          ← Conexión API DEPC: batching 30d, normaliza JSON, crea vista       │
-│  lib/etl_depc.py           ← Pipeline DEPC: orquesta extracción y carga                          │
+│  lib/depc_conn.py          ← Conexión API DEPC: batching 30d, paginación por page               │
+│                              (recordsFiltered/recordsTotal dentro de cada rango), normaliza JSON,│
+│                              agrega columna COMPANYDB si companydb, crea vista {table}_Detalle   │
+│                              (opcionalmente con p."COMPANYDB" via include_companydb); host/capa   │
+│                              configurable (base_url) + api_key por empresa; DEFAULT_BASE_URL =   │
+│                              https://pedidos.motomel.com.ar (path legacy contables) (2026-08-31)  │
+│  lib/etl_depc.py           ← Pipeline DEPC: orquesta extracción y carga. MODO MULTI-EMPRESA si el │
+│                              query dq tiene "companies": itera {companydb, base_url, api_key_env} │
+│                              → 1ª con reset=True (DROP+replace), siguientes append; include_     │
+│                              companydb=True. Sin companies → legacy idéntico (protege contables)  │
 │                                                                                                   │
 │  lib/sqlserver_conn.py     ← Conexión SQL Server vía pymssql                                    │
 │  lib/etl_sqlserver.py      ← Pipeline SQL Server: ejecuta query → carga a PG (psql_insert_copy); │
@@ -1657,17 +1866,72 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ⚠ contables: "Trazabilidad Entregas / FC - Motos" (TrazabilidadEntregasFCMotos) incremental     │
 │    lookback 1, date_column "Fecha Entrega" (corregido 2026-08-13; la query filtra por            │
 │    T4."TaxDate" = "Fecha Entrega"; ver Sección 7) — query solo en LESA y RUTA6                   │
-│  ⚠ gestioncompras (2026-08-18): querygsheet_sap ×2 → UN SOLO spreadsheet DATOS_METABASE con     │
-│     2 pestañas: "Promedio días Circuito Compras" (7678 filas) y "... - SOLPED" (76 filas);       │
-│     + 2 JSON separados (DATOS_METABASE.json y Promedio_dias_Circuito_Compras-SOLPED.json);       │
-│     carpeta Drive folder 1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7; NO crea tablas PG; config UTF-8;     │
-│     transformer.py nuevo placeholder transform() (no-op); sheet viejo -SOLPED queda en Drive     │
-│     sin borrar (decisión del usuario). Antes (2026-08-14): 2 spreadsheets separados.             │
+│  ⚠ contables/config.json (2026-09-01): reescrito a UTF-8 (mtime 2026-09-01 13:46) porque el    
+│    nombre "Informe Ofertas de Venta_Reporte x Línea (Todas las UN - Sin Filtros)" quedó          
+│    desincronizado (encoding) → NO matcheaba el QName real en SAP → "No se encontraron            
+│    columnas" (etl_sap.py:239) → tabla en PG sin actualizar desde 2026-08-25. Tras la             
+│    reescritura el nombre resuelve 4/4 empresas; los incrementales ya la recargaron y el full     
+│    quedó al día (max DocDate 2026-09-08).                                                        
+│  ⚠ contables/config.json (2026-09-08, PENDIENTE): quedan 2 nombres con U+FFFD corruptos —        
+│    'Stock Valorizado por Almacén' y 'Producción: análisis de EP y RP...' — que NO resuelven       
+│    en SAP (0/4 empresas) → sus queries quedaron sin actualizar. Backup del estado previo         
+│    (latin-1, 2026-08-31) en tableros/contables/config.json.bkp. Corregir los 2 nombres con OK    
+│    del usuario (regla de oro: no commit sin aprobación humana).                                  
+│  ⚠ gestioncompras (2026-08-18/2026-08-31/2026-09-08): querygsheet_sap ×3 (2 → DATOS_METABASE     │
+│     + 1 nueva consolidada). DATOS_METABASE con 2 pestañas: "Promedio días Circuito Compras"       │
+│     (7678 filas) y "... - SOLPED" (76 filas) — sheet intacto; JSON COMBINADO (save_json +         │
+│     json_combined en AMBAS queries, json_file_name "DATOS_METABASE"): UN solo                    │
+│     DATOS_METABASE.json con 7886 records (7800 + 86) y campo "Query" = nombre exacto de la       │
+│     query (2026-09-08: 7.965 records); deja de subirse Promedio_dias_Circuito_Compras-            │
+│     SOLPED.json (queda huérfano en Drive, decisión del usuario de conservarlo como el sheet       │
+│     viejo); key de agrupación = (folder_id, json_name). 3ª query (2026-09-08) "Reporte de         │
+│     Gestión - Ventas (-Consolidado-) REPUESTOS v1": sheet PROPIO "Reporte de Gestión - Ventas     │
+│     (-Consolidado-) REPUESTOS v1" (pestaña "Datos", 77.707 filas, run 2026-09-08 18:40,           │
+│     gsheet_id 1LQejsILqHwTv8oNI04qZ5ixyb15ACYJ1jZwqRlxR5ig) + JSON PROPIO                        │
+│     Reporte_Gestion_Ventas_REPUESTOS_v1.json (77.707 records, CompanyDB="CONSOLIDADO",           │
+│     ID 1nzBqu7H_IczRCozjM53_yr4N20ny7Yqz). Config con single_run=true + companydb_tag             │
+│     "CONSOLIDADO" porque es reporte CONSOLIDADO (mismas claves DOCENTRY/DOCUMENTO/ITEMCODE        │
+│     para LESA, RUTA6 y MMSA; NO discrimina empresa; MELL sin la query → skip silencioso).         │
+│     Multi-empresa primero quedó TRIPLICADO (233.121 filas); con single_run queda 77.707 filas     │
+│     únicas (77.336 keys distintas) — el break corta tras la 1ª empresa que devuelva datos.        │
+│     Dentro del conjunto hay ~371 filas que comparten clave (líneas de documento, dato de la       │
+│     fuente, sin acción). DATOS_METABASE (sheet 2 tabs + JSON combinado) intacto. Carpeta Drive    │
+│     1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7 compartida por los 3 exports; NO crea tablas PG; config     │
+│     UTF-8; transformer.py placeholder transform() (no-op); sheet viejo -SOLPED queda en Drive     │
+│     sin borrar (decisión del usuario). Tablero compras (config latin-1, queries a PG) sigue       │
+│     separado y NO cambió. Antes (2026-08-14): 2 spreadsheets separados; (2026-08-18): 2 JSON      │
+│     separados.                                                                                     │
 │  ⚠ bicicletas (2026-08-14): incremental CAÍDO → TICKET (no arreglado). date_column "TaxDate"      │
 │     pero el SELECT de 'Informe de Facturación - UN Bicicletas' emite DocDate → PG sin TaxDate →    │
 │     DELETE dedup UndefinedColumn desde 2026-07-28; fix en OUQR imposible (usuario SAP sin UPDATE   │
 │     error 258). Ver Sección 8 DEUDAS.                                                              │
+│  ⚠ carros (2026-08-31 cierre): query "Pedidos" depc con `companies` = LESA (pedidos.motomel.com.ar, │
+│    DEPC_API_KEY) + MAGNY (pedidos.magny.com.ar, DEPC_MAGNY_API_KEY). Endpoint Magny YA responde   │
+│    200 (antes 404 desde este server); main.py carros depc (full desde 2026-01-01) sincronizado:   │
+│    LESA 2187 filas (max FECHA 2026-08-30) + MAGNY 696 (max FECHA 2026-09-01; Enviado a            │
+│    administración 695 + Borrador 1) = 2883 pedidos; tabla Pedidos con columna COMPANYDB; vista    │
+│    Pedidos_Detalle con COMPANYDB (verif. pedido MAGNY 796 TVS RAIDER); paginación OK respetando   │
+│    recordsTotal; estructura MAGNY idéntica a Motomel (estado/area como NOMBRE, no ID → mappings   │
+│    del proveedor NO necesarios; se cargan sin filtro).                                            │
+│  ⚠ comex (2026-09-01, NUEVO tablero SAP→PG): config.json query "Consultas de Oferta de Compras -  │
+│    Comex (OC)" → tabla ofertas_compras_comex (incremental lookback_days 2, date_column           │
+│    "DocDate") + tabla especial sincro_date; transformer.py passthrough (patrón ventas); DB       │
+│    PostgreSQL "comex" creada (owner tableros, UTF8). Full inicial desde 2021-06-01: 27.196 filas │
+│    (LESA 24.941, MMSA 2.255; RUTA6 0 y MELL SIN query → el ETL salta silenciosamente la empresa,│
+│    como toda query ausente); rango DocDate 2023-08-03 a 2026-08-27. Test incremental OK: DEDUP   │
+│    por DocDate entre lookback + append sin duplicados (total sigue 27.196). Validador: 27.196 =  │
+│    27.196, 7 columnas validadas, 0 diffs. La query REAL en SAP es "... Comex (OC)" (con acento  │
+│    en "Oferta"), existe solo en LESA/MMSA/RUTA6 (NO en MELL). main.py sap (sap_full cada 8h) ya  │
+│    incluye comex en su full, como todos los tableros SAP. LOCK_MAP de etl_cli.py NO lo incluye   │
+│    (igual que compras/ventas) → corre protegido por el lock 'sap'/'sap_incremental' del source.  │
 │  ⚠ siomaavs (2026-08-21): exportación filtrada MARCA "TVS" a Drive vía drive_exports genérico.   │
+│  ⚠ contables/transformer.py (2026-09-08): transform() rellena 'Modelo Planeamiento' y            
+│    'Código Planeamiento' vacíos/null con 'SIN MODELO PLANEAMIENTO'/'SIN CÓDIGO PLANEAMIENTO'; si   
+│    el df de PENDIENTES DE ENTREGA no trae esas columnas (rama RUTA6: la query SAP devuelve solo   
+│    16 columnas vs 20 en LESA) las crea directamente con el default. Full reload corrido:          
+│    python main.py contables sap "PENDIENTES DE ENTREGA" → 3.125 filas (LESA 2.325 + RUTA6 800);   
+│    PG verificado: 0 vacíos en ambas columnas ('SIN MODELO PLANEAMIENTO' 803, luego BLITZ ONE 418,  
+│    BLITZ FULL ONE 347, etc.).                                                                    
 │  tableros/<nombre>/transformer.py  ← Lógica de transformación específica del tablero            │
 │                              ⚠ (2026-08-18) load_local_transformer espera `transform`, NO       │
 │                              `transform_local`: crediticios define transform_local → no se       │
@@ -1701,7 +1965,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock con patrón PID-vivo   │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
-│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 32 (2026-08-03: + transportes_sqlserver)          ║ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 35 (2026-09-01: + comex_inc)          ║ │
 │  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
 │                                                                                                   │
@@ -1758,6 +2022,13 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    "fuente": "sap",                                                                          │    │
 │  │    "query": "...", "tabla": "...", "total_rows": 1234, "duration_seconds": 27.3             │    │
 │  │  }                                                                                          │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  WATCHERS (2026-09-01): monitor/watchers/__init__.py registra 31 watchers en WATCHERS;      │    │
+│  │  comex.py → WATCHERS["comex"] (ComexWatcher, hereda de _NuevoSapBase, FUENTE "comex",        │    │
+│  │  label "COMEX"); monitor/start_watchers.bat arranca 31 watchers (conteo 30→31 al agregar     │    │
+│  │  comex: `start_watcher comex /srv/etl/cron_comex.log`).                                      │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │

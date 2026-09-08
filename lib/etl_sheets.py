@@ -58,6 +58,7 @@ def clean_columns(cols):
 
 def process_sheets_tablero(engine, config, tablero_name):
     google_sheets = config.get("google_sheets", [])
+    use_checkpoint = config.get("use_checkpoint", True)
     if not google_sheets:
         return {'hojas': 0, 'rows': 0, 'elapsed': '0s', 'errors': []}
 
@@ -73,7 +74,7 @@ def process_sheets_tablero(engine, config, tablero_name):
             file_name = sheet_config.get("file_name", clean_name(doc_id, preserve_case=True))
 
             log_export_start("EXCEL", f"{doc_id} / {hoja_name}")
-            df = fetch_sheet_dataframe_direct(doc_id, hoja_name)
+            df = fetch_sheet_dataframe_direct(doc_id, hoja_name, use_cache=use_checkpoint)
             if df is not None and not df.empty:
                 upload_to_drive(df, folder_id, file_name)
             continue
@@ -95,7 +96,7 @@ def process_sheets_tablero(engine, config, tablero_name):
             log_query_start(hoja_name_display, "Sheets")
             log_table_mapping(hoja_name_display, nombre_tabla)
             hoja_start = time.time()
-            raw_cols = get_columns_direct(doc_id, hoja['hoja'])
+            raw_cols = get_columns_direct(doc_id, hoja['hoja'], use_cache=use_checkpoint)
 
             if not raw_cols:
                 log_info("Sin columnas.")
@@ -113,7 +114,7 @@ def process_sheets_tablero(engine, config, tablero_name):
                 continue
 
             log_table_prepared(nombre_tabla, len(unique_cols))
-            df = fetch_sheet_dataframe_direct(doc_id, hoja['hoja'])
+            df = fetch_sheet_dataframe_direct(doc_id, hoja['hoja'], use_cache=use_checkpoint)
             if df is not None and not df.empty:
                 df.columns = clean_columns(list(df.columns))
 

@@ -12,10 +12,10 @@
     {
       "query": "Informe de Facturación - UN Bicicletas",
       "table_name": "informe_de_facturaci_n_un_bicicletas",
-      "incremental": {
-        "lookback_days": 2,
-        "date_column": "TaxDate"
-      }
+"incremental": {
+	      "lookback_days": 2,
+	      "date_column": "DocDate"
+	    }
     },
     {
       "query": "BICICLETAS_INFORME DE FACTURACION",

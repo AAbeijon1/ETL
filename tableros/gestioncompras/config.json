@@ -1,7 +1,8 @@
 {
   "use_checkpoint": true,
   "queries": [
-    {"querygsheet_sap": "Promedio días Circuito Compras", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "tab": "Promedio días Circuito Compras", "save_json": true},
-    {"querygsheet_sap": "Promedio días Circuito Compras - SOLPED", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "json_file_name": "Promedio_dias_Circuito_Compras-SOLPED", "tab": "Promedio días Circuito Compras - SOLPED", "save_json": true}
+    {"querygsheet_sap": "Promedio días Circuito Compras", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "tab": "Promedio días Circuito Compras", "save_json": true, "json_combined": true, "json_file_name": "DATOS_METABASE"},
+    {"querygsheet_sap": "Promedio días Circuito Compras - SOLPED", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "json_file_name": "DATOS_METABASE", "tab": "Promedio días Circuito Compras - SOLPED", "save_json": true, "json_combined": true},
+    {"querygsheet_sap": "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1", "tab": "Datos", "json_file_name": "Reporte_Gestion_Ventas_REPUESTOS_v1", "save_json": true, "single_run": true, "companydb_tag": "CONSOLIDADO"}
   ]
 }
