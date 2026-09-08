@@ -19,7 +19,7 @@
       "table_name": "Informe_de_Auditoria_de_Stocks"
     },
     {
-      "query": "Stock Valorizado por Almac�n",
+      "query": "Stock Valorizado por Almacén",
       "table_name": "Stock_Valorizado_por_Almacen"
     },
 
@@ -34,6 +34,14 @@
     {
       "query": "PENDIENTES DE ENTREGA",
       "table_name": "pendientesdeentrega"
+    },
+	{
+      "query": "Intercompany",
+      "table_name": "intercompany"
+    },
+	{
+      "query": "Producción: análisis de EP y RP vinculdas a Orden de Fab. v1",
+      "table_name": "produccion_analisis_de_ep_y_rp_vinculdas_a_orden_de_fab"
     },
     {
       "query": "Informe Órdenes de Venta_Reporte x Línea (Todas las UN - Sin Filtros)",
@@ -71,7 +79,19 @@
     {
       "query": "Pedidos",
       "table_name": "Pedidos",
-      "incremental": {"lookback_days": 1}
+      "incremental": {"lookback_days": 1},
+      "companies": [
+        {
+          "companydb": "LESA",
+          "base_url": "https://pedidos.motomel.com.ar",
+          "api_key_env": "DEPC_API_KEY"
+        },
+        {
+          "companydb": "MAGNY",
+          "base_url": "https://pedidos.magny.com.ar",
+          "api_key_env": "DEPC_MAGNY_API_KEY"
+        }
+      ]
     }
   ],
   "siomaa_queries": [

@@ -71,6 +71,17 @@ def transform(df: pd.DataFrame) -> pd.DataFrame:
     if 'Kit Motos' in df.columns:
         df['Kit Motos'] = df['Kit Motos'].replace('', 'N').fillna('N')
 
+    if 'Modelo Planeamiento' in df.columns:
+        df['Modelo Planeamiento'] = df['Modelo Planeamiento'].replace('', 'SIN MODELO PLANEAMIENTO').fillna('SIN MODELO PLANEAMIENTO')
+    if 'Código Planeamiento' in df.columns:
+        df['Código Planeamiento'] = df['Código Planeamiento'].replace('', 'SIN CÓDIGO PLANEAMIENTO').fillna('SIN CÓDIGO PLANEAMIENTO')
+
+    if 'Cantidad Pendiente de Entrega' in df.columns:
+        if 'Modelo Planeamiento' not in df.columns:
+            df['Modelo Planeamiento'] = 'SIN MODELO PLANEAMIENTO'
+        if 'Código Planeamiento' not in df.columns:
+            df['Código Planeamiento'] = 'SIN CÓDIGO PLANEAMIENTO'
+
     return df
 
 def build_ofertasvsobjetivos(df_vendido: pd.DataFrame) -> pd.DataFrame:
