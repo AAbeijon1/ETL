@@ -99,7 +99,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │           ├─▶ SÍ → carga timestamps de última ejecución por pipeline                        │
 │    │           └─▶ NO → inicializa todo a 0.0                                                    │
 │    │                                                                                             │
-│    ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 33 pipelines — ver NOTA al final del bloque):                                             │
+│    ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 36 pipelines — ver NOTA al final del bloque):                                             │
 │    │     ├── 1.  contables_inc       (300s,   prio=1, ventana=24/7)                             │
 │    │     ├── 2.  sheets              (1800s,  prio=2, ventana=24/7)                             │
 │    │     ├── 3.  contables_siomaa    (600s,   prio=2, ventana=24/7)                             │
@@ -134,7 +134,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     ├── 32. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
 │    │     ├── 33. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
 │    │     ├── 34. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
-│    │     └── 35. contables_depc      (14400s, prio=3, ventana=24/7)                             │
+│    │     ├── 35. contables_depc      (14400s, prio=3, ventana=24/7)                             │
+│    │     └── 36. gestion_ventas_repuestos (3600s,  prio=3, ventana=24/7)                        │
 │    │                                                                                             │
 │    │     ├─▶ ¿last == 0.0 O (now - last) >= intervalo?                                          │
 │    │     │     └─▶ SÍ → pipeline "due" (pendiente de ejecución)                                 │
@@ -165,6 +166,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │  │ contables_siomaa    → python main.py contables siomaa           → cron_siomaa.log│   │
 │    │     │  │ stockmotos          → python scripts/stockmotos_runner.py       → cron_stockmotos.log│   │
 │    │     │  │ asignaciones_magny  → python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log│   │
+│    │     │  │ gestion_ventas_repuestos → python scripts/gestion_ventas_repuestos_runner.py → cron_gestion_ventas_repuestos.log│   │
 │    │     │  │ crediticios         → python main.py crediticios                → cron_crediticios.log│   │
 │    │     │  │ ventas_inc          → python main.py ventas sap incremental     → cron_ventas.log│   │
 │    │     │  │ transportes_inc     → python main.py transportes sap incremental→ cron_transportes.log│   │
@@ -203,12 +205,13 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
 │  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
 │  El próximo tick (60s después) tomará el siguiente pipeline due.
-│  ⚠ ACTUALIZADO 2026-09-01: la lista de arriba refleja las 35 entradas reales de          │
+│  ⚠ ACTUALIZADO 2026-09-10: la lista de arriba refleja las 36 entradas reales de          │
 │  scheduler.py::SCHEDULE. Historial: + contables_siomaa, stockmotos, asignaciones_magny,     │
 │  bicicletas_inc, lys_inc, tiers_inc, vinnes_inc, siomaavs_inc, finanzas_sheets, 4 javi_cifs,│
-│  transportes_sqlserver, transportes_sqlite, contables_depc (2026-08-13) y comex_inc         │
-│  (2026-09-01, SAP incremental lookback 2 DocDate, 3600s/prio3 → cron_comex.log).            │
-│  El código manda.                                                                            │
+│  transportes_sqlserver, transportes_sqlite, contables_depc (2026-08-13), comex_inc          │
+│  (2026-09-01, SAP incremental lookback 2 DocDate, 3600s/prio3 → cron_comex.log) y           │
+│  gestion_ventas_repuestos (2026-09-10, runner export-only JSON 3600s/prio3 →                │
+│  cron_gestion_ventas_repuestos.log). El código manda.                                        │
 │                                                                                                   │
 │  ⚠ NOTA SIOMAA→DEPENDIENTES (2026-08-31, verificado en código):                                   │
 │  - "main.py siomaa" es FILTRO DE FUENTE: recorre TODOS los tableros con siomaa_queries            │
@@ -971,22 +974,38 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 3.8 Runners dedicados (scripts/stockmotos_runner.py, scripts/asignaciones_magny_runner.py)
+### 3.8 Runners dedicados (scripts/stockmotos_runner.py, scripts/asignaciones_magny_runner.py, scripts/gestion_ventas_repuestos_runner.py)
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
 │                     RUNNERS DEDICADOS (scheduler via scripts/)                                     │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                   │
-│  Son ejecutados por el scheduler como pipelines propios (stockmotos, asignaciones_magny):        │
+│  Son ejecutados por el scheduler como pipelines propios (stockmotos, asignaciones_magny,          │
+│  gestion_ventas_repuestos):                                                                      │
 │  ├─▶ cmd: python scripts/stockmotos_runner.py        → cron_stockmotos.log                       │
 │  ├─▶ cmd: python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log              │
+│  ├─▶ cmd: python scripts/gestion_ventas_repuestos_runner.py → cron_gestion_ventas_repuestos.log  │
 │                                                                                                   │
-│  Ambas:                                                                                          │
+│  Los 3 runners:                                                                                  │
 │  ├─▶ check_lock() con el MISMO patrón PID-vivo que scheduler/etl_cli                           │
 │  │     (PID vivo → bloquear SIEMPRE; lock stale solo si PID muerto)                              │
-│  ├─▶ Orquestan pipelines específicos (stockmotos, asignaciones magny) sin pasar por main.py     │
+│  ├─▶ Orquestan pipelines específicos (stockmotos, asignaciones magny, gestión ventas repuestos) │
+│  │     sin pasar por main.py                                                                    │
 │  └─▶ LOCK_EXPIRATION_MINUTES = 15 (igual que etl_cli.py, distinto del scheduler=60)            │
+│                                                                                                   │
+│  ESPECÍFICO gestion_ventas_repuestos (2026-09-10): runner export-only JSON:                    │
+│  ├─▶ Nombre de archivo: gestion_ventas_repuestos_runner.py (patrón de stockmotos_runner.py)     │
+│  ├─▶ Lee config de tableros/gestion_ventas_repuestos/config.json con claves                     │
+│  │     query / drive_folder_id / file_name (patrón stockmotos/asignaciones_magny)               │
+│  ├─▶ Corre la query contra las 4 empresas de SAP (LESA/RUTA6/MELL/MMSA por chunk 5000),         │
+│  │     con transform_global() + CompanyDB por empresa; concatena y sube como JSON                │
+│  │     vía upload_json_to_drive(). NO crea tablas PG, NO usa transformer local.                │
+│  ├─▶ La empresa sin la query en el Query Manager se salta con "[SKIP] {empresa}: query no       │
+│  │     encontrada" (MELL no la tiene; ver Sección 8) → JSON con LESA/RUTA6/MMSA (77.764 c/u,    │
+│  │     233.292 records); MELL se informa igual en CompanyDB por pedido explícito del usuario.   │
+│  └─▶ Lock propio: .locks/etl_gestion_ventas_repuestos.lock (no interfiere con otros pipelines)  │
+│                                                                                                   │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -1093,7 +1112,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗    │
-│  ║ LOCK_EXPIRATION_MINUTES (NOTA 2026-08-03): scheduler.py=60; etl_cli.py y ambos runners=15.  ║   │
+│  ║ LOCK_EXPIRATION_MINUTES (NOTA 2026-08-03): scheduler.py=60; etl_cli.py y los 3 runners=15. ║   │
+│  ║ (runner gestion_ventas_repuestos agregado 2026-09-10, lock propio .locks/etl_gestion_ventas_repuestos.lock)║   │
 │  ║ La constante solo se usa como dato informativo: la expiración por EDAD ya NO decide;        ║   │
 │  ║ el bloqueo depende SOLO de si el PID está vivo.                                            ║   │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝    │
@@ -1117,7 +1137,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    'cifs':             .locks/etl_cifs.lock,                                          │    │
 │  │  }                                                                                           │    │
 │  │  Formato: "{PID}|{timestamp ISO}"                                                           │    │
-│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE; solo se elimina si el PID está muerto. Unificado con scheduler.py y los 2 runners (stockmotos, asignaciones_magny).                                                                     │    │
+│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE; solo se elimina si el PID está muerto. Unificado con scheduler.py y los 3 runners (stockmotos, asignaciones_magny, gestion_ventas_repuestos).                                                                     │    │
 │  │  Propósito: Evita que el mismo pipeline se ejecute en paralelo                             │    │
 │  │  (ej: dos procesos "sap" al mismo tiempo)                                                   │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
@@ -1273,6 +1293,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_siomaa.log                               ← Log de contables_siomaa                      │
 │  ├── cron_stockmotos.log                           ← Log de stockmotos (runner)                   │
 │  ├── cron_asignaciones_magny.log                   ← Log de asignaciones_magny (runner)           │
+│  ├── cron_gestion_ventas_repuestos.log             ← Log de gestion_ventas_repuestos (runner, 2026-09-10) │
 │  ├── cron_ventas.log, cron_transportes.log, cron_transportes_sqlserver.log, cron_calidad.log, cron_vendedores.log, cron_unificacion.log, │
 │  ├── cron_series.log, cron_repuestos.log, cron_compras.log, cron_bicicletas.log, cron_lys.log,          │
 │  ├── cron_tiers.log, cron_vinnes.log, cron_siomaavs.log, cron_finanzas.log, cron_javi.log (4 marcas)   │
@@ -1667,6 +1688,21 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  └─▶ process():       ¿cifs_queries? → _register_session(server) → ¿Falla SMB (smbclient)?        │
 │                       → fallback a archivo local                                                  │
 │                                                                                                   │
+│  scripts/gestion_ventas_repuestos_runner.py (2026-09-10):                                         │
+│  ├─▶ get_query_from_manager(empresa, query): ¿None? → log "[SKIP] {empresa}: query no             │
+│  │                   encontrada" → continue → NO agrega filas de esa empresa. Verificado:          │
+│  │                   LESA/RUTA6/MMSA devuelven datos IDÉNTICOS (claves DOCENTRY/DOCUMENTO/         │
+│  │                   ITEMCODE); MELL no tiene la query → se salta. El campo CompanyDB incluye      │
+│  │                   las 4 empresas (lesa/ruta6/mell/mmsa) por requerimiento explícito del        │
+│  │                   usuario (resultado 2026-09-10: 233.292 records = 77.764 × LESA/RUTA6/MMSA).   │
+│  └─▶ upload_json_to_drive(): folder destino 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk = MY DRIVE          │
+│                      personal de javier.truck@laemilia.com.ar (NO Shared Drive): la Service       │
+│                      Account NO puede CREAR archivos nuevos ahí (403 storageQuotaExceeded         │
+│                      "Service Accounts do not have storage quota") pero SÍ actualizar archivos    │
+│                      existentes (como Asignaciones.json). Por eso Reporte_Gestion_Ventas_         │
+│                      REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) fue creado MANUAL    │
+│                      por el usuario en esa carpeta y el runner lo actualiza OK.                   │
+│                                                                                                   │
 │  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗   │
 │  ║  DEUDAS TÉCNICAS (2026-08-03): use_checkpoint NO implementado (flag en config, sin lógica);  ║   │
 │  ║  fix_date_columns_in_db nunca se llama (fechas quedan en TEXT en PostgreSQL); configs         ║   │
@@ -1774,7 +1810,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              (_parse_local_number/to_numeric_series/is_numeric_column: detecta     │
 │                              numéricos como texto '$1.234,56'/'1,234.56'); mantiene skip de        │
 │                              sincro_date, queries solo-exportación (querygsheet_sap/queryexcel_sap)│
-│                              tableros solo Drive (asignaciones_magny, stockmotos) y siomaa_queries │
+│                              tableros solo Drive (asignaciones_magny, stockmotos,              │
+│                              gestion_ventas_repuestos) y siomaa_queries                        │
 │                              derivadas (source_table/source_db). Correcciones: SAP DocDate >=      │
 │                              2021-06-01 simétrico con PG (antes asimetría); DEPC row-count: full = │
 │                              DIF real, fallback 30d = informativo (antes invertido); Sheets        │
@@ -1786,7 +1823,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              fetch_siomaa_df() usa requests.get(url, params=...) y redacta        │
 │                              password en errores (str(e).replace(pwd,'***')) → sin leak de        │
 │                              secrets a logs (hallazgo code-guardian, Regla 5).                     │
-│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 35 pipelines (2026-09-01: + comex_inc)          │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 36 pipelines (2026-09-10: + gestion_ventas_repuestos)          │
 │                                                                                                   │
 │  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 14 fuentes incl. biciscargapedidos+cifs), check_lock PID-vivo, filtro de fuentes incluye sqlite            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
@@ -1859,6 +1896,16 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/consultar_queries_empresas.py ← Script diagnóstico: verifica qué queries existen en SAP   │
 │                                                                                                   │
 │  tableros/<nombre>/config.json     ← Define queries, fuentes, modo incremental por tablero      │
+│  ⚠ tableros/gestion_ventas_repuestos/config.json (2026-09-10): NUEVO tablero runner export-only  │
+│    JSON con claves query / drive_folder_id / file_name (patrón stockmotos/asignaciones_magny):   │
+│    query = "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1", drive_folder_id =         │
+│    1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk (carpeta "Asignaciones"), file_name =                       │
+│    Reporte_Gestion_Ventas_REPUESTOS_v1. NO crea tablas PG, NO usa transformer local. La carpeta  │
+│    destino es un folder en el MY DRIVE de javier.truck@laemilia.com.ar, NO un Shared Drive: la   │
+│    Service Account NO puede crearlo (403 storageQuotaExceeded) pero SÍ actualizarlo; el JSON      │
+│    (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) fue creado manualmente por el usuario y el runner lo   │
+│    actualiza (run 2026-09-10 21:46: 233.292 records; CompanyDB LESA/RUTA6/MMSA 77.764 c/u).      │
+│    No se valida (main_validador.py excluye tableros export-only tipo runner, líneas 716-717).    │
 │  ⚠ contables: "Trazabilidad Entregas / FC - Motos" (TrazabilidadEntregasFCMotos) incremental     │
 │    lookback 1, date_column "Fecha Entrega" (corregido 2026-08-13; la query filtra por            │
 │    T4."TaxDate" = "Fecha Entrega"; ver Sección 7) — query solo en LESA y RUTA6                   │
@@ -1958,10 +2005,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  monitor/backend/watchers/*.py     ← Segunda implementación de watchers (backend)               │
 │  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15)     │
 │                                                                                                   │
-│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock con patrón PID-vivo   │
+│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py, asignaciones_magny_runner.py y gestion_ventas_repuestos_runner.py: check_lock con patrón PID-vivo   │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
-│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 35 (2026-09-01: + comex_inc)          ║ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 36 (2026-09-10: + gestion_ventas_repuestos)          ║ │
 │  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
 │                                                                                                   │

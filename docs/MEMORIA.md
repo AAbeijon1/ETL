@@ -673,3 +673,37 @@ Revertir el agregado del 2026-09-08 al tablero gestioncompras que introducía la
 - Drive Shared (0AMSuStXyFnguUk9PVA) — Reporte_Gestion_Ventas_REPUESTOS_v1.json y spreadsheet "... REPUESTOS v1" en papelera (trashed=true).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.1, 5, 8 y 9 actualizadas con la reversión.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-10].
+
+---
+
+## [2026-09-10] Nuevo tablero runner independiente gestion_ventas_repuestos (export-only JSON a Drive, carpeta Asignaciones)
+
+### Objetivo
+Crear un tablero runner independiente (export-only JSON, sin tablas PG) para disponibilizar la query consolidada "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" en la carpeta Drive de asignaciones, siguiendo el patrón stockmotos/asignaciones_magny.
+
+### Descubrimientos
+- La query devuelve datos IDÉNTICOS (mismas claves DOCENTRY/DOCUMENTO/ITEMCODE) contra LESA, RUTA6 y MMSA; MELL no la tiene en su Query Manager → se salta con "[SKIP] MELL: query no encontrada" (get_query_from_manager devuelve None → continue, sin log de error).
+- Por pedido explícito del usuario el JSON debe llevar el campo CompanyDB con las 4 empresas (no single_run). Resultado: 233.292 records (77.764 × LESA/RUTA6/MMSA). code-guardian anotó que equivale a ~3x el registro único (deuda/dato por diseño, requerimiento del usuario).
+- La carpeta destino 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk ("Asignaciones") es un folder en el MY DRIVE de javier.truck@laemilia.com.ar, NO un Shared Drive. La Service Account NO puede CREAR archivos nuevos ahí (error 403 storageQuotaExceeded "Service Accounts do not have storage quota"), pero SÍ puede actualizar archivos existentes (así funciona Asignaciones.json). Por eso Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) fue creado manualmente por el usuario y el runner lo actualizó OK.
+- Verificado en Drive (run 2026-09-10 21:46): archivo 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT con 233.292 records; CompanyDB LESA/RUTA6/MMSA con 77.764 records c/u. Columnas iguales al reporte (CANTIDAD, CARDCODE, ..., COMPANYDB, ...).
+- El validador (main_validador.py:716-717) ya excluye tableros export-only de tipo runner (asignaciones_magny, stockmotos) → este tablero NO se valida.
+
+### Logrado
+- `/srv/etl/tableros/gestion_ventas_repuestos/config.json` — NUEVO con claves query/drive_folder_id/file_name (patrón stockmotos/asignaciones_magny): query = "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1", drive_folder_id = 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk (carpeta "Asignaciones"), file_name = Reporte_Gestion_Ventas_REPUESTOS_v1.
+- `/srv/etl/scripts/gestion_ventas_repuestos_runner.py` — runner que replica stockmotos_runner.py: corre la query contra las 4 empresas (CompanyDB = LESA/RUTA6/MELL/MMSA por chunk 5000), transform_global, concatena y sube con upload_json_to_drive. Lock propio .locks/etl_gestion_ventas_repuestos.lock (LOCK_EXPIRATION_MINUTES=15). NO crea tablas PG, no usa transformer local.
+- `/srv/etl/scheduler.py` — entry "gestion_ventas_repuestos": interval 3600, priority 3, cmd scripts/gestion_ventas_repuestos_runner.py, log cron_gestion_ventas_repuestos.log → SCHEDULE ahora 36 pipelines.
+- Drive: archivo Reporte_Gestion_Ventas_REPUESTOS_v1.json (1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) actualizado por el runner (233.292 records, 2026-09-10 21:46).
+- Diagrama actualizado: Sección 2.1 (pipeline 36 + cmd + NOTA final), Sección 3.8 (3 runners + bloque específico), Sección 4 (locks: 3 runners + lock propio), Sección 5 (cron_gestion_ventas_repuestos.log), Sección 8 (condición skip empresa sin query + limitación SA en My Drive), Sección 9 (scheduler 36, config.json del tablero, main_validador skip, scripts/*.py, NOTA 36 pipelines).
+
+### Próximos pasos
+- Confirmar con el usuario si desea commitear/pushear a Gitea (regla de oro: requiere OK explícito). Recordar: NO versionar conf/, logs, cache/, exports/, *.db.
+- Si en el futuro la carpeta destino fuera un Shared Drive, la SA podría crear el archivo sola y el paso manual del usuario dejaría de ser necesario.
+
+### Archivos relevantes
+- /srv/etl/tableros/gestion_ventas_repuestos/config.json — config del tablero runner export-only (query/drive_folder_id/file_name).
+- /srv/etl/scripts/gestion_ventas_repuestos_runner.py — runner export-only JSON (patrón stockmotos_runner.py).
+- /srv/etl/scheduler.py — entry gestion_ventas_repuestos (3600s, prio 3) → SCHEDULE 36 pipelines.
+- /srv/etl/.locks/etl_gestion_ventas_repuestos.lock — lock propio del runner.
+- Drive — Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT, carpeta Asignaciones en MY DRIVE) con 233.292 records (run 2026-09-10 21:46).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 3.8, 4, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-10].

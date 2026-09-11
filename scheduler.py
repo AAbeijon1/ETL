@@ -59,6 +59,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_asignaciones_magny.log"),
     },
     {
+        "name": "gestion_ventas_repuestos",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "gestion_ventas_repuestos_runner.py")],
+        "log": os.path.join(BASE_DIR, "cron_gestion_ventas_repuestos.log"),
+    },
+    {
         "name": "crediticios",
         "interval": 3600,
         "priority": 3,
