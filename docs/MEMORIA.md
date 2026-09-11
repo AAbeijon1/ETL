@@ -645,3 +645,31 @@ Cerrar la sesión de contables abierta en la entrada previa: corregir los 2 nomb
 - /srv/etl/docs/AGENTS.md — NUEVA Sección 13 "Git / Gitea — Configuración y Push".
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 7, 8 y 9 actualizadas (backfill, conclusión 90.000, U+FFFD corregidos, línea .git/).
 - PG contables — tabla "Informe Ofertas de Venta_Reporte " backfilleada (410.746 filas, 1m 4s); gap 08-25..08-29 cubierto.
+
+## [2026-09-10] REVERSIÓN gestioncompras: 3ª query consolidada "REPUESTOS v1" + soporte single_run/companydb_tag eliminados por completo
+
+### Objetivo
+Revertir el agregado del 2026-09-08 al tablero gestioncompras que introducía la 3ª query exportadora "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" (sheet propio + JSON propio) y el soporte de corrida única (`single_run` / `companydb_tag="CONSOLIDADO"`) en `lib/etl_sap.py`. La decisión fue dejar el tablero EXACTAMENTE como estaba antes: solo las 2 queries originales a DATOS_METABASE.
+
+### Descubrimientos
+- El borrado definitivo (DELETE) de archivos en este Shared Drive (driveId 0AMSuStXyFnguUk9PVA) da 404 porque el Service Account NO es Manager; la remoción estándar en Shared Drive es mover a la papelera (trashed=true). Verificado que el JSON y el spreadsheet ya NO aparecen con trashed=false en la carpeta.
+- La query REPUESTOS ya no está en el config.json de gestioncompras → el pipeline no vuelve a sincronizarla ni a subirla a Drive (nada la re-crea).
+- Verificación post-reversión: `python main.py gestioncompras` (2026-09-10 21:00) procesa SOLO las 2 queries DATOS_METABASE (7.894 + 66 filas); no hay restos locales en exports/drive de REPUESTOS.
+- Grep de higiene: 0 referencias a single_run/companydb_tag en lib/ ni tableros/ (tableros/repuestos solo coincide por el nombre "REPUESTOS" en queries propias, sin relación).
+
+### Logrado
+- `/srv/etl/tableros/gestioncompras/config.json`: eliminada la 3ª query "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1". Quedan SOLO las 2 querygsheet_sap ("Promedio días Circuito Compras" + "Promedio días Circuito Compras - SOLPED", ambas con save_json + json_combined → DATOS_METABASE).
+- `/srv/etl/lib/etl_sap.py`: revertido el bloque single_run/companydb_tag en la rama querygsheet_sap; vuelve el código original (etiqueta = empresa del loop, sin break, sin single_run).
+- Drive (carpeta 1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7): movidos a la papelera (trashed=true) el JSON Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1nzBqu7H_IczRCozjM53_yr4N20ny7Yqz) y el spreadsheet "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" (id 1LQejsILqHwTv8oNI04qZ5ixyb15ACYJ1jZwqRlxR5ig).
+- Diagrama de entendimiento actualizado (Secciones 3.1, 5, 8, 9) reflejando la reversión; MEMORIA.md con esta entrada.
+
+### Próximos pasos
+- N/A para esta reversión (queda como estaba el 2026-09-07). Recordar que la 3ª query/consolidado ya no existe; si en el futuro se quisiera reintroducir un reporte CONSOLIDADO, el diseño previo (single_run/companydb_tag) quedó documentado en la entrada [2026-09-08] de esta MEMORIA como referencia histórica.
+- Confirmar con el usuario si desea commitear/pushear la reversión a Gitea (regla de oro: requiere OK explícito).
+
+### Archivos relevantes
+- /srv/etl/tableros/gestioncompras/config.json — 3ª query REPUESTOS eliminada; quedan SOLO las 2 querygsheet_sap a DATOS_METABASE (json_combined).
+- /srv/etl/lib/etl_sap.py — rama querygsheet_sap revertida: sin single_run/companydb_tag; vuelve etiqueta = empresa del loop y sin break.
+- Drive Shared (0AMSuStXyFnguUk9PVA) — Reporte_Gestion_Ventas_REPUESTOS_v1.json y spreadsheet "... REPUESTOS v1" en papelera (trashed=true).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.1, 5, 8 y 9 actualizadas con la reversión.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-10].

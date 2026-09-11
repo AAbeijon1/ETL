@@ -112,24 +112,19 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     continue
                 log_export_start("GSHEET", query_name)
                 df_full = []
-                single_run = q.get("single_run", False)
-                single_tag = q.get("companydb_tag", "CONSOLIDADO")
                 for empresa in EMPRESAS:
                     query_sql = get_query_from_manager(empresa, query_name)
                     if not query_sql: continue
-                    etiqueta = single_tag if single_run else empresa
                     empresa_total = 0
                     for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):
                         if df_chunk is not None and not df_chunk.empty:
-                            df_chunk['CompanyDB'] = etiqueta
-                            df_chunk = transform_global(df_chunk, etiqueta)
+                            df_chunk['CompanyDB'] = empresa
+                            df_chunk = transform_global(df_chunk, empresa)
                             if local_transform:
                                 df_chunk = local_transform(df_chunk)
                             df_full.append(df_chunk)
                             empresa_total += len(df_chunk)
-                    log_source_progress(etiqueta, empresa_total)
-                    if single_run and empresa_total > 0:
-                        break
+                    log_source_progress(empresa, empresa_total)
                 if df_full:
                     for i, df in enumerate(df_full):
                         df.columns = df.columns.str.upper()

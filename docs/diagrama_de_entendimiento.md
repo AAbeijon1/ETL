@@ -410,29 +410,25 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │   │     ├─▶ ¿Tiene clave "querygsheet_sap"?                                                 │
 │    │   │     │     ├─▶ Extrae query_name, folder_id (gsheet), file_name; opcionales: "tab"       │
 │    │   │     │     │     (pestaña destino del sheet), "json_file_name" (nombre JSON distinto) y  │
-│    │   │     │     │     "json_combined" (2026-08-31: agrupa varias queries en UN solo JSON),    │
-│    │   │     │     │     "single_run" (2026-09-08: bool, corre SOLO contra la 1ª empresa con     │
-│    │   │     │     │     la query que devuelva datos) y "companydb_tag" (string, default         │
-│    │   │     │     │     "CONSOLIDADO": etiqueta CompanyDB en reemplazo de la empresa)           │
+│    │   │     │     │     "json_combined" (2026-08-31: agrupa varias queries en UN solo JSON)     │
 │    │   │     │     ├─▶ ¿query_filter aplica? → skip si no coincide                              │
 │    │   │     │     ├─▶ Por cada empresa (LESA,RUTA6,MELL,MMSA):                                  │
 │    │   │     │     │     ├─▶ get_query_from_manager() → obtiene SQL del Query Manager           │
 │    │   │     │     │     │     ├─▶ Busca en OUQR (queries compartidas)                          │
 │    │   │     │     │     │     └─▶ Si no, busca en OWTR (queries personales)                    │
-│    │   │     │     │     ├─▶ etiqueta = single_tag si single_run, sino empresa (2026-09-08)     │
+│    │   │     │     │     ├─▶ etiqueta = empresa del loop (CompanyDB = empresa; 2026-09-10)      │
 │    │   │     │     │     ├─▶ execute_query_to_df_chunks() → fetch SAP en chunks de 5000        │
 │    │   │     │     │     ├─▶ df_chunk['CompanyDB'] = etiqueta; transform_global(df, etiqueta)  │
 │    │   │     │     │     │     (CompanyDB sale del ARGUMENTO de transform_global)               │
 │    │   │     │     │     ├─▶ local_transform() si existe                                         │
-│    │   │     │     │     └─▶ ¿single_run y empresa_total > 0? → BREAK (solo la 1ª con datos)   │
+│    │   │     │     │     └─▶ fin del loop de empresas (sin break: se corren TODAS; 2026-09-10) │
 │    │   │     │     ├─▶ Concatena chunks de todas las empresas en df_full                         │
 │    │   │     │     ├─▶ Reindexa columnas para que coincidan todas las empresas                  │
 │    │   │     │     ├─▶ Unifica con pd.concat()                                                   │
 │    │   │     │     ├─▶ Upload: upload_dataframe_to_gsheet(df, folder_id, file_name,              │
 │    │   │     │     │     sheet_name=q.get("tab")) → escribe en PESTAÑA "tab" (2026-08-18);       │
 │    │   │     │     │     mismo file_name en varias queries = UN spreadsheet con VARIAS pestañas  │
-│    │   │     │     │     (gestioncompras: DATOS_METABASE con 2 tabs + hoja propia de la 3ª       │
-│    │   │     │     │     query consolidada REPUESTOS v1 (2026-09-08); NO crea tabla PostgreSQL)  │
+│    │   │     │     │     (gestioncompras: DATOS_METABASE con 2 tabs; NO crea tabla PostgreSQL)   │
 │    │   │     │     ├─▶ ¿"save_json": true? (opcional, default OFF)                               │
 │    │   │     │     │     ├─▶ ¿"json_combined": true? (2026-08-31)                               │
 │    │   │     │     │     │     └─▶ acumula (query_name, final_df.copy()) en                    │
@@ -1268,11 +1264,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_crediticios.log                          ← Log de crediticios                            │
 │  ├── cron_transporteplanta.log                     ← Log de transporteplanta                       │
 │  ├── cron_gestioncompras.log                       ← gestioncompras: sheets DATOS_METABASE        │
-│  │                                                  (2 pestañas) + hoja propia "REPUESTOS v1"     │
-│  │                                                  (1 pestaña Datos, 2026-09-08); JSON combinado │
-│  │                                                  DATOS_METABASE.json ("Query") + JSON          │
-│  │                                                  individual Reporte_Gestion_Ventas_           │
-│  │                                                  REPUESTOS_v1.json (2026-09-08)               │
+│  │                                                  (2 pestañas) + UN JSON combinado              │
+│  │                                                  DATOS_METABASE.json ("Query")                │
 │  ├── cron_asignaciones.log                         ← Log de asignaciones                           │
 │  ├── cron_carros.log                               ← Log de carros (DEPC)                        │
 │  ├── cron_contables_depc.log                       ← Log de contables_depc (DEPC Pedidos)        │
@@ -1591,15 +1584,13 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
     │  │                   final sube UN SOLO JSON por (folder_id, json_name) con columna "Query"    │
     │  │                   → gestioncompras: UN DATOS_METABASE.json combinado (7886 records;         │
     │  │                   7.965 en 2026-09-08)                                                      │
-    │  │                   (2026-09-08) single_run + companydb_tag (querygsheet_sap): etiqueta =      │
-    │  │                   companydb_tag si single_run, sino empresa; transform_global(df, etiqueta);│
-    │  │                   if single_run and empresa_total > 0: break → corre SOLO contra la 1ª       │
-    │  │                   empresa que tenga la query y devuelva datos. Caso gestioncompras 3ª query  │
-    │  │                   "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" (reporte        │
-    │  │                   CONSOLIDADO: mismos datos DOCENTRY/DOCUMENTO/ITEMCODE en LESA/RUTA6/MMSA;  │
-    │  │                   MELL sin la query → skip silencioso): multi-empresa quedó TRIPLICADO      │
-    │  │                   (233.121 filas); con single_run + companydb_tag=CONSOLIDADO → 77.707      │
-    │  │                   filas únicas, CompanyDB="CONSOLIDADO".                                    │
+    │  │                   (2026-09-10 REVERTIDO) single_run/companydb_tag eliminados: la 3ª query   │
+    │  │                   "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" se quitó del   │
+    │  │                   config.json de gestioncompras y el soporte de corrida única se revirtió   │
+    │  │                   en etl_sap.py → vuelve etiqueta = empresa del loop y se corren TODAS las  │
+    │  │                   empresas, sin break. Sheet y JSON propios de REPUESTOS en la papelera de  │
+    │  │                   Drive (trashed=true, 2026-09-10); verificado main.py gestioncompras solo │
+    │  │                   procesa las 2 queries DATOS_METABASE (7.894 + 66 filas).                 │
     │  └─▶ get_query_from_manager(): ¿En OUQR? → ¿En OWTR?                                            │
 │  ⚠ (2026-09-01, tablero comex) Las empresas SIN la query en SAP se saltan SILENCIOSAMENTE:     │
 │     "Consultas de Oferta de Compras - Comex (OC)" (con acento en "Oferta") existe en            │
@@ -1809,10 +1800,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                                                                                   │
 │  lib/sap_conn.py           ← Conexión SAP HANA + Query Manager (OUQR/OWTR) + fetch por chunks   │
 │  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
-│                              (2026-09-08) querygsheet_sap single_run/companydb_tag: etiqueta =   │
-│                              companydb_tag si single_run (default "CONSOLIDADO") sino empresa;    │
-│                              if single_run and empresa_total > 0: break → reportes CONSOLIDADO    │
-│                              corren una sola vez (1ª empresa con la query y datos)               │
+│  (2026-09-10 REVERTIDO) single_run/companydb_tag eliminados: etiqueta = empresa del loop      │
+│  (código original, sin break; verificado grep 0 referencias en lib/ y tableros/)              │
 │  lib/sap_a_dataframe.py    ← Script legacy (no usado) para extraer SAP a SQLite                 │
 │                                                                                                   │
 │  lib/gsheet_conn.py        ← Conexión Google: OAuth2 + SA + retry automático en get_access_token()   │
@@ -1885,30 +1874,29 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    2026-08-31) en tableros/contables/config.json.bkp. Nota: 'PENDIENTES DE ENTREGA' y            
 │    'Trazabilidad Entregas / FC - Motos' dan 2/4 porque NO existen en MELL/MMSA (preexistente,    
 │    NO bug de encoding). Cambio commiteado (4576e17 → origin/master, 2026-09-08).                                  
-│  ⚠ gestioncompras (2026-08-18/2026-08-31/2026-09-08): querygsheet_sap ×3 (2 → DATOS_METABASE     │
-│     + 1 nueva consolidada). DATOS_METABASE con 2 pestañas: "Promedio días Circuito Compras"       │
-│     (7678 filas) y "... - SOLPED" (76 filas) — sheet intacto; JSON COMBINADO (save_json +         │
-│     json_combined en AMBAS queries, json_file_name "DATOS_METABASE"): UN solo                    │
-│     DATOS_METABASE.json con 7886 records (7800 + 86) y campo "Query" = nombre exacto de la       │
-│     query (2026-09-08: 7.965 records); deja de subirse Promedio_dias_Circuito_Compras-            │
-│     SOLPED.json (queda huérfano en Drive, decisión del usuario de conservarlo como el sheet       │
-│     viejo); key de agrupación = (folder_id, json_name). 3ª query (2026-09-08) "Reporte de         │
-│     Gestión - Ventas (-Consolidado-) REPUESTOS v1": sheet PROPIO "Reporte de Gestión - Ventas     │
-│     (-Consolidado-) REPUESTOS v1" (pestaña "Datos", 77.707 filas, run 2026-09-08 18:40,           │
-│     gsheet_id 1LQejsILqHwTv8oNI04qZ5ixyb15ACYJ1jZwqRlxR5ig) + JSON PROPIO                        │
-│     Reporte_Gestion_Ventas_REPUESTOS_v1.json (77.707 records, CompanyDB="CONSOLIDADO",           │
-│     ID 1nzBqu7H_IczRCozjM53_yr4N20ny7Yqz). Config con single_run=true + companydb_tag             │
-│     "CONSOLIDADO" porque es reporte CONSOLIDADO (mismas claves DOCENTRY/DOCUMENTO/ITEMCODE        │
-│     para LESA, RUTA6 y MMSA; NO discrimina empresa; MELL sin la query → skip silencioso).         │
-│     Multi-empresa primero quedó TRIPLICADO (233.121 filas); con single_run queda 77.707 filas     │
-│     únicas (77.336 keys distintas) — el break corta tras la 1ª empresa que devuelva datos.        │
-│     Dentro del conjunto hay ~371 filas que comparten clave (líneas de documento, dato de la       │
-│     fuente, sin acción). DATOS_METABASE (sheet 2 tabs + JSON combinado) intacto. Carpeta Drive    │
-│     1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7 compartida por los 3 exports; NO crea tablas PG; config     │
-│     UTF-8; transformer.py placeholder transform() (no-op); sheet viejo -SOLPED queda en Drive     │
-│     sin borrar (decisión del usuario). Tablero compras (config latin-1, queries a PG) sigue       │
-│     separado y NO cambió. Antes (2026-08-14): 2 spreadsheets separados; (2026-08-18): 2 JSON      │
-│     separados.                                                                                     │
+│  ⚠ gestioncompras (2026-08-18/2026-08-31/2026-09-10): querygsheet_sap ×2 → DATOS_METABASE.      │
+│     DATOS_METABASE con 2 pestañas: "Promedio días Circuito Compras" (7678 filas; 7.894 en        │
+│     2026-09-10) y "... - SOLPED" (76 filas; 66 en 2026-09-10) — sheet intacto; JSON              │
+│     COMBINADO (save_json + json_combined en AMBAS queries, json_file_name "DATOS_METABASE"):     │
+│     UN solo DATOS_METABASE.json con 7886 records (7800 + 86) y campo "Query" = nombre exacto     │
+│     de la query (2026-09-08: 7.965 records); deja de subirse Promedio_dias_Circuito_Compras-     │
+│     SOLPED.json (queda huérfano en Drive, decisión del usuario de conservarlo como el sheet      │
+│     viejo); key de agrupación = (folder_id, json_name). 3ª query (2026-09-08 → REVERTIDA         │
+│     2026-09-10) "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1": eliminada del         │
+│     config (quedan SOLO las 2 queries DATOS_METABASE); el sheet PROPIO "Reporte de Gestión -     │
+│     Ventas (-Consolidado-) REPUESTOS v1" (ID 1LQejsILqHwTv8oNI04qZ5ixyb15ACYJ1jZwqRlxR5ig) y el │
+│     JSON Reporte_Gestion_Ventas_REPUESTOS_v1.json (ID 1nzBqu7H_IczRCozjM53_yr4N20ny7Yqz) se     │
+│     movieron a la PAPELERA de Drive (trashed=true; son Shared Drive driveId 0AMSuStXyFnguUk9PVA  │
+│     donde el DELETE definitivo da 404 — el SA NO es Manager; el trash es la remoción estándar;   │
+│     verificado que no aparecen con trashed=false en la carpeta). single_run/companydb_tag        │
+│     REVERTIDOS en etl_sap.py (vuelve etiqueta = empresa del loop, sin break; grep 0 referencias  │
+│     en lib/ y tableros/). Verificado 2026-09-10 21:00 (main.py gestioncompras): ya NO procesa    │
+│     REPUESTOS, solo las 2 de DATOS_METABASE (7.894 + 66 filas); sin restos locales en             │
+│     exports/drive; como la query ya no está en el config, no vuelve a sincronizarse. Carpeta     │
+│     Drive 1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7; NO crea tablas PG; config UTF-8; transformer.py      │
+│     placeholder transform() (no-op); sheet viejo -SOLPED queda en Drive sin borrar (decisión     │
+│     del usuario). Tablero compras (config latin-1, queries a PG) sigue separado y NO cambió.     │
+│     Antes (2026-08-14): 2 spreadsheets separados; (2026-08-18): 2 JSON separados.                 │
 │  ⚠ bicicletas (2026-08-14): incremental CAÍDO → TICKET (no arreglado). date_column "TaxDate"      │
 │     pero el SELECT de 'Informe de Facturación - UN Bicicletas' emite DocDate → PG sin TaxDate →    │
 │     DELETE dedup UndefinedColumn desde 2026-07-28; fix en OUQR imposible (usuario SAP sin UPDATE   │
