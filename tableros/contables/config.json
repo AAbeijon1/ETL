@@ -32,7 +32,7 @@
       }
     },
     {
-      "query": "PENDIENTES DE ENTREGA",
+      "query": "PENDIENTES DE ENTREGA MOTOS",
       "table_name": "pendientesdeentrega"
     },
 	{
