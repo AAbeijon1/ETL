@@ -707,3 +707,101 @@ Crear un tablero runner independiente (export-only JSON, sin tablas PG) para dis
 - Drive — Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT, carpeta Asignaciones en MY DRIVE) con 233.292 records (run 2026-09-10 21:46).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 3.8, 4, 5, 8 y 9 actualizadas.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-10].
+
+---
+
+## [2026-09-11] Nueva query SAP en tablero calidad: "Series todos los almacenes - calidad"
+
+### Objetivo
+Estudiar el tablero `calidad` y agregar la query SAP pedida por el usuario ("Series todos los almacenes - calidad" → table_name `Series_todos_los_almacenes_calidad`), configurada como full load, sin incremental y sin parámetros [%0]/[%1].
+
+### Descubrimientos
+- La query existe en LESA y RUTA6 pero NO en MELL/MMSA → esas empresas se saltan solas con [SKIP] (mismo patrón que gestion_ventas_repuestos).
+- Asimetría de filtros entre empresas (documentada como pendiente de revisión): en LESA la query filtra `U_RUBRO='017'` (solo rubro calidad, join OSRI+OITM) → 7.086 series; en RUTA6 la query NO filtra por rubro (SELECT directo sobre OSRI con Status=0) → trae TODAS las series de RUTA6 (2.923).
+- La query ya existente "Series retenidas y en proceso planta (test calidad)" filtra WhsCode IN (4,6,7,125,130,109,202) en LESA e IN (4,7,202,130,13,125) en RUTA6; la nueva NO filtra por almacén → universo más amplio ("todos los almacenes").
+- Columnas de la tabla nueva: ItemCode, ItemName, WhsCode, U_ANO_MODELO, IntrSerial, PrdDate + CompanyDB. Fechas quedan como TEXT (PrdDate) — igual que el resto del ecosistema (fix_date_columns_in_db() no se llama).
+- No hay transformer local para esta query (config.json solo con queries; sin transformer.py).
+
+### Logrado
+- `/srv/etl/tableros/calidad/config.json`: insertada la entrada nueva tras "Series retenidas y en proceso planta (test calidad)". El config pasa a tener 5 entradas en `queries` (4 queries SAP + sincro_date): Transferencias test (incremental), Transferencias DIARIA, Series retenidas, Series todos los almacenes - calidad (NUEVA), sincro_date.
+- Corrida `python main.py calidad sap`: tabla creada con 10.009 filas (LESA 7.086 + RUTA6 2.923); MELL/MMSA sin query → [SKIP].
+- Validación con config-guardian: OK sin FAIL.
+- Diagrama actualizado: Sección 9 (línea `calidad/config.json` — antes decía "1 query SAP, incremental", desactualizada; ahora refleja las 5 entradas y la asimetría).
+- Sin commit/push (regla de oro; pendiente OK del usuario para Gitea).
+
+### Próximos pasos
+- Preguntar al usuario si sube a Gitea (no se commitearon/pushearon cambios).
+- Decidir con el usuario si la asimetría de RUTA6 (query sin filtro de rubro → trae todas las series) debe corregirse en SAP (Query Manager) o queda como comportamiento esperado.
+
+### Archivos relevantes
+- /srv/etl/tableros/calidad/config.json — query "Series todos los almacenes - calidad" agregada (full load, sin params).
+- DB Postgres `calidad` — tabla nueva `Series_todos_los_almacenes_calidad` (10.009 filas: LESA 7.086 + RUTA6 2.923).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 9 actualizada (conteo de queries de calidad + asimetría).
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-11].
+
+---
+
+## [2026-09-15] Fix incidencia CompanyDB en reporte consolidado gestion_ventas_repuestos (single_run + CONSOLIDADO)
+
+### Objetivo
+Resolver la incidencia de CompanyDB incorrecto en el reporte consolidado de repuestos: "un producto Benelli aparecía asignado a RUTA6/MAGNY y la factura era de LESA". Se aplicó la opción FINAL 1: single_run + companydb_tag "CONSOLIDADO" en el runner, con verificación del JSON en Drive.
+
+### Descubrimientos
+- RUTA6 == MAGNY en la jerga del negocio (aclarado por el usuario).
+- La query "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" es CONSOLIDADA: devuelve los MISMOS registros contra LESA, RUTA6 y MMSA (claves DOCENTRY/DOCUMENTO/ITEMCODE idénticas). El runner la corría contra las 4 empresas concatenando copias idénticas taggeadas con cada empresa → 3x por diseño (233.292 records = 77.764 × LESA/RUTA6/MMSA). MELL no tiene la query → [SKIP].
+- El 2026-09-10 el usuario pidió explícitamente tener las 4 empresas con CompanyDB por empresa; hoy (2026-09-15) REVIERTE esa decisión → opción FINAL 1: single_run + CONSOLIDADO.
+- Verificación DocEntry 166840 (factura FC A de Benelli/LESA con GOMA PALANCA CAMBIOS): ya NO aparece como RUTA6; solo las líneas reales, todas con CompanyDB="CONSOLIDADO".
+- El lock del runner solo verificaba PID vivo (sin expirar por antigüedad); se replicó el patrón de lib/etl_cli.py (si age > LOCK_EXPIRATION_MINUTES = 15 → unlink aunque el PID siga vivo).
+
+### Logrado
+- `scripts/gestion_ventas_repuestos_runner.py`: lee `single_run` (bool) y `companydb_tag` (string, default "CONSOLIDADO") del config.json; en el loop de empresas la etiqueta CompanyDB = companydb_tag si single_run=True, si no la empresa; `break` tras la 1ra empresa con `empresa_total > 0` cuando single_run=True (etiqueta CONSOLIDADO y 77.809 filas de una sola corrida, en realidad de LESA); fix de expiración del lock por antigüedad (antes solo verificaba PID vivo).
+- `tableros/gestion_ventas_repuestos/config.json`: agregadas `"single_run": true` y `"companydb_tag": "CONSOLIDADO"`.
+- Verificado en Drive (2026-09-15 ~01:00): Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) pasó de 233.292 records triplicados a 77.809 records ÚNICOS, 100% CompanyDB="CONSOLIDADO".
+- Diagrama actualizado: Sección 3.8 (runners: locks NO unificados + bloque específico con single_run/companydb_tag), Sección 4 (semántica de expiración por edad: etl_cli.py y runner vs scheduler/otros runners), Sección 5 (log del runner + CONSOLIDADO), Sección 8 (condiciones single_run/companydb_tag y causa raíz RUTA6==MAGNY), Sección 9 (config.json y scripts/*.py).
+- Sin commit/push (regla de oro: requiere OK explícito del humano).
+
+### Próximos pasos
+- Pedir OK humano para commit/push a Gitea (origin/master, repo aabeijon/ETL). Recordar NO versionar conf/, logs, cache/, exports/, *.db.
+
+### Archivos relevantes
+- /srv/etl/scripts/gestion_ventas_repuestos_runner.py — single_run/companydb_tag (etiqueta + break) y fix de expiración de lock por antigüedad (age > 15 min → unlink), replicando lib/etl_cli.py.
+- /srv/etl/tableros/gestion_ventas_repuestos/config.json — claves "single_run": true y "companydb_tag": "CONSOLIDADO".
+- Drive — Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT, carpeta Asignaciones en MY DRIVE) con 77.809 records únicos CONSOLIDADO (verificado 2026-09-15 ~01:00).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.8, 4, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-15].
+
+---
+
+## [2026-09-15] CIERRE incidencia CompanyDB gestion_ventas_repuestos (fix en SAP OUQR, runner multi-empresa, 142.636 records)
+
+### Objetivo
+Cerrar la incidencia del runner gestion_ventas_repuestos: facturas de LESA (ej. DocEntry 166840, Benelli, GOMA PALANCA CAMBIOS) aparecían con CompanyDB=RUTA6 (=MAGNY en la jerga del negocio). El intento previo del 2026-09-15 (single_run + companydb_tag="CONSOLIDADO", entrada previa de hoy) fue RECHAZADO por el usuario: "CompanyDB debe traer la empresa real, como Asignaciones.json y como el tablero ventas". Solución final elegida: corregir la query EN SAP.
+
+### Descubrimientos
+- **RUTA6 == MAGNY** es un dato del negocio (aclarado por el usuario).
+- **CAUSA RAÍZ**: las 3 copias de la query "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1" en OUQR de SAP (LESA/RUTA6/MMSA) hardcodeaban el esquema "LESA" → correrla contra RUTA6 o MMSA devolvía SIEMPRE datos de LESA → el runner multi-empresa triplicaba cada factura con CompanyDB=LESA/RUTA6/MMSA (233.292 = 77.764 × 3).
+- La cuenta ETL **NO tiene UPDATE en OUQR** ("insufficient privilege"), coherente con la nota previa 2026-08-14 de bicicletas (error 258) → el fix lo aplicó el equipo de SAP manualmente.
+- El JSON de Drive se verifica con `CompanyDB` distinta por empresa (no CONSOLIDADO).
+
+### Logrado
+- **Fix aplicado EN SAP** (Query Manager/OUQR) por el equipo de SAP: la copia de RUTA6 ahora apunta a esquema "RUTA6" (41 prefijos) y la de MMSA a "MMSA"; LESA quedó tal cual. Backup del SQL original en /tmp/opencode/backup_sap_ouqr/ (NO versionar).
+- `scripts/gestion_ventas_repuestos_runner.py` quedó **IDÉNTICO al patrón multi-empresa de asignaciones_magny_runner.py** (CompanyDB=empresa real, sin single_run/companydb_tag — eliminados por completo como código muerto) PERO conserva el fix del lock por edad (expiración >15 min aunque el PID esté vivo, consistente con lib/etl_cli.py:52-69; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice lo contrario quedó desactualizado).
+- `tableros/gestion_ventas_repuestos/config.json` quedó solo con query/drive_folder_id/file_name.
+- **Verificación final por empresa**: LESA 77.809 / RUTA6 6.312 / MMSA 58.515 (total 142.636). MELL no tiene la query → SKIP. DocEntry 166840 solo existe en LESA (15 líneas todas LESA).
+- **JSON en Drive verificado**: 142.636 records, CompanyDB dist: LESA 77809 / RUTA6 6312 / MMSA 58515.
+- **QA**: code-guardian PASS (CompanyDB multi-empresa OK, lock OK) y config-guardian PASS (sin claves residuales).
+- Diagrama actualizado: Sección 3.8 (runner multi-empresa patrón Asignaciones + fix SAP OUQR RUTA6/MMSA), Sección 5 (log del runner sin CONSOLIDADO), Sección 8 (causa raíz hardcode LESA + solución en SAP + verificación por empresa), Sección 9 (config sin single_run). Corregidas todas las notas previas que daban single_run/companydb_tag=CONSOLIDADO como estado vigente.
+- Sin commit/push (regla de oro: requiere OK explícito del humano).
+
+### Próximos pasos
+- Pedir OK humano para commit/push a Gitea (origin/master, repo aabeijon/ETL). Recordar NO versionar conf/, logs, cache/, exports/, *.db ni /tmp/opencode/backup_sap_ouqr/.
+- Considerar si MELL debe tener la query en OUQR (hoy SKIP; si se agrega, re-verificar por empresa).
+
+### Archivos relevantes
+- /srv/etl/scripts/gestion_ventas_repuestos_runner.py — multi-empresa patrón asignaciones_magny (CompanyDB=empresa), sin single_run/companydb_tag, conserva fix lock por edad.
+- /srv/etl/scripts/asignaciones_magny_runner.py — patrón de referencia multi-empresa; comentario de lock (líneas 40-44) desactualizado.
+- /srv/etl/tableros/gestion_ventas_repuestos/config.json — solo query/drive_folder_id/file_name.
+- SAP Query Manager/OUQR — copias de la query corregidas a "RUTA6"/"MMSA" por el equipo de SAP (backup original en /tmp/opencode/backup_sap_ouqr/).
+- Drive — Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) 142.636 records con CompanyDB real (LESA 77809 / RUTA6 6312 / MMSA 58515), verificado.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.8, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-15] (cierre; la entrada previa de hoy documenta el intento intermedio single_run+CONSOLIDADO que quedó revertido).

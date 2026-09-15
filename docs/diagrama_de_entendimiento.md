@@ -988,23 +988,35 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├─▶ cmd: python scripts/gestion_ventas_repuestos_runner.py → cron_gestion_ventas_repuestos.log  │
 │                                                                                                   │
 │  Los 3 runners:                                                                                  │
-│  ├─▶ check_lock() con el MISMO patrón PID-vivo que scheduler/etl_cli                           │
-│  │     (PID vivo → bloquear SIEMPRE; lock stale solo si PID muerto)                              │
+│  ├─▶ LOCK_EXPIRATION_MINUTES = 15 (igual que etl_cli.py, distinto del scheduler=60)            │
+│  ├─▶ check_lock() — NO están unificados:                                                       │
+│  │     • stockmotos/asignaciones_magny → patrón PID-vivo: PID vivo → bloquear SIEMPRE            │
+│  │       (no expiran por edad); lock stale solo si PID muerto.                                  │
+│  │     • gestion_ventas_repuestos (2026-09-15) → replica lib/etl_cli.py: si age > 15 min         │
+│  │       elimina el lock AUNQUE el PID siga vivo; luego verifica el PID.                        │
 │  ├─▶ Orquestan pipelines específicos (stockmotos, asignaciones magny, gestión ventas repuestos) │
 │  │     sin pasar por main.py                                                                    │
-│  └─▶ LOCK_EXPIRATION_MINUTES = 15 (igual que etl_cli.py, distinto del scheduler=60)            │
 │                                                                                                   │
-│  ESPECÍFICO gestion_ventas_repuestos (2026-09-10): runner export-only JSON:                    │
-│  ├─▶ Nombre de archivo: gestion_ventas_repuestos_runner.py (patrón de stockmotos_runner.py)     │
-│  ├─▶ Lee config de tableros/gestion_ventas_repuestos/config.json con claves                     │
-│  │     query / drive_folder_id / file_name (patrón stockmotos/asignaciones_magny)               │
-│  ├─▶ Corre la query contra las 4 empresas de SAP (LESA/RUTA6/MELL/MMSA por chunk 5000),         │
-│  │     con transform_global() + CompanyDB por empresa; concatena y sube como JSON                │
-│  │     vía upload_json_to_drive(). NO crea tablas PG, NO usa transformer local.                │
-│  ├─▶ La empresa sin la query en el Query Manager se salta con "[SKIP] {empresa}: query no       │
-│  │     encontrada" (MELL no la tiene; ver Sección 8) → JSON con LESA/RUTA6/MMSA (77.764 c/u,    │
-│  │     233.292 records); MELL se informa igual en CompanyDB por pedido explícito del usuario.   │
-│  └─▶ Lock propio: .locks/etl_gestion_ventas_repuestos.lock (no interfiere con otros pipelines)  │
+│  ESPECÍFICO gestion_ventas_repuestos (runner export-only JSON; creado 2026-09-10;                │
+│  CIERRE 2026-09-15):                                                                             │
+│  ├─▶ Patrón: asignaciones_magny_runner.py (multi-empresa) + fix lock por edad (ver Sección 4).   │
+│  ├─▶ config.json SOLO con query / drive_folder_id / file_name (SIN single_run/companydb_tag):    │
+│  │     single_run+companydb_tag="CONSOLIDADO" (intento del 2026-09-15) REVERTIDO por rechazo     │
+│  │     del usuario: "CompanyDB debe traer la empresa real, como Asignaciones.json y como el      │
+│  │     tablero ventas". Código eliminado por completo (grep 0).                                  │
+│  ├─▶ Corre la query contra las 4 empresas SAP (LESA/RUTA6/MELL/MMSA por chunk 5000):             │
+│  │     CompanyDB = EMPRESA real (loop multi-empresa); concatena y sube como JSON vía             │
+│  │     upload_json_to_drive(). NO crea tablas PG, NO usa transformer local.                      │
+│  ├─▶ Empresa sin la query → "[SKIP] {empresa}: query no encontrada" (MELL no la tiene;           │
+│  │     ver Sección 8). RESULTADO CIERRE 2026-09-15: 142.636 records con CompanyDB REAL:          │
+│  │     LESA 77.809 / RUTA6 6.312 / MMSA 58.515. CAUSA RAÍZ del triplicado previo (233.292 =      │
+│  │     77.764 × 3): las 3 copias de la query en OUQR (LESA/RUTA6/MMSA) hardcodeaban el           │
+│  │     esquema "LESA" → correrla contra RUTA6/MMSA devolvía SIEMPRE datos de LESA. Fix EN SAP:   │
+│  │     copia RUTA6 → "RUTA6" (41 prefijos) y MMSA → "MMSA" (equipo SAP manual; cuenta ETL sin    │
+│  │     UPDATE en OUQR "insufficient privilege"; backup SQL original en /tmp/opencode/            │
+│  │     backup_sap_ouqr/, NO versionar). RUTA6 == MAGNY (jerga del negocio). DocEntry 166840      │
+│  │     (Benelli/GOMA PALANCA CAMBIOS) solo existe en LESA (15 líneas, todas LESA).               │
+│  └─▶ Lock propio: .locks/etl_gestion_ventas_repuestos.lock (no interfiere con otros pipelines)   │
 │                                                                                                   │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -1137,7 +1149,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    'cifs':             .locks/etl_cifs.lock,                                          │    │
 │  │  }                                                                                           │    │
 │  │  Formato: "{PID}|{timestamp ISO}"                                                           │    │
-│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE; solo se elimina si el PID está muerto. Unificado con scheduler.py y los 3 runners (stockmotos, asignaciones_magny, gestion_ventas_repuestos).                                                                     │    │
+│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE, solo se elimina si el PID está muerto (scheduler.py y runners stockmotos/asignaciones_magny). OJO: etl_cli.py y gestion_ventas_repuestos_runner.py (2026-09-15) SÍ expiran por edad: age > LOCK_EXPIRATION (15 min) → unlink aunque el PID siga vivo; luego se verifica el PID.                                                                     │    │
 │  │  Propósito: Evita que el mismo pipeline se ejecute en paralelo                             │    │
 │  │  (ej: dos procesos "sap" al mismo tiempo)                                                   │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
@@ -1154,8 +1166,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │          │                                                                                   │    │
 │  │          ├─▶ Calcular elapsed = now - lock_time (en minutos)                                │    │
 │  │          │                                                                                   │    │
-│  │          ├─▶ (ELIMINADO 2026-07-31) ¿elapsed > LOCK_EXPIRATION_MINUTES? — la edad ya no decide                                              │    │
-│  │          │     └─▶ la edad solo se loguea como dato informativo; el bloqueo depende SOLO del PID                                     │    │
+│  │          ├─▶ ¿elapsed > LOCK_EXPIRATION_MINUTES? — en etl_cli.py y gestion_ventas_repuestos (2026-09-15) la edad SÍ decide → unlink                                              │    │
+│  │          │     └─▶ en scheduler.py y runners stockmotos/asignaciones_magny: la edad solo se loguea; bloqueo SOLO por PID                                     │    │
 │  │          │                                                                                   │    │
 │  │          ├─▶ ¿PID sigue vivo? (os.kill(pid, 0))                                              │    │
 │  │          │     ├─▶ SÍ → "Otro proceso ejecutándose" → return False (bloquear SIEMPRE, sin importar la edad)                        │    │
@@ -1239,7 +1251,16 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── asignaciones/config.json + transformer.py ← 1 query SAP                                │
 │  │   ├── unificacion/config.json + transformer.py  ← 1 query SAP                                │
 │  │   ├── series_retenidas_y_en_proceso/config.json ← 1 query SAP                                │
-│  │   ├── calidad/config.json                       ← 1 query SAP, incremental                    │
+│  │   ├── calidad/config.json                       ← 5 queries (4 SAP + sincro_date), 1 incremental│
+│  │   │                                              parcial (Transferencias test); NUEVO 2026-09-11 │
+│  │   │                                              "Series todos los almacenes - calidad" →        │
+│  │   │                                              Series_todos_los_almacenes_calidad (full load, │
+│  │   │                                              sin [%0]/[%1], sin transformer local; 10.009   │
+│  │   │                                              filas: LESA 7.086 (filtra U_RUBRO='017') +     │
+│  │   │                                              RUTA6 2.923 (SIN filtro rubro → asimetría SAP); │
+│  │   │                                              MELL/MMSA sin query → [SKIP]; columnas:         │
+│  │   │                                              ItemCode, ItemName, WhsCode, U_ANO_MODELO,     │
+│  │   │                                              IntrSerial, PrdDate (TEXT) + CompanyDB)         │
 │  │   ├── compras/config.json + transformer.py      ← 1 query SAP                                │
 │  │   ├── comex/config.json + transformer.py        ← 2 SAP queries (NUEVO 2026-09-01):          │
 │  │   │                                              "Consultas de Oferta de Compras - Comex (OC)"│
@@ -1293,7 +1314,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_siomaa.log                               ← Log de contables_siomaa                      │
 │  ├── cron_stockmotos.log                           ← Log de stockmotos (runner)                   │
 │  ├── cron_asignaciones_magny.log                   ← Log de asignaciones_magny (runner)           │
-│  ├── cron_gestion_ventas_repuestos.log             ← Log de gestion_ventas_repuestos (runner, 2026-09-10) │
+│  ├── cron_gestion_ventas_repuestos.log             ← Log de gestion_ventas_repuestos (runner multi-empresa, CompanyDB real; CIERRE 2026-09-15) │
 │  ├── cron_ventas.log, cron_transportes.log, cron_transportes_sqlserver.log, cron_calidad.log, cron_vendedores.log, cron_unificacion.log, │
 │  ├── cron_series.log, cron_repuestos.log, cron_compras.log, cron_bicicletas.log, cron_lys.log,          │
 │  ├── cron_tiers.log, cron_vinnes.log, cron_siomaavs.log, cron_finanzas.log, cron_javi.log (4 marcas)   │
@@ -1688,13 +1709,30 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  └─▶ process():       ¿cifs_queries? → _register_session(server) → ¿Falla SMB (smbclient)?        │
 │                       → fallback a archivo local                                                  │
 │                                                                                                   │
-│  scripts/gestion_ventas_repuestos_runner.py (2026-09-10):                                         │
+│  scripts/gestion_ventas_repuestos_runner.py (2026-09-10; CIERRE 2026-09-15):                      │
 │  ├─▶ get_query_from_manager(empresa, query): ¿None? → log "[SKIP] {empresa}: query no             │
 │  │                   encontrada" → continue → NO agrega filas de esa empresa. Verificado:          │
-│  │                   LESA/RUTA6/MMSA devuelven datos IDÉNTICOS (claves DOCENTRY/DOCUMENTO/         │
-│  │                   ITEMCODE); MELL no tiene la query → se salta. El campo CompanyDB incluye      │
-│  │                   las 4 empresas (lesa/ruta6/mell/mmsa) por requerimiento explícito del        │
-│  │                   usuario (resultado 2026-09-10: 233.292 records = 77.764 × LESA/RUTA6/MMSA).   │
+│  │                   MELL no tiene la query → se salta.                                           │
+│  ├─▶ Loop multi-empresa (patrón asignaciones_magny_runner.py, IDÉNTICO): CompanyDB = empresa      │
+│  │                   real. Sin single_run/companydb_tag (revertido por rechazo del usuario:       │
+│  │                   "CompanyDB debe traer la empresa real, como Asignaciones.json y como el      │
+│  │                   tablero ventas"; eliminado como código muerto, grep 0).                      │
+│  ├─▶ CAUSA RAÍZ del triplicado (233.292 = 77.764 × 3): las 3 copias de la query "Reporte de       │
+│  │                   Gestión - Ventas (-Consolidado-) REPUESTOS v1" en OUQR (LESA/RUTA6/MMSA)     │
+│  │                   hardcodeaban el esquema "LESA" → correrla contra RUTA6 o MMSA devolvía       │
+│  │                   SIEMPRE datos de LESA → cada factura triplicada con CompanyDB=LESA/RUTA6/    │
+│  │                   MMSA (ej. DocEntry 166840, Benelli, GOMA PALANCA CAMBIOS → aparecía como     │
+│  │                   RUTA6=MAGNY). RUTA6 == MAGNY (jerga del negocio, aclarado por el usuario).   │
+│  ├─▶ SOLUCIÓN FINAL (elegida por el usuario): corregir la query EN SAP. El equipo de SAP         │
+│  │                   aplicó manualmente en Query Manager/OUQR: copia RUTA6 → esquema "RUTA6"      │
+│  │                   (41 prefijos) y copia MMSA → "MMSA"; LESA quedó tal cual. La cuenta ETL no   │
+│  │                   tiene UPDATE en OUQR ("insufficient privilege", coherente con la nota       │
+│  │                   previa 2026-08-14 bicicletas). Backup del SQL original en                    │
+│  │                   /tmp/opencode/backup_sap_ouqr/ (NO versionar).                              │
+│  ├─▶ VERIFICACIÓN FINAL por empresa: LESA 77.809 / RUTA6 6.312 / MMSA 58.515 (total 142.636).    │
+│  │                   DocEntry 166840 solo existe en LESA (15 líneas, todas LESA). JSON en Drive  │
+│  │                   verificado: 142.636 records, CompanyDB dist: LESA 77809 / RUTA6 6312 /      │
+│  │                   MMSA 58515.                                                                 │
 │  └─▶ upload_json_to_drive(): folder destino 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk = MY DRIVE          │
 │                      personal de javier.truck@laemilia.com.ar (NO Shared Drive): la Service       │
 │                      Account NO puede CREAR archivos nuevos ahí (403 storageQuotaExceeded         │
@@ -1896,15 +1934,18 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/consultar_queries_empresas.py ← Script diagnóstico: verifica qué queries existen en SAP   │
 │                                                                                                   │
 │  tableros/<nombre>/config.json     ← Define queries, fuentes, modo incremental por tablero      │
-│  ⚠ tableros/gestion_ventas_repuestos/config.json (2026-09-10): NUEVO tablero runner export-only  │
-│    JSON con claves query / drive_folder_id / file_name (patrón stockmotos/asignaciones_magny):   │
-│    query = "Reporte de Gestión - Ventas (-Consolidado-) REPUESTOS v1", drive_folder_id =         │
-│    1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk (carpeta "Asignaciones"), file_name =                       │
-│    Reporte_Gestion_Ventas_REPUESTOS_v1. NO crea tablas PG, NO usa transformer local. La carpeta  │
-│    destino es un folder en el MY DRIVE de javier.truck@laemilia.com.ar, NO un Shared Drive: la   │
-│    Service Account NO puede crearlo (403 storageQuotaExceeded) pero SÍ actualizarlo; el JSON      │
-│    (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) fue creado manualmente por el usuario y el runner lo   │
-│    actualiza (run 2026-09-10 21:46: 233.292 records; CompanyDB LESA/RUTA6/MMSA 77.764 c/u).      │
+│  ⚠ tableros/gestion_ventas_repuestos/config.json (2026-09-10; CIERRE 2026-09-15): tablero runner │
+│    export-only JSON con claves SOLO query / drive_folder_id / file_name (patrón                  │
+│    asignaciones_magny; SIN single_run/companydb_tag — el intento del 2026-09-15 quedó            │
+│    REVERTIDO y eliminado como código muerto): query = "Reporte de Gestión - Ventas (-Consolidado-)│
+│    REPUESTOS v1", drive_folder_id = 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk (carpeta "Asignaciones"),  │
+│    file_name = Reporte_Gestion_Ventas_REPUESTOS_v1. NO crea tablas PG, NO usa transformer local. │
+│    La carpeta destino es un folder en el MY DRIVE de javier.truck@laemilia.com.ar, NO un Shared  │
+│    Drive: la Service Account NO puede crearlo (403 storageQuotaExceeded) pero SÍ actualizarlo;   │
+│    el JSON (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) fue creado manualmente por el usuario y el     │
+│    runner lo actualiza con CompanyDB REAL (verificado CIERRE 2026-09-15: 142.636 records = LESA  │
+│    77.809 / RUTA6 6.312 / MMSA 58.515; antes 2026-09-10: 233.292 = 77.764 × 3 por el esquema     │
+│    "LESA" hardcodeado en las copias OUQR → fix aplicado en SAP, ver Secciones 3.8 y 8).          │
 │    No se valida (main_validador.py excluye tableros export-only tipo runner, líneas 716-717).    │
 │  ⚠ contables: "Trazabilidad Entregas / FC - Motos" (TrazabilidadEntregasFCMotos) incremental     │
 │    lookback 1, date_column "Fecha Entrega" (corregido 2026-08-13; la query filtra por            │
@@ -2005,7 +2046,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  monitor/backend/watchers/*.py     ← Segunda implementación de watchers (backend)               │
 │  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15)     │
 │                                                                                                   │
-│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py, asignaciones_magny_runner.py y gestion_ventas_repuestos_runner.py: check_lock con patrón PID-vivo   │
+│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock PID-vivo (PID vivo → bloquear SIEMPRE); gestion_ventas_repuestos_runner.py (CIERRE 2026-09-15): multi-empresa IDÉNTICO a asignaciones_magny (CompanyDB=empresa real) PERO conserva el fix de expiración por antigüedad age > 15 min (replica lib/etl_cli.py; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice "sin expiración por edad" quedó DESACTUALIZADO — ver Sección 4)   │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
 │  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 36 (2026-09-10: + gestion_ventas_repuestos)          ║ │

@@ -39,12 +39,20 @@ def check_lock():
                 pid = int(pid)
                 try:
                     os.kill(pid, 0)
-                    print(f"[LOCK] Otra instancia en curso (PID {pid}). Saliendo.")
-                    return False
                 except OSError:
                     print(f"[LOCK] Proceso {pid} muerto, eliminando...")
                     LOCK_FILE.unlink(missing_ok=True)
                     return True
+                try:
+                    age_minutes = (datetime.now() - datetime.fromisoformat(ts_str)).total_seconds() / 60
+                except (ValueError, TypeError):
+                    age_minutes = 0
+                if age_minutes > LOCK_EXPIRATION_MINUTES:
+                    print(f"[LOCK] Lock expirado ({age_minutes:.0f} min), eliminando...")
+                    LOCK_FILE.unlink(missing_ok=True)
+                    return True
+                print(f"[LOCK] Otra instancia en curso (PID {pid}). Saliendo.")
+                return False
             except (ValueError, TypeError):
                 LOCK_FILE.unlink(missing_ok=True)
                 return True
