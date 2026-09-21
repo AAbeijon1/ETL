@@ -747,13 +747,17 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                      ├─▶ Stats coincide=0/1 → log                                                │
 │                      └─▶ DROP TABLE temp                                                         │
 │                                                                                                   │
-│          └─▶ drive_exports = config.get("drive_exports", [])                                   │
-│                └─▶ POR CADA exp en drive_exports[]:                                            │
-│                      └─▶ _handle_siomaa_drive_exports(exp):                                    │
-│                            ├─▶ query PostgreSQL de table_name (siomaa/siomaavs)                │
-│                            ├─▶ Aplicar filtros (ej: MARCA == "TVS")                            │
-│                            ├─▶ Exportar a Excel (upload_to_drive en lib/etl_drive_export.py)   │
-│                            └─▶ Carpeta: exp.get("folder_id")                                   │
+│          └─▶ _handle_siomaa_drive_exports(engine, config)                                       │
+│                ├─▶ POR CADA exp en config.get("drive_exports", []):  → _handle_siomaa_export(   │
+│                │      engine, exp, kind="excel") → upload_to_drive (Excel .xlsx)                 │
+│                └─▶ POR CADA exp en config.get("gsheet_exports", []): → _handle_siomaa_export(   │
+│                       engine, exp, kind="gsheet") → upload_dataframe_to_gsheet (lib/gsheet_write.│
+│                       py, pestaña "Datos" por defecto o exp["sheet_name"])                       │
+│                      _handle_siomaa_export:                                                      │
+│                            ├─▶ query PostgreSQL de source_table (siomaa/siomaavs)                │
+│                            ├─▶ Aplicar filtros (ej: MARCA == "TVS") y exclude_blank             │
+│                            ├─▶ Exportar según kind (Excel o Google Sheet)                        │
+│                            └─▶ Carpeta: exp.get("folder_id")                                    │
 │                                                                                                   │
 │  ╔════════════════════════════════════════════════════════════════════════════════════════════╗ │
 │  ║ NOTA DEPENDENCIAS SIOMAA (2026-08-31, verificado en código):                                ║ │
@@ -766,6 +770,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ║   los mencionan pero son OBSOLETOS. Dependientes se actualizan SOLO vía el filtro de         ║ │
 │  ║   fuente siomaa (siomaa diario 00-06, siomaavs_inc c/3600s, o manual tiers siomaa           ║ │
 │  ║   incremental). tiers_inc es SOLO SAP. Ver Secciones 1, 2.1, 8 y 9.                         ║ │
+│  ╚════════════════════════════════════════════════════════════════════════════════════════════╝ │
+│  ║ NOTA (2026-09-16): siomaavs exporta a 2 destinos → Excel "Patentamientos_Enriquecidos_TVS.│ │
+│  ║   xlsx" (drive_exports) + Google Sheet "Patentamientos_Enriquecidos_TVS" pestaña "Datos"    │ │
+│  ║   con ID 1IipdiJ7OgMwCR863LO2EipfszyqoHbSLaaQvxO02zFk (gsheet_exports), ambos en carpeta    │ │
+│  ║   1HYGT5mzRSRSwycx987kXyOOaenF9BUcd, filtro MARCA="TVS" excluyendo custmrName vacío.        │ │
 │  ╚════════════════════════════════════════════════════════════════════════════════════════════╝ │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -849,6 +858,18 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                │     │           ├─▶ producto, modelo, codigo_sap, cantidad, subtotal            │
 │                │     │           └─▶ ¿include_companydb? → incluye p."COMPANYDB" en el SELECT  │
 │                │     │                                                                           │
+│                │     ├─▶ ¿total_records > 0? (2026-09-17, TODOS los modos: full e incremental,  │
+│                │     │     multi-empresa y legacy) → rebuild_detalle_filtrado(engine,            │
+│                │     │     "{table}_Detalle"):                                                   │
+│                │     │     ├─▶ GUARD (information_schema.views): ¿existe la vista?              │
+│                │     │     │     └─▶ NO → log "[DEPC] Vista ... no encontrada, se omite la      │
+│                │     │     │          tabla Detalle_Pedidos_Filtrados" + return                  │
+│                │     │     ├─▶ DROP TABLE IF EXISTS "Detalle_Pedidos_Filtrados" CASCADE         │
+│                │     │     └─▶ CREATE TABLE "Detalle_Pedidos_Filtrados" AS                       │
+│                │     │           SELECT * FROM "{table}_Detalle"                                 │
+│                │     │           WHERE modelo NOT IN ('FLETE','FLETES','BAULERA','VARIOS')       │
+│                │     │           → SOLO LÍNEAS DE MOTO (excluye fletes, bauleras y varios)       │
+│                │     │                                                                           │
 │                │     └─▶ RETORNA: total_records                                                  │
 │                │                                                                                 │
 │                └─▶ RETORNA: {'tables': N, 'rows': N, 'elapsed': 'Xs', 'errors': []}            │
@@ -857,6 +878,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 ```
 
 > **NOTA VERIFICACIÓN E2E (2026-08-31, cierre):** El endpoint de Magny `https://pedidos.magny.com.ar/api/motomel/reporte/pedidos` YA responde 200 (antes 404 desde este server). `main.py carros depc` (full reload desde 2026-01-01) sincronizó AMBAS empresas automáticamente: LESA 2187 filas (COMPANYDB='LESA', max FECHA 2026-08-30) + MAGNY 696 filas (COMPANYDB='MAGNY', max FECHA 2026-09-01; 695 "Enviado a administración" + 1 "Borrador"; rango del tenant desde 2026-01-08) = 2883 pedidos. La paginación por page respetó `recordsTotal` (ej. MAGNY 2026-07-30→08-28 = 102 filas = recordsTotal 102). La estructura de respuesta MAGNY es IDÉNTICA a la de Motomel: `estado` y `area` vienen como NOMBRE ("Enviado a administración", "TVS"), NO como ID → los mappings del proveedor (idEstado 4=Enviado, idArea 4690=TVS) NO son necesarios para cargar (se usan sin filtro). Vista `Pedidos_Detalle` con COMPANYDB verificada con pedido MAGNY 796 (TVS RAIDER). El scheduler `carros` (cada 4h, full 2026-01-01→hoy) ya corre ambas empresas sin cambios.
+
+> **NOTA TABLA FILTRADA (2026-09-17):** Se creó la tabla `Detalle_Pedidos_Filtrados` ("solo motos") en `lib/depc_conn.py` (único archivo modificado, +31 líneas): constantes `DETALLE_FILTRADO_TABLE = "Detalle_Pedidos_Filtrados"` y `EXCLUDE_MODELOS = ("FLETE","FLETES","BAULERA","VARIOS")`, función `rebuild_detalle_filtrado(engine, view_name)` con guard de existencia de la vista vía `information_schema` (si no existe, loguea y omite). Se llama al final de `fetch_and_save_depc()` cuando `total_records > 0`, en TODOS los modos (full, incremental, multi-empresa y legacy). Motivo: el usuario detectó en `carros` que el detalle de pedidos incluía líneas que NO son motos (fletes "FLETES <ciudad> <marca> PIE/CAJON", bauleras "BAULERAS ..."/"KIT BAULERA ..." y VARIOS = 2.660 líneas no-moto en carros). Como la creación vive en `lib/depc_conn.py` (función compartida por ambos tableros DEPC, sin config por tablero), `contables` recibe la misma tabla automáticamente — misma metodología que la vista `Pedidos_Detalle`. Verificado en producción (2026-09-17: run manual `main.py carros depc` + `main.py contables depc` + run automático del scheduler `carros`): `carros.Detalle_Pedidos_Filtrados` y `contables.Detalle_Pedidos_Filtrados` ambas con 23.628 filas motos (LESA 18.676 + MAGNY 4.952), 0 filas FLETE/FLETES/BAULERA/VARIOS, idénticas al conteo de motos de la vista `Pedidos_Detalle` de cada DB; esquema = el de la vista (14 columnas, incluye COMPANYDB). NOTA de diseño (WARN code-guardian, no bloqueantes): (1) en multi-empresa la rebuild se repite por empresa (DROP+CREATE por llamada; estado final correcto); (2) ventana transitoria de DROP CASCADE; (3) en incremental sin full previo la vista no existe → se omite (riesgo nulo: el scheduler corre full cada 4h).
 
 ### 3.5 Pipeline SQL Server → process_sqlserver_tablero() en lib/etl_sqlserver.py
 
@@ -1197,7 +1220,17 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── README.md                                   ← Documentación rápida                          │
 │  ├── SYNC_DIAGRAM.txt                            ← Diagrama de sincronización                    │
 │  ├── PLAN_ANALISIS_SYNCHRONIZATION.md             ← Plan de riesgos y mitigaciones               │
-│  ├── logrotate.conf                              ← Configuración de rotación de logs             │
+│  ├── logrotate.conf                              ← FUENTE DE VERDAD de rotación de logs          │
+│  │                                                  (2026-09-21: auditada y arreglada; instalada  │
+│  │                                                  con sudo en /etc/logrotate.d/etl — verificada │
+│  │                                                  por diff idénticos). Directivas: daily,       │
+│  │                                                  rotate 7, compress, create 0664              │
+│  │                                                  aplicaciones aplicaciones (create EXPLÍCITO   │
+│  │                                                  porque el create global de /etc/logrotate.conf│
+│  │                                                  NO regeneraba los activos tras rotar). Total  │
+│  │                                                  37 patrones = 34 cron_*.log + 3 globs monitor │
+│  │                                                  (monitor/watcher_*.log, monitor/backend/      │
+│  │                                                  watcher_*.log, monitor/*_watcher.log).        │
 │  │                                                                                                │
 │  ├── lib/                                         ← Módulos core del ETL                         │
 │  │   ├── etl_cli.py                               ← Orquestador CLI (punto de entrada)           │
@@ -1247,7 +1280,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │                                              (companies: LESA motomel + MAGNY magny, 2026-08-31)│
 │  │   ├── repuestos/config.json + transformer.py    ← 5 queries SAP                               │
 │  │   ├── siomaa/config.json + transformer.py       ← 1 Siomaa API query                          │
-│  │   ├── siomaavs/config.json                      ← 1 Siomaa derivado + enrichment cross-DB     │
+│  │   ├── siomaavs/config.json                      ← 1 Siomaa derivado + enrichment cross-DB;      │
+│  │   │                                              drive_exports (Excel) + gsheet_exports (Sheet) │
 │  │   ├── asignaciones/config.json + transformer.py ← 1 query SAP                                │
 │  │   ├── unificacion/config.json + transformer.py  ← 1 query SAP                                │
 │  │   ├── series_retenidas_y_en_proceso/config.json ← 1 query SAP                                │
@@ -1315,10 +1349,27 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_stockmotos.log                           ← Log de stockmotos (runner)                   │
 │  ├── cron_asignaciones_magny.log                   ← Log de asignaciones_magny (runner)           │
 │  ├── cron_gestion_ventas_repuestos.log             ← Log de gestion_ventas_repuestos (runner multi-empresa, CompanyDB real; CIERRE 2026-09-15) │
-│  ├── cron_ventas.log, cron_transportes.log, cron_transportes_sqlserver.log, cron_calidad.log, cron_vendedores.log, cron_unificacion.log, │
+│  ├── cron_ventas.log, cron_transportes.log, cron_transportes_sqlserver.log, cron_transportes_sqlite.log, cron_calidad.log, cron_vendedores.log, cron_unificacion.log, │
 │  ├── cron_series.log, cron_repuestos.log, cron_compras.log, cron_bicicletas.log, cron_lys.log,          │
 │  ├── cron_tiers.log, cron_vinnes.log, cron_siomaavs.log, cron_finanzas.log, cron_javi.log (4 marcas)   │
 │  ├── cron_comex.log                               ← Log de comex_inc (SAP incremental, 2026-09-01)     │
+│  │                                                                                                │
+│  │  ⚠ ROTACIÓN DE LOGS (2026-09-21):                                                              │
+│  │  - Auditoría: /etc/logrotate.d/etl (el que realmente rota) tenía SOLO 3 bloques (cron_sap,     │
+│  │    cron_sheets, cron_siomal); el logrotate.conf del repo (28 bloques) NUNCA estaba instalado   │
+│  │    → 31 logs crecieron sin límite 2 meses (cron_inc.log 56 MB, cron_scheduler.log 13 MB,       │
+│  │    monitor/watcher_inc.log 41 MB).                                                             │
+│  │  - 6 logs NO estaban registrados y se AGREGARON: cron_siomaa.log, cron_asignaciones_magny.log, │
+│  │    cron_gestion_ventas_repuestos.log, cron_transportes_sqlserver.log, cron_transportes_sqlite. │
+│  │    log, cron_contables_depc.log. Cobertura final: 34/34 cron_*.log + 3 globs monitor.          │
+│  │  - Fix bug: create EXPLÍCITO `create 0664 aplicaciones aplicaciones` (el global sin args no    │
+│  │    regeneraba los activos tras rotar → quedaban solo .gz). Se recrearon los 34 activos y se    │
+│  │    truncaron a los últimos 7 días (mismo inodo, sin romper watchers/scheduler).                 │
+│  │  - ⚠ PENDIENTE monitor: watchers referencian logs inexistentes: --fuente depc → cron_depc.log, │
+│  │    --fuente sqlserver → cron_sqlserver.log, --fuente sqlite → cron_sqlite.log (los reales son   │
+│  │    cron_carros.log, cron_transportes_sqlserver.log, cron_transportes_sqlite.log). No se tocó.  │
+│  │  - watcher_*.log (monitor y monitor/backend) NO tienen timestamp por línea → no se recortaron  │
+│  │    a 7 días, pero ya entran en la rotación diaria.                                              │
 │  │                                                                                                │
 │  ├── cache/excel/                                   ← Cache de archivos Excel descargados        │
 │  │                                                                                                │
@@ -1361,7 +1412,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │   ⚠ __init__.py → WATCHERS registra 31 watchers; start_watchers.bat arranca 31 (30→31     │
 │  │   │     con comex: `start_watcher comex /srv/etl/cron_comex.log`)                              │
 │  │   └── backend/                                   ← Backend FastAPI + WebSocket                 │
-│  │       ├── main.py                               ← FastAPI (puerto 8001, webhooks, WS)         │
+│  │       ├── main.py                               ← FastAPI (puerto 8002 desde 2026-09-18; webhooks, WS) │
 │  │       └── watchers/                             ← Watchers backend (segunda implementación)   │
 │  │           ├── __init__.py                                                                      │
 │  │           ├── base.py                           ← BaseWatcher backend                         │
@@ -1661,6 +1712,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                   primera con reset=True (DROP+replace), siguientes append; include_companydb │
 │  │                   (vista _Detalle con COMPANYDB); sin companies → legacy idéntico (contables) │
 │  └─▶ fetch_and_save(): ¿full Y reset? → DROP VIEW + DROP TABLE; ¿acumulado >= total? → página    │
+│  │                   (2026-09-17) ¿total_records > 0? → rebuild_detalle_filtrado(): DROP TABLE   │
+│  │                   "Detalle_Pedidos_Filtrados" + CREATE TABLE AS SELECT vista WHERE modelo     │
+│  │                   NOT IN ('FLETE','FLETES','BAULERA','VARIOS') → SOLO MOTOS; guard           │
+│  │                   information_schema (vista ausente → omite); compartida carros/contables     │
 │  ⚠ VERIFICADO (2026-08-31 cierre, main.py carros depc full): endpoint Magny responde 200; LESA    │
 │    2187 + MAGNY 696 = 2883 pedidos con COMPANYDB (LESA/MAGNY); vista Pedidos_Detalle con          │
 │    COMPANYDB; paginación por page respetó recordsTotal; estructura MAGNY idéntica a Motomel:      │
@@ -1916,6 +1971,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              (opcionalmente con p."COMPANYDB" via include_companydb); host/capa   │
 │                              configurable (base_url) + api_key por empresa; DEFAULT_BASE_URL =   │
 │                              https://pedidos.motomel.com.ar (path legacy contables) (2026-08-31)  │
+│                              (2026-09-17) + tabla "Detalle_Pedidos_Filtrados" (SOLO MOTOS):      │
+│                              constants DETALLE_FILTRADO_TABLE / EXCLUDE_MODELOS=                  │
+│                              ('FLETE','FLETES','BAULERA','VARIOS'); rebuild_detalle_filtrado()    │
+│                              (DROP TABLE IF EXISTS CASCADE + CREATE TABLE AS SELECT * FROM vista │
+│                              WHERE modelo NOT IN exclusions; guard information_schema → si la    │
+│                              vista no existe loguea y omite); se llama al final de                │
+│                              fetch_and_save_depc() cuando total_records > 0 en TODOS los modos   │
+│                              → compartida con carros Y contables (misma metodología {table}_Detalle)│
 │  lib/etl_depc.py           ← Pipeline DEPC: orquesta extracción y carga. MODO MULTI-EMPRESA si el │
 │                              query dq tiene "companies": itera {companydb, base_url, api_key_env} │
 │                              → 1ª con reset=True (DROP+replace), siguientes append; include_     │
@@ -1997,6 +2060,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    Pedidos_Detalle con COMPANYDB (verif. pedido MAGNY 796 TVS RAIDER); paginación OK respetando   │
 │    recordsTotal; estructura MAGNY idéntica a Motomel (estado/area como NOMBRE, no ID → mappings   │
 │    del proveedor NO necesarios; se cargan sin filtro).                                            │
+│  ⚠ carros + contables (2026-09-17): tabla "Detalle_Pedidos_Filtrados" DEPC — SOLO LÍNEAS MOTO del │
+│    detalle de pedidos (excluye modelo IN FLETE/FLETES/BAULERA/VARIOS: fletes "FLETES <ciudad>     │
+│    <marca> PIE/CAJON", bauleras "BAULERAS ..."/"KIT BAULERA ..." y 4 líneas VARIOS mal            │
+│    etiquetadas; 2.660 líneas no-moto en carros). COMPARTIDA con contables: vive en lib/depc_conn.py│
+│    (sin config por tablero — misma metodología que la vista Pedidos_Detalle). Verificado en       │
+│    producción (2026-09-17, run manual main.py carros/contables depc + scheduler carros): carros y │
+│    contables c/u 23.628 filas motos (LESA 18.676 + MAGNY 4.952), 0 no-motos, idénticas al conteo  │
+│    de motos de la vista Pedidos_Detalle de cada DB; esquema 14 columnas (incluye COMPANYDB).      │
 │  ⚠ comex (2026-09-01, NUEVO tablero SAP→PG): config.json query "Consultas de Oferta de Compras -  │
 │    Comex (OC)" → tabla ofertas_compras_comex (incremental lookback_days 2, date_column           │
 │    "DocDate") + tabla especial sincro_date; transformer.py passthrough (patrón ventas); DB       │
@@ -2008,7 +2079,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    en "Oferta"), existe solo en LESA/MMSA/RUTA6 (NO en MELL). main.py sap (sap_full cada 8h) ya  │
 │    incluye comex en su full, como todos los tableros SAP. LOCK_MAP de etl_cli.py NO lo incluye   │
 │    (igual que compras/ventas) → corre protegido por el lock 'sap'/'sap_incremental' del source.  │
-│  ⚠ siomaavs (2026-08-21): exportación filtrada MARCA "TVS" a Drive vía drive_exports genérico.   │
+│  ⚠ siomaavs (2026-09-16): exportación filtrada MARCA "TVS" vía drive_exports (Excel) +           │
+│    gsheet_exports (Google Sheet "Patentamientos_Enriquecidos_TVS" pestaña "Datos", ID            │
+│    1IipdiJ7OgMwCR863LO2EipfszyqoHbSLaaQvxO02zFk) en carpeta 1HYGT5mzRSRSwycx987kXyOOaenF9BUcd.   │
 │  ⚠ contables/transformer.py (2026-09-08): transform() rellena 'Modelo Planeamiento' y            
 │    'Código Planeamiento' vacíos/null con 'SIN MODELO PLANEAMIENTO'/'SIN CÓDIGO PLANEAMIENTO'; si   
 │    el df de PENDIENTES DE ENTREGA no trae esas columnas (rama RUTA6: la query SAP devuelve solo   
@@ -2038,13 +2111,15 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  cache/excel/                      ← Cache de archivos Excel descargados de Drive               │
 │  exports/drive/                    ← Fallback local de exportaciones a Drive                     │
 │                                                                                                   │
-│  monitor/backend/main.py           ← FastAPI backend (webhooks + WebSocket + API REST). ⚠ 2026-08-03: NO está corriendo; el puerto 8001 está ocupado por /srv/iframes-metabase          │
+│  monitor/backend/main.py           ← FastAPI backend (webhooks + WebSocket + API REST). ⚠ (2026-08-03, histórico) :8001 ocupado por /srv/iframes-metabase → 2026-09-18 corre en :8002 (uvicorn); INICIO reusa tablero_run abierto (get_open_tablero_run), EXTRAYENDO_SAP con dedup (create_query_run), ETLStatusPayload acepta 'marca', lifespan cierra sync_run huérfano + close_stale_tablero_runs() (reaper de 'processing'→'interrupted')│
+│  monitor/backend/database.py       ← SQLite sync_history.db (mismo esquema sync_run/tablero_run/query_run). 2026-09-18: + get_open_tablero_run(), close_stale_tablero_runs() (reaper 'processing'→'interrupted' + query_run 'extracting' asociados), create_query_run() con dedup (reusa 'extracting' del mismo tablero+query)       │
 │  monitor/database.py               ← SQLite con historial de sync_runs, tableros, queries       │
 │  monitor/run_watcher.py            ← CLI para ejecutar watchers por fuente                      │
 │  monitor/log_watcher.py            ← Parser de logs en tiempo real                              │
-│  monitor/watchers/*.py             ← Watchers específicos (SAP, Sheets, Finanzas, etc.); apuntan al webhook http://192.168.82.15:8001/webhook/etl-status         │
+│  monitor/watchers/*.py             ← Watchers específicos (SAP, Sheets, Finanzas, etc.); apuntan al webhook http://localhost:8002/webhook/etl-status (default start_watchers.bat; antes :8001)         │
+│  monitor/watchers/javi.py          ← JaviWatcher (FUENTE javi, 2026-09-18): trackea _current_brand por marca; UN solo POST por evento con fuente "javi_<marca>" + campo 'marca'; resetea _current_brand en SYNC_INICIO/SYNC_FIN (fix: antes hacía DOBLE POST → tablero_run gemelo 'processing' huérfano)          │
 │  monitor/backend/watchers/*.py     ← Segunda implementación de watchers (backend)               │
-│  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15)     │
+│  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15); WEBHOOK_URL default :8002     │
 │                                                                                                   │
 │  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock PID-vivo (PID vivo → bloquear SIEMPRE); gestion_ventas_repuestos_runner.py (CIERRE 2026-09-15): multi-empresa IDÉNTICO a asignaciones_magny (CompanyDB=empresa real) PERO conserva el fix de expiración por antigüedad age > 15 min (replica lib/etl_cli.py; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice "sin expiración por edad" quedó DESACTUALIZADO — ver Sección 4)   │
 │  docs/*.md                         ← Documentación del sistema
@@ -2067,16 +2142,15 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
 │  │  ARQUITECTURA:                                                                             │    │
-│  │  //═══  ⚠ ESTADO REAL 2026-08-03 ═══════════════════════════════════════════════════════║    │
-│  │  ║  EL BACKEND DE MONITOREO DEL ETL NO ESTÁ CORRIENDO:                                     ║    │
-│  │  ║  · monitor/backend/main.py (FastAPI :8001) no está iniciado.                           ║    │
-│  │  ║  · El puerto 8001 está O CUPADO por /srv/iframes-metabase (otro servicio).             ║    │
-│  │  ║  · Los watchers apuntan al webhook http://192.168.82.15:8001/webhook/etl-status         ║    │
-│  │  ║    (ver monitor/start_watchers.bat, Server:192.168.83.15) y registran                   ║    │
-│  │  ║    repetidamente "Could not connect to ...8001/webhook/etl-status" → no hay destino.    ║    │
+│  │  //═══  ⚠ ESTADO REAL 2026-09-18 ═══════════════════════════════════════════════════════║    │
+│  │  ║  EL BACKEND DE MONITOREO CORRE EN EL PUERTO 8002 (uvicorn, monitor/backend/main.py).  ║    │
+│  │  ║  · (2026-08-03, histórico) el puerto 8001 estaba OCUPADO por /srv/iframes-metabase →  ║    │
+│  │  ║    se movió el backend a :8002 y quedó operativo; verificado en vivo 2026-09-18.       ║    │
+│  │  ║  · Los watchers apuntan al webhook http://localhost:8002/webhook/etl-status (default   ║    │
+│  │  ║    WEBHOOK_URL en monitor/start_watchers.bat; Server:192.168.83.15).                   ║    │
 │  │  ╚══════════════════════════════════════════════════════════════════════════════════════║    │
 │  │                                                                                             │    │
-│  │  cron_*.log ──▶ [log_watcher.py] ──webhook──▶ [FastAPI Backend :8001] ──WebSocket──▶ [Frontend]│
+│  │  cron_*.log ──▶ [log_watcher.py] ──webhook──▶ [FastAPI Backend :8002] ──WebSocket──▶ [Frontend]│
 │  │                                                    │                                         │    │
 │  │                                                    ▼                                         │    │
 │  │                                              [SQLite: sync_history.db]                       │    │
@@ -2106,6 +2180,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    "fuente": "sap",                                                                          │    │
 │  │    "query": "...", "tabla": "...", "total_rows": 1234, "duration_seconds": 27.3             │    │
 │  │  }                                                                                          │    │
+│  │  ⚠ javi (2026-09-18): fuente = "javi_<marca>" si hay marca (si no "javi"); campo extra      │    │
+│  │  "marca" ("benelli"|"motomel"|"suzuki"|"morbidelli") cuando _current_brand está set.        │    │
+│  │  send_event() hace UN SOLO POST por evento (antes doble POST en javi.py:49-54: uno con      │    │
+│  │  fuente=javi_<marca> + uno agregado con fuente=javi → tablero_run gemelo con mismo          │    │
+│  │  start_time; FIN_EXITO cerraba solo el último y el primero quedaba 'processing' huérfano).  │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
@@ -2113,15 +2192,33 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  comex.py → WATCHERS["comex"] (ComexWatcher, hereda de _NuevoSapBase, FUENTE "comex",        │    │
 │  │  label "COMEX"); monitor/start_watchers.bat arranca 31 watchers (conteo 30→31 al agregar     │    │
 │  │  comex: `start_watcher comex /srv/etl/cron_comex.log`).                                      │    │
+│  │  javi.py (2026-09-18): JaviWatcher (FUENTE javi) trackea _current_brand por marca; eventos   │    │
+│  │  emiten fuente "javi_<marca>" + campo "marca"; en SYNC_INICIO/SYNC_FIN resetea               │    │
+│  │  _current_brand = None; UN solo POST por evento (fix doble POST).                            │    │
+│  │  WATCHERS log: monitor/start_watchers.bat WEBHOOK_URL default = :8002.                      │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
-│  │  API ENDPOINTS (FastAPI en puerto 8001):                                                    │    │
+│  │  API ENDPOINTS (FastAPI en puerto 8002):                                                    │    │
 │  │  ├─▶ POST /webhook/etl-status         ← Recibe eventos de los watchers                     │    │
 │  │  ├─▶ GET  /api/health                  ← Health check + WS connections count               │    │
 │  │  ├─▶ GET  /api/history?limit=20&fuente=sap ← Historial de sincronizaciones                │    │
 │  │  ├─▶ GET  /api/history/{run_id}        ← Detalle de una sincronización                    │    │
-│  │  └─▶ WS   /ws                           ← WebSocket para frontend en tiempo real           │    │
+│  │  └─▶ WS   /ws                           ← WebSocket para frontend en tiempo real           │
+│  │                                                                                             │
+│  │  HARDENING BACKEND javi (2026-09-18) — evita tablero_run/query_run huérfanos:              │
+│  │  ├─▶ INICIO reusa tablero_run abierto del mismo sync+name: get_open_tablero_run()          │
+│  │  │    (main.py: verifica status='processing' del mismo sync_run_id+name; si existe NO      │
+│  │  │    crea gemelo: current_tablero_run_id = el existente).                                  │
+│  │  ├─▶ EXTRAYENDO_SAP con dedup: create_query_run() reusa el query_run 'extracting' del      │
+│  │  │    mismo tablero_run+query_name (no duplica query_runs por re-emisiones del watcher).   │
+│  │  ├─▶ REAPER al arranque (lifespan): close_stale_tablero_runs(now_iso()) marca              │
+│  │  │    tablero_run 'processing' con start_time < now → 'interrupted' (+ end_time=now) y      │
+│  │  │    sus query_run 'extracting' → 'interrupted'; también cierra el sync_run huérfano       │
+│  │  │    abierto (get_last_open_sync_run → close_sync_run 'interrupted').                      │
+│  │  └─▶ ETLStatusPayload acepta campo 'marca' (str | None) para javi.                          │
+│  │    Verificado en vivo: corrida javi → 1 tablero_run completed + 1 query_run completed;     │
+│  │    las 33 huérfanas históricas quedaron 'interrupted'.                                      │    │
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
 │  │  TIMEOUT POR PIPELINE EN SCHEDULER (fix P3 2026-07-31):                                   │    │

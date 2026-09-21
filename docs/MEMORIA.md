@@ -805,3 +805,128 @@ Cerrar la incidencia del runner gestion_ventas_repuestos: facturas de LESA (ej. 
 - Drive — Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) 142.636 records con CompanyDB real (LESA 77809 / RUTA6 6312 / MMSA 58515), verificado.
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.8, 5, 8 y 9 actualizadas.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-15] (cierre; la entrada previa de hoy documenta el intento intermedio single_run+CONSOLIDADO que quedó revertido).
+
+---
+
+## [2026-09-16] Exportación doble en siomaavs: Excel + Google Sheet (gsheet_exports)
+
+### Objetivo
+El usuario pidió que el tablero `siomaavs`, además de crear el Excel en Drive (que ya hacía), cree también el Google Sheet en la misma carpeta: "tan solo quiero que así como crea el drive que cree el sheets".
+
+### Descubrimientos
+- El repo ya tenía `upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name, sheet_name)` en `lib/gsheet_write.py:9` (busca por nombre dentro de la carpeta, crea si no existe, escribe en la pestaña; usado en etl_sap.py:147 y etl_sqlserver.py:76).
+- `drive_exports` del config de siomaavs solo se exportaba a `.xlsx` vía `upload_to_drive` (lib/etl_drive_export.py).
+- Las claves `drive_exports`/`gsheet_exports` del config.json NO estaban contempladas en la regla 2 de config-guardian (solo se identificaban como WARN).
+
+### Logrado
+- Refactor en `lib/etl_siomal.py`: `_handle_siomaa_drive_exports(engine, config)` ahora itera `drive_exports` (kind="excel" → upload_to_drive) y `gsheet_exports` (kind="gsheet" → upload_dataframe_to_gsheet con `sheet_name="Datos"` por defecto); la lógica común vive en `_handle_siomaa_export(engine, export, kind)`. Nuevo import `from lib.gsheet_write import upload_dataframe_to_gsheet`. Labels de log: "DRIVE EXCEL" y "GSHEET".
+- `tableros/siomaavs/config.json`: agregada sección `gsheet_exports` (source_table PATENTAMIENTOS_VINNES_ENRIQUECIDA, folder_id 1HYGT5mzRSRSwycx987kXyOOaenF9BUcd, file_name Patentamientos_Enriquecidos_TVS, filter MARCA=TVS, exclude_blank [custmrName], sheet_name Datos). Normalizadas tabulaciones mezcladas.
+- `.opencode/agents/config-guardian.md`: regla 2 ampliada con `drive_exports` y `gsheet_exports`.
+- **Verificado en producción** (run `main.py siomaavs siomaa incremental` 2026-09-16 19:55-19:58): Excel `Patentamientos_Enriquecidos_TVS.xlsx` actualizado OK y **nuevo** Google Sheet `Patentamientos_Enriquecidos_TVS` creado con ID `1IipdiJ7OgMwCR863LO2EipfszyqoHbSLaaQvxO02zFk`, pestaña "Datos", 8.484 filas.
+- QA: code-guardian PASS (bulk loading/CompanyDB/locks/incremental/secrets/clean_name OK, sin FAIL) y config-guardian PASS (JSON ok, tablas únicas, lookback_days ok, use_checkpoint ok).
+- Sin commit/push (regla de oro: requiere OK explícito del humano).
+
+### Próximos pasos
+- Pedir OK humano para commit/push a Gitea (origin/master, repo aabeijon/ETL). NO versionar conf/, logs, cache/, exports/, *.db.
+- Si se replican más tableros con doble export, evaluar evitar la lectura doble de la tabla (cachear df entre exports).
+
+### Archivos relevantes
+- /srv/etl/lib/etl_siomal.py — `_handle_siomaa_drive_exports` + `_handle_siomaa_export` (soporte drive_exports y gsheet_exports).
+- /srv/etl/tableros/siomaavs/config.json — nueva clave `gsheet_exports`.
+- /srv/etl/.opencode/agents/config-guardian.md — claves de exportación permitidas.
+- Google Sheets — Patentamientos_Enriquecidos_TVS (ID 1IipdiJ7OgMwCR863LO2EipfszyqoHbSLaaQvxO02zFk), pestaña "Datos", 8.484 filas.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 3.3 (exports) y Sección 9 (mapa de configs) actualizadas.
+
+---
+
+## [2026-09-17] Tabla Detalle_Pedidos_Filtrados (solo motos DEPC) en carros y contables vía lib/depc_conn.py
+
+### Objetivo
+Identificar en el tablero `carros` las clases del detalle de pedidos DEPC que NO son motos (fletes, bauleras, etc.) y dejar SOLO la unidad de negocio motos, creando una tabla compartida que también reciba `contables` automáticamente.
+
+### Descubrimientos
+- No existe una tabla "detalles_pedidos": el usuario se refería a la metodología de la vista `Pedidos_Detalle` (json_array_elements sobre `DETALLES`).
+- Las clases NO-moto del detalle DEPC son FLETE/FLETES (productos "FLETES <ciudad> <marca> PIE/CAJON"), BAULERA ("BAULERAS ..." / "KIT BAULERA ...") y VARIOS (4 líneas que son fletes mal etiquetados). En `carros` representan 2.660 líneas; 69 pedidos solo-no-moto y 1.704 mixtos.
+- Al vivir la creación en `lib/depc_conn.py` (función compartida por ambos tableros DEPC, sin config por tablero), `contables` recibe la misma tabla automáticamente (misma metodología que la vista `Pedidos_Detalle`).
+
+### Logrado
+- `/srv/etl/lib/depc_conn.py` (único archivo modificado, +31 líneas): constantes `DETALLE_FILTRADO_TABLE = "Detalle_Pedidos_Filtrados"` y `EXCLUDE_MODELOS = ("FLETE","FLETES","BAULERA","VARIOS")`; función `rebuild_detalle_filtrado(engine, view_name)` = `DROP TABLE IF EXISTS` + `CREATE TABLE AS SELECT * FROM "{view}" WHERE modelo NOT IN (EXCLUDE_MODELOS)`, con guard de existencia de la vista vía `information_schema` (si no existe, loguea y omite); llamada al final de `fetch_and_save_depc()` cuando `total_records > 0`, en TODOS los modos (full, incremental, multi-empresa y legacy).
+- Verificado en producción (2026-09-17): run manual `main.py carros depc` y `main.py contables depc`, y run automático del scheduler `carros` (estaba vencido). Resultado: `carros.Detalle_Pedidos_Filtrados` y `contables.Detalle_Pedidos_Filtrados` ambas con 23.628 filas motos (LESA 18.676 + MAGNY 4.952), 0 filas FLETE/FLETES/BAULERA/VARIOS, idénticas al conteo de motos de `Pedidos_Detalle` de cada DB. Esquema = el de la vista (14 columnas, incluye COMPANYDB).
+- QA: code-guardian PASS. WARN no bloqueantes: (1) rebuild se repite por empresa en multi-empresa (estado final correcto); (2) ventana transitoria de DROP CASCADE; (3) incremental sin full previo omite la tabla (riesgo nulo: el scheduler corre full cada 4h).
+- Sin commit/push (regla de oro: requiere OK explícito del humano).
+
+### Próximos pasos
+- Pedir OK humano para commit/push a Gitea (origin/master, repo aabeijon/ETL). NO versionar conf/, logs, cache/, exports/, *.db.
+
+### Archivos relevantes
+- /srv/etl/lib/depc_conn.py — constantes DETALLE_FILTRADO_TABLE/EXCLUDE_MODELOS + rebuild_detalle_filtrado() + llamada en fetch_and_save_depc() (2026-09-17).
+- DBs Postgres `carros` y `contables` — tabla nueva `Detalle_Pedidos_Filtrados` (23.628 filas motos c/u, verificada 2026-09-17).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.4, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-17].
+
+---
+
+## [2026-09-18] Falso positivo 'processing' en tablero javi: doble POST del watcher + huérfanos; fix con POST único y dedup/reaper en backend
+
+### Objetivo
+Investigar el estado de sincronizaciones de las últimas 24h y diagnosticar por qué el tablero 'javi' quedaba marcado 'processing'.
+
+### Descubrimientos
+- El pipeline javi es correcto por diseño: scheduler.py:253-283 define 4 jobs (javi_benelli, javi_motomel, javi_suzuki, javi_morbidelli), cada uno exporta 1 archivo VINES.txt vía CIFS a su share (config tableros/javi/config.json con cifs_queries). 4 corridas/día = 4 archivos, todo con exit=0.
+- El 'processing' era un falso positivo de monitoreo: monitor/watchers/javi.py:49-54 hacía DOBLE POST por evento (1 con fuente=javi_<marca> + 1 agregado con fuente=javi), y monitor/backend/main.py:62-64 usa estado global único; el 2º INICIO creaba un tablero_run gemelo con el mismo start_time, el FIN_EXITO solo cerraba el último, dejando el primero 'processing' huérfano para siempre. 33 filas huérfanas históricas.
+- El backend de monitoreo real corre en el puerto 8002 (no 8001, que quedó ocupado por /srv/iframes-metabase desde 2026-08-03): confirmado en monitor/backend/main.py:111 ("started on http://0.0.0.0:8002") y monitor/start_watchers.bat:9 (WEBHOOK_URL default http://localhost:8002/webhook/etl-status).
+
+### Logrado
+- monitor/watchers/javi.py: send_event() ahora hace UN solo POST (eliminado doble POST); payload incluye 'marca' cuando hay marca; se resetea _current_brand en SYNC_FIN (y SYNC_INICIO).
+- monitor/backend/database.py: nuevas get_open_tablero_run(), close_stale_tablero_runs() (marca 'processing'->'interrupted' y query_run 'extracting' asociados), y create_query_run() con dedup (reusa 'extracting' del mismo tablero+query).
+- monitor/backend/main.py: INICIO reusa tablero_run abierto del mismo sync+name; ETLStatusPayload ahora acepta campo 'marca'; lifespan llama close_stale_tablero_runs() tras cerrar sync_run huérfano.
+- Se reiniciaron backend (uvicorn :8002) y watcher javi con el código nuevo; verificado en vivo: nueva corrida generó 1 tablero_run completed + 1 query_run completed sin duplicados, y las huérfanas históricas quedaron 'interrupted'.
+- Sin commit/push (regla de oro: requiere OK explícito del humano).
+
+### Próximos pasos
+- Pedir OK humano para commit/push a Gitea (origin/master, repo aabeijon/ETL). NO versionar conf/, logs, cache/, exports/, *.db.
+- Evaluar si otros watchers tienen el mismo patrón de doble POST/estado global (revisar base.py y watchers tipo _NuevoSapBase) para aplicar el mismo dedup.
+
+### Archivos relevantes
+- /srv/etl/monitor/watchers/javi.py — send_event() de UN solo POST + campo 'marca' + reset _current_brand (2026-09-18).
+- /srv/etl/monitor/backend/database.py — get_open_tablero_run(), close_stale_tablero_runs(), create_query_run() con dedup (2026-09-18).
+- /srv/etl/monitor/backend/main.py — INICIO con reuso de tablero_run, ETLStatusPayload con 'marca', lifespan reaper de huérfanos; corre en :8002 (2026-09-18).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 5 (árbol monitor), 9 (mapa de archivos monitor) y 10 (sistema de monitoreo) actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-18].
+
+---
+
+## [2026-09-21] Auditoría y arreglo de rotación de logs (logrotate): 34 logs a 7 días
+
+### Objetivo
+Auditar el sistema de logs del ETL y arreglar la rotación de logs, que estaba rota en producción: los logs crecían sin límite porque el archivo que logrotate realmente procesa no era el del repo.
+
+### Descubrimientos
+- El archivo que logrotate procesa de verdad es `/etc/logrotate.d/etl`, y SOLO contenía 3 bloques (cron_sap, cron_sheets, cron_siomal). El `/srv/etl/logrotate.conf` del repo (28 bloques) NUNCA estaba instalado en el sistema.
+- Resultado: 31 logs crecieron sin límite desde 2026-07-21 (2 meses): cron_inc.log 56 MB, cron_scheduler.log 13 MB, monitor/watcher_inc.log 41 MB.
+- 6 logs ni siquiera estaban en el logrotate.conf del repo: cron_siomaa.log, cron_asignaciones_magny.log, cron_gestion_ventas_repuestos.log, cron_transportes_sqlserver.log, cron_transportes_sqlite.log, cron_contables_depc.log.
+- El contenido de los logs de pipeline está bien escrito (INICIO | por-query [SKIP/OK/ERROR] | filas por empresa | FIN con exit code). Los 34 logs se escriben activamente.
+- **Bug de logrotate**: el `create` global sin args (de /etc/logrotate.conf) NO regeneró los archivos activos tras una rotación forzada (quedan solo los .gz y los activos desaparecen). Resuelto con `create 0664 aplicaciones aplicaciones` explícito (verificado con experimento controlado) + recreación manual de los 34 activos.
+- **Descubrimiento colateral**: watchers de monitor referencian logs que NO existen: `--fuente depc --log-file cron_depc.log`, `--fuente sqlserver --log-file cron_sqlserver.log`, `--fuente sqlite --log-file cron_sqlite.log` (los reales son cron_carros.log, cron_transportes_sqlserver.log, cron_transportes_sqlite.log). Pendiente de corrección en monitor (NO se tocó).
+- Los logs de watchers (monitor/watcher_*.log, monitor/backend/watcher_*.log) no tienen timestamp por línea → no se pudieron recortar a 7 días, pero ya entran en la rotación diaria.
+
+### Logrado
+- `/srv/etl/logrotate.conf`: agregado header `create 0664 aplicaciones aplicaciones` + 6 bloques nuevos (los logs faltantes) + 3 bloques glob para logs de monitor (`monitor/watcher_*.log`, `monitor/backend/watcher_*.log`, `monitor/*_watcher.log`). Total 37 patrones (34 cron_* + 3 globs monitor). Rotación daily, rotate 7, compress.
+- Instalado (con sudo, password en conf/server.env) `/srv/etl/logrotate.conf` → `/etc/logrotate.d/etl` (verificado por diff: idénticos). Rotación forzada ejecutada y validada: los 34 activos quedan aplicaciones:aplicaciones 0664 y se regeneran correctamente.
+- Truncados los 34 cron_*.log a solo los últimos 7 días (en el mismo inodo, sin romper watchers/scheduler): ej. cron_inc.log 56 MB → 7 MB, cron_scheduler.log 13 MB → 1.6 MB. Los watcher_*.log se dejaron intactos (la rotación los irá acotando).
+- NO se modificó código de pipelines (ya loguean bien).
+- Diagrama actualizado: Sección 5 (logrotate.conf como fuente de verdad instalada en /etc/logrotate.d/etl con daily/rotate 7/compress/create 0664 aplicaciones aplicaciones/37 patrones; agregado cron_transportes_sqlite.log a la lista; nota de rotación con hallazgos + pendiente monitor).
+
+### Próximos pasos
+- Corregir en monitor los watchers depc/sqlserver/sqlite con logfile inexistente (cron_depc.log → cron_carros.log, cron_sqlserver.log → cron_transportes_sqlserver.log, cron_sqlite.log → cron_transportes_sqlite.log).
+- Evaluar si conviene restart de los watchers tras la rotación de logs.
+- Commit a Gitea pendiente de aprobación humana (regla de oro).
+
+### Archivos relevantes
+- /srv/etl/logrotate.conf — header create 0664 aplicaciones aplicaciones + 6 bloques nuevos + 3 globs monitor; total 37 patrones (daily, rotate 7, compress). Fuente de verdad instalada en /etc/logrotate.d/etl.
+- /etc/logrotate.d/etl — archivo instalado (idéntico a logrotate.conf por diff).
+- /srv/etl/cron_*.log (34) — truncados a los últimos 7 días en el mismo inodo.
+- /srv/etl/conf/server.env — password sudo usada para la instalación (secreto, no versionado).
+- /srv/etl/monitor/watchers/* — pendiente corregir logfiles inexistentes (depc/sqlserver/sqlite).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Sección 5 actualizada.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-21].
