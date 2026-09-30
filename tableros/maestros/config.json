@@ -1,0 +1,57 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Color",
+      "table_name": "color"
+    },
+    {
+      "query": "Condición de Artículo",
+      "table_name": "condicion_de_articulo"
+    },
+    {
+      "query": "Familia",
+      "table_name": "familia"
+    },
+    {
+      "query": "Grupos de artículos",
+      "table_name": "grupos_de_articulos"
+    },
+    {
+      "query": "Marca",
+      "table_name": "marca"
+    },
+    {
+      "query": "Modelo",
+      "table_name": "modelo"
+    },
+    {
+      "query": "País de Origen",
+      "table_name": "pais_de_origen"
+    },
+    {
+      "query": "Rodado",
+      "table_name": "rodado"
+    },
+    {
+      "query": "Rubro",
+      "table_name": "rubro"
+    },
+    {
+      "query": "SubFamilia",
+      "table_name": "subfamilia"
+    },
+    {
+      "query": "SubRubros",
+      "table_name": "subrubros"
+    },
+    {
+      "query": "Talle",
+      "table_name": "talle"
+    },
+    {
+      "query": "Unidad de Negocios",
+      "table_name": "unidad_de_negocios"
+    }
+  ]
+}

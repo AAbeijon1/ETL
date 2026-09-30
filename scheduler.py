@@ -66,6 +66,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_gestion_ventas_repuestos.log"),
     },
     {
+        "name": "pendientes_entrega_motos_jt",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "pendientes_entrega_motos_jt_runner.py")],
+        "log": os.path.join(BASE_DIR, "cron_pendientes_entrega_motos_jt.log"),
+    },
+    {
         "name": "crediticios",
         "interval": 3600,
         "priority": 3,
@@ -141,6 +148,13 @@ SCHEDULE = [
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "compras", "sap"],
         "log": os.path.join(BASE_DIR, "cron_compras.log"),
+    },
+    {
+        "name": "maestros",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "maestros", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_maestros.log"),
     },
     {
         "name": "comex_inc",

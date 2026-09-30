@@ -930,3 +930,104 @@ Auditar el sistema de logs del ETL y arreglar la rotación de logs, que estaba r
 - /srv/etl/monitor/watchers/* — pendiente corregir logfiles inexistentes (depc/sqlserver/sqlite).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Sección 5 actualizada.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-21].
+
+---
+
+## [2026-09-28] Tablero export-only JSON nuevo: pendientes_entrega_motos_jt (clon de gestion_ventas_repuestos)
+
+### Objetivo
+Crear un tablero export-only JSON nuevo siguiendo el patrón exacto de gestion_ventas_repuestos/asignaciones_magny: subir a Drive (carpeta "Asignaciones") el resultado de la query SAP "PENDIENTES DE ENTREGA MOTOS_JT" como JSON, sin tablas PG ni transformer local.
+
+### Descubrimientos
+- La query "PENDIENTES DE ENTREGA MOTOS_JT" existe SOLO en LESA y RUTA6 (2/4, igual que "PENDIENTES DE ENTREGA" de contables) → MELL/MMSA se saltan con [SKIP].
+- Corrida manual exitosa (2026-09-28): 848 filas (LESA 591 + RUTA6 257), duración 6.5s.
+- El JSON de destino (id 1JIUG9n2LQOPR3SkORM1kE7fOgl66dOSu) fue creado MANUALMENTE por el usuario en el MY DRIVE de javier.truck@laemilia.com.ar — la Service Account NO puede CREAR archivos nuevos ahí (403 storageQuotaExceeded), solo actualizar existentes. Misma situación que Reporte_Gestion_Ventas_REPUESTOS_v1.json de gestion_ventas_repuestos.
+- drive_folder_id = 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk es el MISMO folder "Asignaciones" que usan gestion_ventas_repuestos y asignaciones_magny.
+
+### Logrado
+- Creado `/srv/etl/tableros/pendientes_entrega_motos_jt/config.json` — claves SOLO query = "PENDIENTES DE ENTREGA MOTOS_JT", drive_folder_id = 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk, file_name = PENDIENTES_DE_ENTREGA_MOTOS_JT.
+- Creado `/srv/etl/scripts/pendientes_entrega_motos_jt_runner.py` — clon 1:1 de gestion_ventas_repuestos_runner.py: Lock propio .locks/etl_pendientes_entrega_motos_jt.lock, LOCK_EXPIRATION_MINUTES=15, EMPRESAS LESA/RUTA6/MELL/MMSA chunk 5000, CompanyDB real, transform_global, union dedup de columnas, upload_json_to_drive. NO crea tablas PG, NO usa transformer local.
+- Actualizado `/srv/etl/scheduler.py` — entrada nueva en SCHEDULE tras gestion_ventas_repuestos: pendientes_entrega_motos_jt, interval 3600, priority 3, cmd scripts/pendientes_entrega_motos_jt_runner.py, log cron_pendientes_entrega_motos_jt.log (SCHEDULE pasa de 36 a 37 pipelines).
+- QA: code-guardian / config-guardian / scheduler-auditor → 0 FAILs.
+- Diagrama actualizado (Secciones 1, 2, 3.8, 4, 8, 9).
+
+### Próximos pasos
+- Pedir OK humano para commit/push a Gitea (origin/master, repo aabeijon/ETL). NO versionar conf/, logs, cache/, exports/, *.db.
+- Si en el futuro la query aparece en MELL/MMSA, el runner la tomará automáticamente (loop multi-empresa sin break).
+
+### Archivos relevantes
+- /srv/etl/tableros/pendientes_entrega_motos_jt/config.json — config export-only JSON nueva (query/drive_folder_id/file_name).
+- /srv/etl/scripts/pendientes_entrega_motos_jt_runner.py — runner clon 1:1 de gestion_ventas_repuestos_runner.py.
+- /srv/etl/scheduler.py — entrada pendientes_entrega_motos_jt (3600s/prio3, cron_pendientes_entrega_motos_jt.log).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2, 3.8, 4, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-28].
+
+---
+
+## [2026-09-30] Ampliación tablero comex: 4 queries SAP + fallback case-insensitive en sap_conn.py
+
+### Objetivo
+Ampliar el tablero `comex` (SAP→PG) agregando la query "Despachos de Importacion" → tabla `despachos_de_importacion`, y resolver que RUTA6 quedara excluida porque su QName figura con minúscula ("Despachos de importacion") en el Query Manager. Se agregó un fallback case-insensitive en `lib/sap_conn.py::get_query_from_manager`.
+
+### Descubrimientos
+- El config del tablero `comex` quedó con 4 queries SAP + sincro_date: `ofertas_compras_comex` (DocDate), `despachos_de_importacion` (Fecha Contable, NUEVA), `detalle_de_transferencias_de_stock` (DocDate) y `detalle_de_solicitudes_de_traslado` (DocDate). Las queries de transferencias/solicitudes YA estaban en el config al momento de la edición (no fueron agregadas en esta tarea; el diagrama debe reflejar el estado real).
+- La query "Despachos de Importacion" figura como "Despachos de importacion" (minúscula) en RUTA6 → sin el fallback, RUTA6 quedaba excluida del tablero (get_query_from_manager devolvía None → [SKIP]).
+- `lib/sap_conn.py::get_query_from_manager` ahora hace: match exacto en OUQR (`WHERE "QName" = ?`) → fallback case-insensitive (`WHERE UPPER("QName") = UPPER(?)`) → OWTR (mismo patrón exacto + case-insensitive por columna QString/QueryText/QuerySQL/SQL/Query) → None.
+
+### Logrado
+- `/srv/etl/tableros/comex/config.json`: agregada query "Despachos de Importacion" → `despachos_de_importacion`, incremental {lookback_days: 2, date_column: "Fecha Contable"}. Config final: 4 queries SAP + sincro_date.
+- `/srv/etl/lib/sap_conn.py`: fallback case-insensitive en `get_query_from_manager` para OUQR y OWTR (2026-09-30).
+- Corrida verificada (2026-09-30):
+  - `despachos_de_importacion`: 14.094 filas = LESA 10.396, MMSA 1.441, RUTA6 1.435, MELL 822. Rango Fecha Contable 2021-06-02 a 2026-09-29. Las 4 empresas con datos (el fallback resolvió RUTA6).
+  - `ofertas_compras_comex`: 28.004 filas. `detalle_de_transferencias_de_stock`: 628.527. `detalle_de_solicitudes_de_traslado`: 172.615.
+  - Test incremental OK: despachos DEDUP 12 filas y reinsert 12, sin duplicados (total intacto).
+  - Validador: 19 columnas, 0 diffs, las 4 tablas OK.
+- Diagrama actualizado: Sección 3.1 (fallback case-insensitive en el flujo de get_query_from_manager), Sección 5 (árbol tableros/comex con las 4 queries), Sección 6 (nota comex 4 queries SAP), Sección 8 (condición get_query_from_manager + nota comex 2026-09-30) y Sección 9 (lib/sap_conn.py con fallback + bloque comex ampliado con counts).
+
+### Próximos pasos
+- Monitorear las corridas del scheduler `comex_inc` (3600s, prio 3) y `sap_full` (8h) para confirmar estabilidad del incremental con las 4 queries.
+- Solicitar aprobación humana para commit/push a Gitea (regla de oro: NUNCA commit sin OK explícito). NO versionar conf/, logs, cache/, exports/, *.db.
+
+### Archivos relevantes
+- /srv/etl/tableros/comex/config.json — 4 queries SAP + sincro_date; "Despachos de Importacion" → despachos_de_importacion (inc lookback 2, Fecha Contable) agregada 2026-09-30.
+- /srv/etl/lib/sap_conn.py — get_query_from_manager con fallback case-insensitive UPPER("QName")=UPPER(?) en OUQR/OWTR (2026-09-30).
+- DB Postgres `comex` — despachos_de_importacion 14.094 filas (4 empresas), ofertas_compras_comex 28.004, detalle_de_transferencias_de_stock 628.527, detalle_de_solicitudes_de_traslado 172.615 (verificado 2026-09-30).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.1, 5, 6, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-30].
+
+---
+
+## [2026-09-30] Nuevo tablero "maestros" (datos maestros SAP → PG, 13 queries) + scheduler + watcher
+
+### Objetivo
+Crear un tablero nuevo de datos maestros SAP en el ETL: 13 queries full load hacia una DB Postgres "maestros", registrarlo en el scheduler (pipeline "maestros") y en el sistema de monitoreo (MaestrosWatcher), y validar la corrida inicial.
+
+### Descubrimientos
+- El tablero es SAP PURO (solo clave `queries` del config.json): 13 queries full load (sin `incremental`, sin transformer local). `use_checkpoint: true` es solo un flag — sigue sin lógica (deuda técnica conocida, ver Sección 8/diagrama).
+- Cobertura por empresa (verificado contra OUQR del Query Manager): la mayoría de las 13 queries existe en LESA/MMSA/RUTA6; "Condición de Artículo" SOLO en MMSA+RUTA6; "Marca" SOLO en LESA+RUTA6; "Unidad de Negocios" en LESA/MMSA/RUTA6 (LESA matchea vía el fallback case-insensitive de OUQR agregado 2026-09-30 en sap_conn.py); MELL NO tiene ninguna de estas queries → [SKIP] total para MELL.
+- La corrida manual `python main.py maestros sap` fue exitosa: DB Postgres `maestros` (owner tableros) creada y las 13 tablas pobladas.
+- El pipeline queda protegido por el lock genérico del source 'sap' (maestros NO está en LOCK_MAP de etl_cli.py, igual que compras/ventas/comex; no tiene lock propio).
+
+### Logrado
+- `/srv/etl/tableros/maestros/config.json` — 13 queries SAP → 13 table_names: color, condicion_de_articulo, familia, grupos_de_articulos, marca, modelo, pais_de_origen, rodado, rubro, subfamilia, subrubros, talle, unidad_de_negocios. `use_checkpoint: true`, sin incremental.
+- DB Postgres `maestros` creada (owner tableros); corrida manual `main.py maestros sap` OK con las 13 tablas pobladas.
+- `/srv/etl/scheduler.py` — entrada "maestros" en SCHEDULE (interval 3600s, priority 3, cmd `main.py maestros sap`, log cron_maestros.log), insertada entre compras_inc y comex_inc → SCHEDULE = 38 pipelines. `.locks/scheduler_state.json` ya tiene "maestros": 0.0.
+- `/srv/etl/monitor/watchers/maestros.py` — MaestrosWatcher hereda de `_NuevoSapBase`, FUENTE="maestros", log cron_maestros.log; registrado en `monitor/watchers/__init__.py` (WATCHERS["maestros"]) y en `monitor/start_watchers.bat` (conteo 31→32). NOTA: el backend de monitoreo corre en :8002 (no :8001).
+- QA: code-guardian, config-guardian y scheduler-auditor reportaron 0 FAILs. NO hubo cambios en lib/, scripts/ ni main*.py.
+- Diagrama actualizado (Secciones 1, 2.1, 3.1, 4, 5, 6, 8, 9 y 10).
+
+### Próximos pasos
+- Agregar bloque de logrotate para cron_maestros.log (pendiente; NO se tocó logrotate.conf en esta tarea — 35º cron_*.log).
+- Solicitar aprobación humana para commit/push a Gitea (regla de oro: NUNCA commit sin OK explícito; origin/master, repo aabeijon/ETL). NO versionar conf/, logs, cache/, exports/, *.db.
+- Monitorear las primeras corridas del scheduler "maestros" (3600s, prio 3) para confirmar estabilidad y que MELL siga saltando con [SKIP].
+
+### Archivos relevantes
+- /srv/etl/tableros/maestros/config.json — config SAP puro, 13 queries full load (use_checkpoint true), 13 table_names (creado 2026-09-30).
+- DB Postgres `maestros` — 13 tablas pobladas (corrida manual main.py maestros sap, 2026-09-30).
+- /srv/etl/scheduler.py — entrada "maestros" (3600s/prio3) entre compras_inc y comex_inc; SCHEDULE = 38 pipelines.
+- /srv/etl/.locks/scheduler_state.json — "maestros": 0.0.
+- /srv/etl/monitor/watchers/maestros.py — MaestrosWatcher (FUENTE maestros, label MAESTROS, hereda _NuevoSapBase).
+- /srv/etl/monitor/watchers/__init__.py — WATCHERS["maestros"] registrado (32 watchers).
+- /srv/etl/monitor/start_watchers.bat — `start_watcher maestros /srv/etl/cron_maestros.log` (31→32).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.1, 4, 5, 6, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-30].

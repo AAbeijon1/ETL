@@ -24,6 +24,7 @@ from .lys import LysWatcher
 from .tiers import TiersWatcher
 from .vinnes import VinnesWatcher
 from .siomaavs import SiomaavsWatcher
+from .maestros import MaestrosWatcher
 
 WATCHERS = {
     "sap": SapWatcher,
@@ -57,6 +58,7 @@ WATCHERS = {
     "tiers": TiersWatcher,
     "vinnes": VinnesWatcher,
     "siomaavs": SiomaavsWatcher,
+    "maestros": MaestrosWatcher,
 }
 
 PIPELINES = {}

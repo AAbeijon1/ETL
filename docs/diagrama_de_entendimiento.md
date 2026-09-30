@@ -60,6 +60,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 > `sap`, `sheets`, `siomaa`, `depc`, `sqlserver`, `sqlite`, `cifs` (share SMB) y `sap_incremental`
 > (verificado en `lib/etl_cli.py`). El flag `use_checkpoint` aparece en los config.json de
 > algunos tableros pero **NO está implementado** (no hay lógica que lo lea).
+>
+> **NOTA (2026-09-30):** El ENTRY POINT 1 (cron → scheduler.py) ganó pipelines:
+> SCHEDULE = 38 entradas (+ `maestros` 2026-09-30 — SAP full 13 queries → `cron_maestros.log`,
+> insertado entre compras_inc y comex_inc; + `pendientes_entrega_motos_jt` 2026-09-28,
+> runner export-only JSON → `cron_pendientes_entrega_motos_jt.log`). Ver Secciones 2.1, 3.8 y 9.
 
 ---
 
@@ -99,7 +104,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │           ├─▶ SÍ → carga timestamps de última ejecución por pipeline                        │
 │    │           └─▶ NO → inicializa todo a 0.0                                                    │
 │    │                                                                                             │
-│    ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 36 pipelines — ver NOTA al final del bloque):                                             │
+│    ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 38 pipelines — ver NOTA al final del bloque):                                             │
 │    │     ├── 1.  contables_inc       (300s,   prio=1, ventana=24/7)                             │
 │    │     ├── 2.  sheets              (1800s,  prio=2, ventana=24/7)                             │
 │    │     ├── 3.  contables_siomaa    (600s,   prio=2, ventana=24/7)                             │
@@ -116,26 +121,28 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     ├── 14. series_inc          (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 15. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 16. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 17. comex_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 18. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
-│    │     ├── 19. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
-│    │     ├── 20. carros              (14400s, prio=3, ventana=24/7)                             │
-│    │     ├── 21. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 22. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 23. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 24. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
-│    │     ├── 25. bicicletas_inc      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 26. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 27. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 28. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 29. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 30. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
-│    │     ├── 31. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 32. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 33. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 34. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
-│    │     ├── 35. contables_depc      (14400s, prio=3, ventana=24/7)                             │
-│    │     └── 36. gestion_ventas_repuestos (3600s,  prio=3, ventana=24/7)                        │
+│    │     ├── 17. maestros            (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 18. comex_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 19. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
+│    │     ├── 20. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
+│    │     ├── 21. carros              (14400s, prio=3, ventana=24/7)                             │
+│    │     ├── 22. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 23. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 24. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 25. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
+│    │     ├── 26. bicicletas_inc      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 27. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 28. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 29. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 30. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 31. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
+│    │     ├── 32. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 33. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 34. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 35. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
+│    │     ├── 36. contables_depc      (14400s, prio=3, ventana=24/7)                             │
+│    │     ├── 37. gestion_ventas_repuestos (3600s,  prio=3, ventana=24/7)                        │
+│    │     └── 38. pendientes_entrega_motos_jt (3600s, prio=3, ventana=24/7)                      │
 │    │                                                                                             │
 │    │     ├─▶ ¿last == 0.0 O (now - last) >= intervalo?                                          │
 │    │     │     └─▶ SÍ → pipeline "due" (pendiente de ejecución)                                 │
@@ -167,6 +174,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │  │ stockmotos          → python scripts/stockmotos_runner.py       → cron_stockmotos.log│   │
 │    │     │  │ asignaciones_magny  → python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log│   │
 │    │     │  │ gestion_ventas_repuestos → python scripts/gestion_ventas_repuestos_runner.py → cron_gestion_ventas_repuestos.log│   │
+│    │     │  │ pendientes_entrega_motos_jt → python scripts/pendientes_entrega_motos_jt_runner.py → cron_pendientes_entrega_motos_jt.log│   │
 │    │     │  │ crediticios         → python main.py crediticios                → cron_crediticios.log│   │
 │    │     │  │ ventas_inc          → python main.py ventas sap incremental     → cron_ventas.log│   │
 │    │     │  │ transportes_inc     → python main.py transportes sap incremental→ cron_transportes.log│   │
@@ -178,6 +186,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │  │ series_inc          → python main.py series_retenidas_y_en_proceso sap → cron_series.log│   │
 │    │     │  │ repuestos_inc       → python main.py repuestos sap              → cron_repuestos.log│   │
 │    │     │  │ compras_inc         → python main.py compras sap                → cron_compras.log│   │
+│    │     │  │ maestros            → python main.py maestros sap               → cron_maestros.log│  │
 │    │     │  │ comex_inc          → python main.py comex sap incremental     → cron_comex.log│   │
 │    │     │  │ sap_full            → python main.py sap                        → cron_sap.log│   │
 │    │     │  │ siomaa              → python main.py siomaa                     → cron_siomal.log│   │
@@ -205,13 +214,16 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
 │  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
 │  El próximo tick (60s después) tomará el siguiente pipeline due.
-│  ⚠ ACTUALIZADO 2026-09-10: la lista de arriba refleja las 36 entradas reales de          │
+│  ⚠ ACTUALIZADO 2026-09-30: la lista de arriba refleja las 38 entradas reales de          │
 │  scheduler.py::SCHEDULE. Historial: + contables_siomaa, stockmotos, asignaciones_magny,     │
 │  bicicletas_inc, lys_inc, tiers_inc, vinnes_inc, siomaavs_inc, finanzas_sheets, 4 javi_cifs,│
 │  transportes_sqlserver, transportes_sqlite, contables_depc (2026-08-13), comex_inc          │
-│  (2026-09-01, SAP incremental lookback 2 DocDate, 3600s/prio3 → cron_comex.log) y           │
+│  (2026-09-01, SAP incremental lookback 2 DocDate, 3600s/prio3 → cron_comex.log),           │
 │  gestion_ventas_repuestos (2026-09-10, runner export-only JSON 3600s/prio3 →                │
-│  cron_gestion_ventas_repuestos.log). El código manda.                                        │
+│  cron_gestion_ventas_repuestos.log), pendientes_entrega_motos_jt (2026-09-28, runner      │
+│  export-only JSON clon 1:1 de gestion_ventas_repuestos, 3600s/prio3 →                       │
+│  cron_pendientes_entrega_motos_jt.log) y maestros (2026-09-30, SAP full 13 queries,        │
+│  3600s/prio3, entre compras_inc y comex_inc → cron_maestros.log). El código manda.          │
 │                                                                                                   │
 │  ⚠ NOTA SIOMAA→DEPENDIENTES (2026-08-31, verificado en código):                                   │
 │  - "main.py siomaa" es FILTRO DE FUENTE: recorre TODOS los tableros con siomaa_queries            │
@@ -494,7 +506,13 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │   │           │     └─▶ POR CADA EMPRESA (LESA, RUTA6, MELL, MMSA):                        │
 │    │   │           │           ├─▶ get_query_from_manager(empresa, query_name)                  │
 │    │   │           │           │     ├─▶ Busca en OUQR (tabla compartida)                       │
+│    │   │           │           │     │     ├─▶ Match EXACTO: WHERE "QName" = ?                  │
+│    │   │           │           │     │     └─▶ FALLBACK case-insensitive (2026-09-30):          │
+│    │   │           │           │     │           WHERE UPPER("QName") = UPPER(?) cubre          │
+│    │   │           │           │     │           diferencias de mayúsculas entre empresas       │
+│    │   │           │           │     │           (ej. "Despachos de importacion" en RUTA6)      │
 │    │   │           │           │     └─▶ Si no, busca en OWTR (tabla personal) + WARNING        │
+│    │   │           │           │           (también con fallback case-insensitive)              │
 │    │   │           │           ├─▶ ¿query_sql es None? → SKIP (siguiente empresa)               │
 │    │   │           │           ├─▶ execute_query_to_df_chunks(empresa, query_sql,               │
 │    │   │           │           │     chunk_size=5000, start_date, end_date)                     │
@@ -558,6 +576,21 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 ║  → el reindex las creaba NULL; hoy el transformer de contables las rellena.                     ║
 ║  (2026-09-08). Full test: 'PENDIENTES DE ENTREGA' 3.125 filas (LESA 2.325 + RUTA6               ║
 ║  800) = 3.125 pdtes, 0 vacíos. Detalle y pendientes en Secciones 7/8/9.                         ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════╝
+
+╔════════════════════════════════════════════════════════════════════════════════════════════════╗
+║  ⚠ (2026-09-30) NUEVO TABLERO "maestros" (DATOS MAESTROS SAP → PG): config.json con 13          ║
+║  queries SAP full load (SIN incremental, use_checkpoint=true sin lógica — ver Sección 8):       ║
+║  Color, Condición de Artículo, Familia, Grupos de artículos, Marca, Modelo, País de Origen,     ║
+║  Rodado, Rubro, SubFamilia, SubRubros, Talle, Unidad de Negocios → 13 tablas PG (color,         ║
+║  condicion_de_articulo, familia, grupos_de_articulos, marca, modelo, pais_de_origen, rodado,    ║
+║  rubro, subfamilia, subrubros, talle, unidad_de_negocios) en DB nueva "maestros" (owner         ║
+║  tableros). Corrida manual main.py maestros sap exitosa con las 13 tablas pobladas.             ║
+║  Cobertura multi-empresa (verificado contra OUQR): mayoría en LESA/MMSA/RUTA6; "Condición de    ║
+║  Artículo" SOLO MMSA+RUTA6; "Marca" SOLO LESA+RUTA6; "Unidad de Negocios" LESA/MMSA/RUTA6       ║
+║  (LESA matchea vía el fallback case-insensitive de OUQR); MELL no tiene NINGUNA de estas        ║
+║  queries → [SKIP] MELL. Pipeline scheduler "maestros" 3600s/prio3 (main.py maestros sap →       ║
+║  cron_maestros.log), insertado entre compras_inc y comex_inc.                                   ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 
 ### 3.2 Pipeline Google Sheets → process_sheets_tablero() en lib/etl_sheets.py
@@ -997,7 +1030,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
 
-### 3.8 Runners dedicados (scripts/stockmotos_runner.py, scripts/asignaciones_magny_runner.py, scripts/gestion_ventas_repuestos_runner.py)
+### 3.8 Runners dedicados (scripts/stockmotos_runner.py, scripts/asignaciones_magny_runner.py, scripts/gestion_ventas_repuestos_runner.py, scripts/pendientes_entrega_motos_jt_runner.py)
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -1005,18 +1038,20 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                   │
 │  Son ejecutados por el scheduler como pipelines propios (stockmotos, asignaciones_magny,          │
-│  gestion_ventas_repuestos):                                                                      │
+│  gestion_ventas_repuestos, pendientes_entrega_motos_jt):                                         │
 │  ├─▶ cmd: python scripts/stockmotos_runner.py        → cron_stockmotos.log                       │
 │  ├─▶ cmd: python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log              │
 │  ├─▶ cmd: python scripts/gestion_ventas_repuestos_runner.py → cron_gestion_ventas_repuestos.log  │
+│  ├─▶ cmd: python scripts/pendientes_entrega_motos_jt_runner.py → cron_pendientes_entrega_motos_jt.log │
 │                                                                                                   │
-│  Los 3 runners:                                                                                  │
+│  Los 4 runners:                                                                                  │
 │  ├─▶ LOCK_EXPIRATION_MINUTES = 15 (igual que etl_cli.py, distinto del scheduler=60)            │
 │  ├─▶ check_lock() — NO están unificados:                                                       │
 │  │     • stockmotos/asignaciones_magny → patrón PID-vivo: PID vivo → bloquear SIEMPRE            │
 │  │       (no expiran por edad); lock stale solo si PID muerto.                                  │
-│  │     • gestion_ventas_repuestos (2026-09-15) → replica lib/etl_cli.py: si age > 15 min         │
-│  │       elimina el lock AUNQUE el PID siga vivo; luego verifica el PID.                        │
+│  │     • gestion_ventas_repuestos (2026-09-15) y pendientes_entrega_motos_jt (clon 1:1,          │
+│  │       2026-09-28) → replican lib/etl_cli.py: si age > 15 min eliminan el lock AUNQUE         │
+│  │       el PID siga vivo; luego verifican el PID.                                              │
 │  ├─▶ Orquestan pipelines específicos (stockmotos, asignaciones magny, gestión ventas repuestos) │
 │  │     sin pasar por main.py                                                                    │
 │                                                                                                   │
@@ -1040,6 +1075,26 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │     backup_sap_ouqr/, NO versionar). RUTA6 == MAGNY (jerga del negocio). DocEntry 166840      │
 │  │     (Benelli/GOMA PALANCA CAMBIOS) solo existe en LESA (15 líneas, todas LESA).               │
 │  └─▶ Lock propio: .locks/etl_gestion_ventas_repuestos.lock (no interfiere con otros pipelines)   │
+│                                                                                                   │
+│  ESPECÍFICO pendientes_entrega_motos_jt (runner export-only JSON; clon 1:1 de                     │
+│  gestion_ventas_repuestos_runner.py; creado 2026-09-28):                                          │
+│  ├─▶ config.json SOLO con query / drive_folder_id / file_name (patrón                             │
+│  │     gestion_ventas_repuestos / asignaciones_magny, SIN single_run/companydb_tag):              │
+│  │     query = "PENDIENTES DE ENTREGA MOTOS_JT", drive_folder_id =                                │
+│  │     1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk (carpeta "Asignaciones", MISMO folder que los otros     │
+│  │     dos), file_name = PENDIENTES_DE_ENTREGA_MOTOS_JT.                                          │
+│  ├─▶ Lock propio: .locks/etl_pendientes_entrega_motos_jt.lock + LOCK_EXPIRATION_MINUTES = 15      │
+│  │     (replica lib/etl_cli.py: expira por edad age > 15 min → unlink, como gestion_ventas_      │
+│  │     repuestos; ver Sección 4).                                                                 │
+│  ├─▶ Lo mismo que gestion_ventas_repuestos: EMPRESAS LESA/RUTA6/MELL/MMSA chunk 5000,             │
+│  │     CompanyDB = empresa real (loop multi-empresa), transform_global, union dedup de columnas,  │
+│  │     upload_json_to_drive(). NO crea tablas PG, NO usa transformer local.                       │
+│  ├─▶ VERIFICACIÓN (2026-09-28): query "PENDIENTES DE ENTREGA MOTOS_JT" existe SOLO en LESA y      │
+│  │     RUTA6 (2/4, igual que "PENDIENTES DE ENTREGA" de contables; ver Sección 8) → MELL/MMSA     │
+│  │     [SKIP]. Corrida manual: 848 filas (LESA 591 + RUTA6 257), duración 6.5s.                   │
+│  └─▶ JSON en Drive (archivo EXISTENTE, id 1JIUG9n2LQOPR3SkORM1kE7fOgl66dOSu): creado MANUALMente  │
+│        por el usuario en la carpeta (la SA NO puede CREAR archivos nuevos, solo actualizar       │
+│        existentes — mismo MY DRIVE que gestion_ventas_repuestos).                                 │
 │                                                                                                   │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -1147,8 +1202,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗    │
-│  ║ LOCK_EXPIRATION_MINUTES (NOTA 2026-08-03): scheduler.py=60; etl_cli.py y los 3 runners=15. ║   │
-│  ║ (runner gestion_ventas_repuestos agregado 2026-09-10, lock propio .locks/etl_gestion_ventas_repuestos.lock)║   │
+│  ║ LOCK_EXPIRATION_MINUTES (NOTA 2026-08-03): scheduler.py=60; etl_cli.py y los 4 runners=15. ║   │
+│  ║ (runners export-only JSON con lock propio: gestion_ventas_repuestos 2026-09-10               ║   │
+│  ║ .locks/etl_gestion_ventas_repuestos.lock, pendientes_entrega_motos_jt 2026-09-28             ║   │
+│  ║ .locks/etl_pendientes_entrega_motos_jt.lock)                                                 ║   │
 │  ║ La constante solo se usa como dato informativo: la expiración por EDAD ya NO decide;        ║   │
 │  ║ el bloqueo depende SOLO de si el PID está vivo.                                            ║   │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝    │
@@ -1172,10 +1229,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    'cifs':             .locks/etl_cifs.lock,                                          │    │
 │  │  }                                                                                           │    │
 │  │  Formato: "{PID}|{timestamp ISO}"                                                           │    │
-│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE, solo se elimina si el PID está muerto (scheduler.py y runners stockmotos/asignaciones_magny). OJO: etl_cli.py y gestion_ventas_repuestos_runner.py (2026-09-15) SÍ expiran por edad: age > LOCK_EXPIRATION (15 min) → unlink aunque el PID siga vivo; luego se verifica el PID.                                                                     │    │
+│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE, solo se elimina si el PID está muerto (scheduler.py y runners stockmotos/asignaciones_magny). OJO: etl_cli.py, gestion_ventas_repuestos_runner.py (2026-09-15) y pendientes_entrega_motos_jt_runner.py (2026-09-28, clon 1:1) SÍ expiran por edad: age > LOCK_EXPIRATION (15 min) → unlink aunque el PID siga vivo; luego se verifica el PID.                                                                     │    │
 │  │  Propósito: Evita que el mismo pipeline se ejecute en paralelo                             │    │
 │  │  (ej: dos procesos "sap" al mismo tiempo)                                                   │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  ⚠ (2026-09-30) tablero "maestros" (NUEVO, SAP full 13 queries): NO está en LOCK_MAP             │
+│     (igual que compras/ventas/comex) → su protección corre por el lock genérico del source       │
+│     'sap' / 'sap_incremental' (.locks/etl_sap.lock / etl_sap_incremental.lock).                  │
 │                                                                                                   │
 │  FLUJO DE CHECK_LOCK(lock_file):                                                                │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
@@ -1189,7 +1250,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │          │                                                                                   │    │
 │  │          ├─▶ Calcular elapsed = now - lock_time (en minutos)                                │    │
 │  │          │                                                                                   │    │
-│  │          ├─▶ ¿elapsed > LOCK_EXPIRATION_MINUTES? — en etl_cli.py y gestion_ventas_repuestos (2026-09-15) la edad SÍ decide → unlink                                              │    │
+│  │          ├─▶ ¿elapsed > LOCK_EXPIRATION_MINUTES? — en etl_cli.py, gestion_ventas_repuestos (2026-09-15) y pendientes_entrega_motos_jt (2026-09-28) la edad SÍ decide → unlink                                              │    │
 │  │          │     └─▶ en scheduler.py y runners stockmotos/asignaciones_magny: la edad solo se loguea; bloqueo SOLO por PID                                     │    │
 │  │          │                                                                                   │    │
 │  │          ├─▶ ¿PID sigue vivo? (os.kill(pid, 0))                                              │    │
@@ -1296,11 +1357,31 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │                                              ItemCode, ItemName, WhsCode, U_ANO_MODELO,     │
 │  │   │                                              IntrSerial, PrdDate (TEXT) + CompanyDB)         │
 │  │   ├── compras/config.json + transformer.py      ← 1 query SAP                                │
-│  │   ├── comex/config.json + transformer.py        ← 2 SAP queries (NUEVO 2026-09-01):          │
-│  │   │                                              "Consultas de Oferta de Compras - Comex (OC)"│
-│  │   │                                              → ofertas_compras_comex (inc lookback 2      │
-│  │   │                                              DocDate) + sincro_date; passthrough (ventas) │
-│  │   └── lys/transformer.py                        ← Transformador local L&Y (placeholder)       │
+│  │   ├── comex/config.json + transformer.py        ← 4 SAP queries (NUEVO 2026-09-01,          │
+│  │   │                                              ampliado 2026-09-30 + "Despachos de         │
+│  │   │                                              Importacion"; las de transferencias y       │
+│  │   │                                              solicitudes YA estaban en el config):       │
+│  │   │                                              • "Consultas de Oferta de Compras - Comex  │
+│  │   │                                                (OC)" → ofertas_compras_comex (inc       │
+│  │   │                                                lookback 2 DocDate)                       │
+│  │   │                                              • "Despachos de Importacion" →             │
+│  │   │                                                despachos_de_importacion (inc lookback 2, │
+│  │   │                                                date_column "Fecha Contable")            │
+│  │   │                                              • "Detalle de Transferencias de Stock" →   │
+│  │   │                                                detalle_de_transferencias_de_stock (inc  │
+│  │   │                                                lookback 2 DocDate)                       │
+│  │   │                                              • "Detalle de Solicitudes de Traslado" →   │
+│  │   │                                                detalle_de_solicitudes_de_traslado (inc  │
+│  │   │                                                lookback 2 DocDate)                       │
+│  │   │                                              + sincro_date; passthrough (ventas)        │
+│  │   ├── lys/transformer.py                        ← Transformador local L&Y (placeholder)       │
+│  │   └── maestros/config.json                      ← NUEVO 2026-09-30: 13 queries SAP full load  │
+│  │                                                  (SIN incremental; use_checkpoint=true sin     │
+│  │                                                  lógica) → 13 tablas PG en DB "maestros":      │
+│  │                                                  color, condicion_de_articulo, familia,        │
+│  │                                                  grupos_de_articulos, marca, modelo,           │
+│  │                                                  pais_de_origen, rodado, rubro, subfamilia,    │
+│  │                                                  subrubros, talle, unidad_de_negocios          │
 │  │                                                                                                │
 │  ├── conf/                                          ← Credenciales y variables de entorno        │
 │  │   ├── sap.env                                   ← SAP HANA (address, port, user, password)    │
@@ -1353,6 +1434,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_series.log, cron_repuestos.log, cron_compras.log, cron_bicicletas.log, cron_lys.log,          │
 │  ├── cron_tiers.log, cron_vinnes.log, cron_siomaavs.log, cron_finanzas.log, cron_javi.log (4 marcas)   │
 │  ├── cron_comex.log                               ← Log de comex_inc (SAP incremental, 2026-09-01)     │
+│  ├── cron_maestros.log                            ← Log de maestros (SAP full 13 queries, 2026-09-30)  │
 │  │                                                                                                │
 │  │  ⚠ ROTACIÓN DE LOGS (2026-09-21):                                                              │
 │  │  - Auditoría: /etc/logrotate.d/etl (el que realmente rota) tenía SOLO 3 bloques (cron_sap,     │
@@ -1362,6 +1444,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  - 6 logs NO estaban registrados y se AGREGARON: cron_siomaa.log, cron_asignaciones_magny.log, │
 │  │    cron_gestion_ventas_repuestos.log, cron_transportes_sqlserver.log, cron_transportes_sqlite. │
 │  │    log, cron_contables_depc.log. Cobertura final: 34/34 cron_*.log + 3 globs monitor.          │
+│  │    ⚠ (2026-09-30) cron_maestros.log NUEVO (35º cron_*.log): falta agregar su bloque a          │
+│  │    logrotate.conf (pendiente; mismo patrón que comex en su momento).                           │
 │  │  - Fix bug: create EXPLÍCITO `create 0664 aplicaciones aplicaciones` (el global sin args no    │
 │  │    regeneraba los activos tras rotar → quedaban solo .gz). Se recrearon los 34 activos y se    │
 │  │    truncaron a los últimos 7 días (mismo inodo, sin romper watchers/scheduler).                 │
@@ -1407,10 +1491,13 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │   ├── sap.py                                ← Watcher SAP                                 │
 │  │   │   ├── sheets.py                             ← Watcher Sheets                              │
 │  │   │   ├── finanzas.py                           ← Watcher Finanzas                            │
-│  │   │   └── comex.py                              ← ComexWatcher (hereda _NuevoSapBase, FUENTE   │
-│  │   │                                               "comex", label "COMEX"; 2026-09-01)          │
-│  │   │   ⚠ __init__.py → WATCHERS registra 31 watchers; start_watchers.bat arranca 31 (30→31     │
-│  │   │     con comex: `start_watcher comex /srv/etl/cron_comex.log`)                              │
+│  │   │   ├── comex.py                              ← ComexWatcher (hereda _NuevoSapBase, FUENTE   │
+│  │   │   │                                            "comex", label "COMEX"; 2026-09-01)          │
+│  │   │   └── maestros.py                           ← MaestrosWatcher (hereda _NuevoSapBase,       │
+│  │   │                                                FUENTE "maestros", label "MAESTROS";        │
+│  │   │                                                2026-09-30 → cron_maestros.log)             │
+│  │   │   ⚠ __init__.py → WATCHERS registra 32 watchers; start_watchers.bat arranca 32 (31→32     │
+│  │   │     con maestros: `start_watcher maestros /srv/etl/cron_maestros.log`)                     │
 │  │   └── backend/                                   ← Backend FastAPI + WebSocket                 │
 │  │       ├── main.py                               ← FastAPI (puerto 8002 desde 2026-09-18; webhooks, WS) │
 │  │       └── watchers/                             ← Watchers backend (segunda implementación)   │
@@ -1501,7 +1588,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐   │
 │  │                         BASES DE DATOS POSTGRESQL                                          │   │
 │  │                                                                                             │   │
-│  │  20+ bases de datos, una por tablero (2026-09-01: + comex):                                │   │
+│  │  21+ bases de datos, una por tablero (2026-09-01: + comex; 2026-09-30: + maestros con       │   │
+│  │  13 tablas de datos maestros SAP; comex con 4 queries SAP —                                │   │
+│  │  ofertas/despachos/transferencias/solicitudes):                                             │   │
 │  │  ┌────────────┬────────────┬────────────┬────────────┬────────────┬────────────┐           │   │
 │  │  │  ventas    │  finanzas  │ contables  │ transportes│ crediticios│ vendedores │           │   │
 │  │  ├────────────┼────────────┼────────────┼────────────┼────────────┼────────────┤           │   │
@@ -1511,6 +1600,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  └────────────┴────────────┴────────────┴────────────┴────────────┴────────────┤           │   │
 │  │                                                                  │  compras   │           │   │
 │  │                                                                  │  comex     │           │   │
+│  │                                                                  │  maestros  │           │   │
 │  │                                                                  └────────────┘           │   │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘   │
 │                              │                                                                   │
@@ -1684,11 +1774,22 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
     │  │                   empresas, sin break. Sheet y JSON propios de REPUESTOS en la papelera de  │
     │  │                   Drive (trashed=true, 2026-09-10); verificado main.py gestioncompras solo │
     │  │                   procesa las 2 queries DATOS_METABASE (7.894 + 66 filas).                 │
-    │  └─▶ get_query_from_manager(): ¿En OUQR? → ¿En OWTR?                                            │
-│  ⚠ (2026-09-01, tablero comex) Las empresas SIN la query en SAP se saltan SILENCIOSAMENTE:     │
-│     "Consultas de Oferta de Compras - Comex (OC)" (con acento en "Oferta") existe en            │
-│     LESA/MMSA/RUTA6 pero NO en MELL → ofertas_compras_comex quedó sin filas MELL (RUTA6 también │
-│     0 filas). Es comportamiento genérico de etl_sap.py (no log de error por query ausente).     │
+    │  └─▶ get_query_from_manager(): ¿En OUQR? (match exacto → fallback UPPER("QName")=UPPER(?)  │
+    │          2026-09-30) → ¿En OWTR? (ídem con fallback case-insensitive)                        │
+│  ⚠ (2026-09-01, tablero comex) Las empresas SIN la query en SAP se saltan SILENCIOSAMENTE     │
+│     (comportamiento genérico de etl_sap.py): "Consultas de Oferta de Compras - Comex (OC)"    │
+│     existe en LESA/MMSA/RUTA6 pero NO en MELL → ofertas_compras_comex sin filas MELL.         │
+│  ⚠ (2026-09-30, comex ampliado a 4 queries SAP) "Despachos de Importacion" figura como        │
+│     "Despachos de importacion" (minúscula) en RUTA6 → el fallback case-insensitive de         │
+│     sap_conn.py resolvió RUTA6 → despachos_de_importacion con las 4 empresas (14.094 filas:   │
+│     LESA 10.396, MMSA 1.441, RUTA6 1.435, MELL 822; rango Fecha Contable 2021-06-02 a         │
+│     2026-09-29).                                                                               │
+│  ⚠ (2026-09-30, NUEVO tablero "maestros" — datos maestros SAP→PG): 13 queries full load      │
+│     (SIN incremental; use_checkpoint=true sin lógica — ver DEUDAS TÉCNICAS) → 13 tablas en    │
+│     DB "maestros". Cobertura por empresa (verificado contra OUQR): la mayoría en              │
+│     LESA/MMSA/RUTA6; "Condición de Artículo" SOLO MMSA+RUTA6; "Marca" SOLO LESA+RUTA6;         │
+│     "Unidad de Negocios" LESA/MMSA/RUTA6 (LESA matchea vía el fallback case-insensitive       │
+│     de OUQR); MELL no tiene NINGUNA de estas queries → [SKIP] MELL total.                     │
 │  └─▶ expected_tables (FIX 2026-08-03): incluye queries + siomaa + sqlite + sqlserver + depc +   │
 │        cifs + google_sheets → sync_database_tables (DROP CASCADE) ya NO borra tablas de otras    │
 │        fuentes en tableros con queries SAP (contables había perdido stock_actual por esta causa).│
@@ -1795,6 +1896,22 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                      existentes (como Asignaciones.json). Por eso Reporte_Gestion_Ventas_         │
 │                      REPUESTOS_v1.json (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) fue creado MANUAL    │
 │                      por el usuario en esa carpeta y el runner lo actualiza OK.                   │
+│  scripts/pendientes_entrega_motos_jt_runner.py (2026-09-28; clon 1:1 de                           │
+│  gestion_ventas_repuestos_runner.py):                                                             │
+│  ├─▶ get_query_from_manager(empresa, query): ¿None? → log "[SKIP] {empresa}: query no             │
+│  │                   encontrada" → continue. Verificado (2026-09-28): la query                    │
+│  │                   "PENDIENTES DE ENTREGA MOTOS_JT" existe SOLO en LESA y RUTA6 (2/4,            │
+│  │                   igual que "PENDIENTES DE ENTREGA" de contables) → MELL/MMSA se saltan.       │
+│  ├─▶ Loop multi-empresa (patrón gestion_ventas_repuestos, IDÉNTICO): EMPRESAS LESA/RUTA6/         │
+│  │                   MELL/MMSA chunk 5000; CompanyDB = empresa real; transform_global;            │
+│  │                   union dedup de columnas; upload_json_to_drive(). NO crea tablas PG,          │
+│  │                   NO usa transformer local. LOCK_EXPIRATION_MINUTES = 15 con expiración        │
+│  │                   por edad (replica lib/etl_cli.py; ver Sección 4).                            │
+│  ├─▶ CORRIDA MANUAL 2026-09-28: 848 filas (LESA 591 + RUTA6 257), [SKIP] MELL/MMSA,               │
+│  │                   duración 6.5s. JSON actualizado en Drive (archivo EXISTENTE, id              │
+│  │                   1JIUG9n2LQOPR3SkORM1kE7fOgl66dOSu, creado manualmente por el usuario en el   │
+│  │                   MY DRIVE — la SA no puede crear archivos nuevos, solo actualizarlos).        │
+│  └─▶ No se valida (main_validador.py excluye tableros export-only tipo runner).                   │
 │                                                                                                   │
 │  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗   │
 │  ║  DEUDAS TÉCNICAS (2026-08-03): use_checkpoint NO implementado (flag en config, sin lógica);  ║   │
@@ -1904,8 +2021,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              numéricos como texto '$1.234,56'/'1,234.56'); mantiene skip de        │
 │                              sincro_date, queries solo-exportación (querygsheet_sap/queryexcel_sap)│
 │                              tableros solo Drive (asignaciones_magny, stockmotos,              │
-│                              gestion_ventas_repuestos) y siomaa_queries                        │
-│                              derivadas (source_table/source_db). Correcciones: SAP DocDate >=      │
+│                              gestion_ventas_repuestos, pendientes_entrega_motos_jt) y          │
+│                              siomaa_queries derivadas (source_table/source_db). Correcciones: SAP DocDate >=      │
 │                              2021-06-01 simétrico con PG (antes asimetría); DEPC row-count: full = │
 │                              DIF real, fallback 30d = informativo (antes invertido); Sheets        │
 │                              clean_name(preserve_case=True) igual que el pipeline (2026-08-14).    │
@@ -1916,7 +2033,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              fetch_siomaa_df() usa requests.get(url, params=...) y redacta        │
 │                              password en errores (str(e).replace(pwd,'***')) → sin leak de        │
 │                              secrets a logs (hallazgo code-guardian, Regla 5).                     │
-│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 36 pipelines (2026-09-10: + gestion_ventas_repuestos)          │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 38 pipelines (2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          │
 │                                                                                                   │
 │  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 14 fuentes incl. biciscargapedidos+cifs), check_lock PID-vivo, filtro de fuentes incluye sqlite            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
@@ -1928,7 +2045,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/etl_pg.py             ← Carga PostgreSQL: COPY FROM STDIN + sync_database_tables() (DROP TABLE y DROP TYPE de obsoletos)          │
 │  lib/pg_conn.py            ← Conexión PostgreSQL: create_engine() desde variables de entorno     │
 │                                                                                                   │
-│  lib/sap_conn.py           ← Conexión SAP HANA + Query Manager (OUQR/OWTR) + fetch por chunks   │
+│  lib/sap_conn.py           ← Conexión SAP HANA + Query Manager (OUQR/OWTR) + fetch por chunks;  │
+│                              get_query_from_manager con FALLBACK case-insensitive               │
+│                              UPPER("QName") = UPPER(?) en OUQR y OWTR cuando no hay match        │
+│                              exacto (2026-09-30: "Despachos de importacion" en RUTA6)           │
 │  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
 │  (2026-09-10 REVERTIDO) single_run/companydb_tag eliminados: etiqueta = empresa del loop      │
 │  (código original, sin break; verificado grep 0 referencias en lib/ y tableros/)              │
@@ -2010,6 +2130,17 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    77.809 / RUTA6 6.312 / MMSA 58.515; antes 2026-09-10: 233.292 = 77.764 × 3 por el esquema     │
 │    "LESA" hardcodeado en las copias OUQR → fix aplicado en SAP, ver Secciones 3.8 y 8).          │
 │    No se valida (main_validador.py excluye tableros export-only tipo runner, líneas 716-717).    │
+│  ⚠ tableros/pendientes_entrega_motos_jt/config.json (2026-09-28): tablero runner export-only    │
+│    JSON, clon 1:1 del patrón gestion_ventas_repuestos/asignaciones_magny: claves SOLO query =    │
+│    "PENDIENTES DE ENTREGA MOTOS_JT", drive_folder_id = 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk        │
+│    (carpeta "Asignaciones", MISMO folder que gestion_ventas_repuestos y asignaciones_magny),    │
+│    file_name = PENDIENTES_DE_ENTREGA_MOTOS_JT. SIN single_run/companydb_tag (patrón runner       │
+│    multi-empresa con CompanyDB real). NO crea tablas PG, NO usa transformer local. La carpeta    │
+│    destino es el MY DRIVE de javier.truck@laemilia.com.ar (la SA no puede CREAR, solo actualizar)│
+│    → el JSON (id 1JIUG9n2LQOPR3SkORM1kE7fOgl66dOSu) fue creado MANUALMENTE por el usuario y el   │
+│    runner lo actualiza (verificado 2026-09-28: 848 filas = LESA 591 + RUTA6 257; [SKIP]          │
+│    MELL/MMSA porque la query existe 2/4, ver Sección 8). No se valida (excluido por              │
+│    main_validador.py, igual que los otros runners export-only).                                  │
 │  ⚠ contables: "Trazabilidad Entregas / FC - Motos" (TrazabilidadEntregasFCMotos) incremental     │
 │    lookback 1, date_column "Fecha Entrega" (corregido 2026-08-13; la query filtra por            │
 │    T4."TaxDate" = "Fecha Entrega"; ver Sección 7) — query solo en LESA y RUTA6                   │
@@ -2079,6 +2210,26 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    en "Oferta"), existe solo en LESA/MMSA/RUTA6 (NO en MELL). main.py sap (sap_full cada 8h) ya  │
 │    incluye comex en su full, como todos los tableros SAP. LOCK_MAP de etl_cli.py NO lo incluye   │
 │    (igual que compras/ventas) → corre protegido por el lock 'sap'/'sap_incremental' del source.  │
+│  ⚠ comex (2026-09-30, AMPLIADO a 4 queries SAP, verificado): + "Despachos de Importacion" →      │
+│    despachos_de_importacion (inc lookback 2, date_column "Fecha Contable"); "Detalle de          │
+│    Transferencias de Stock" → detalle_de_transferencias_de_stock y "Detalle de Solicitudes de    │
+│    Traslado" → detalle_de_solicitudes_de_traslado (ambas inc lookback 2 DocDate) YA estaban en   │
+│    el config (no agregadas en esta tarea; el diagrama refleja el estado real). Counts            │
+│    2026-09-30: ofertas_compras_comex 28.004; despachos_de_importacion 14.094 (LESA 10.396 +      │
+│    MMSA 1.441 + RUTA6 1.435 + MELL 822 — las 4 empresas; el fallback case-insensitive de         │
+│    sap_conn.py resolvió RUTA6, cuyo QName figura "Despachos de importacion" en minúscula);       │
+│    detalle_de_transferencias_de_stock 628.527; detalle_de_solicitudes_de_traslado 172.615.      │
+│    Rango Fecha Contable despachos 2021-06-02 a 2026-09-29. Test incremental OK: DEDUP 12 filas + │
+│    reinsert 12 sin duplicados (total intacto). Validador: 19 columnas, 0 diffs, 4 tablas OK.     │
+│  ⚠ maestros (2026-09-30, NUEVO tablero SAP→PG — DATOS MAESTROS): config.json con 13 queries     │
+│    full load (SIN incremental; use_checkpoint=true — flag sin lógica) → 13 tablas en DB         │
+│    "maestros" (owner tableros): color, condicion_de_articulo, familia, grupos_de_articulos,     │
+│    marca, modelo, pais_de_origen, rodado, rubro, subfamilia, subrubros, talle,                   │
+│    unidad_de_negocios. Corrida manual main.py maestros sap exitosa (13 tablas pobladas).        │
+│    Cobertura por empresa (verificado contra OUQR): la mayoría LESA/MMSA/RUTA6; "Condición de    │
+│    Artículo" SOLO MMSA+RUTA6; "Marca" SOLO LESA+RUTA6; "Unidad de Negocios" LESA/MMSA/RUTA6      │
+│    (LESA matchea vía OUQR case-insensitive); MELL sin ninguna → [SKIP]. Scheduler: "maestros"   │
+│    (3600s/prio3, main.py maestros sap → cron_maestros.log) entre compras_inc y comex_inc.       │
 │  ⚠ siomaavs (2026-09-16): exportación filtrada MARCA "TVS" vía drive_exports (Excel) +           │
 │    gsheet_exports (Google Sheet "Patentamientos_Enriquecidos_TVS" pestaña "Datos", ID            │
 │    1IipdiJ7OgMwCR863LO2EipfszyqoHbSLaaQvxO02zFk) en carpeta 1HYGT5mzRSRSwycx987kXyOOaenF9BUcd.   │
@@ -2119,12 +2270,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  monitor/watchers/*.py             ← Watchers específicos (SAP, Sheets, Finanzas, etc.); apuntan al webhook http://localhost:8002/webhook/etl-status (default start_watchers.bat; antes :8001)         │
 │  monitor/watchers/javi.py          ← JaviWatcher (FUENTE javi, 2026-09-18): trackea _current_brand por marca; UN solo POST por evento con fuente "javi_<marca>" + campo 'marca'; resetea _current_brand en SYNC_INICIO/SYNC_FIN (fix: antes hacía DOBLE POST → tablero_run gemelo 'processing' huérfano)          │
 │  monitor/backend/watchers/*.py     ← Segunda implementación de watchers (backend)               │
-│  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15); WEBHOOK_URL default :8002     │
+│  monitor/watchers/maestros.py      ← MaestrosWatcher (FUENTE "maestros", hereda _NuevoSapBase,   │
+│                                       label "MAESTROS", 2026-09-30); parsea cron_maestros.log   │
+│  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15); WEBHOOK_URL default :8002; 32 watchers (31→32 con maestros, 2026-09-30)     │
 │                                                                                                   │
-│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock PID-vivo (PID vivo → bloquear SIEMPRE); gestion_ventas_repuestos_runner.py (CIERRE 2026-09-15): multi-empresa IDÉNTICO a asignaciones_magny (CompanyDB=empresa real) PERO conserva el fix de expiración por antigüedad age > 15 min (replica lib/etl_cli.py; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice "sin expiración por edad" quedó DESACTUALIZADO — ver Sección 4)   │
+│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock PID-vivo (PID vivo → bloquear SIEMPRE); gestion_ventas_repuestos_runner.py (CIERRE 2026-09-15): multi-empresa IDÉNTICO a asignaciones_magny (CompanyDB=empresa real) PERO conserva el fix de expiración por antigüedad age > 15 min (replica lib/etl_cli.py; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice "sin expiración por edad" quedó DESACTUALIZADO — ver Sección 4); pendientes_entrega_motos_jt_runner.py (2026-09-28): clon 1:1 de gestion_ventas_repuestos_runner.py (CompanyDB real, LOCK_EXPIRATION_MINUTES=15, expiración por edad, lock propio .locks/etl_pendientes_entrega_motos_jt.lock)       │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
-│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 36 (2026-09-10: + gestion_ventas_repuestos)          ║ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 38 (2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
 │  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
 │                                                                                                   │
@@ -2188,10 +2341,12 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
-│  │  WATCHERS (2026-09-01): monitor/watchers/__init__.py registra 31 watchers en WATCHERS;      │    │
+│  │  WATCHERS (2026-09-30): monitor/watchers/__init__.py registra 32 watchers en WATCHERS;      │    │
 │  │  comex.py → WATCHERS["comex"] (ComexWatcher, hereda de _NuevoSapBase, FUENTE "comex",        │    │
-│  │  label "COMEX"); monitor/start_watchers.bat arranca 31 watchers (conteo 30→31 al agregar     │    │
-│  │  comex: `start_watcher comex /srv/etl/cron_comex.log`).                                      │    │
+│  │  label "COMEX"); maestros.py → WATCHERS["maestros"] (MaestrosWatcher, hereda de               │    │
+│  │  _NuevoSapBase, FUENTE "maestros", label "MAESTROS", 2026-09-30 → cron_maestros.log);        │    │
+│  │  monitor/start_watchers.bat arranca 32 watchers (conteo 31→32 al agregar maestros:            │    │
+│  │  `start_watcher maestros /srv/etl/cron_maestros.log`).                                       │    │
 │  │  javi.py (2026-09-18): JaviWatcher (FUENTE javi) trackea _current_brand por marca; eventos   │    │
 │  │  emiten fuente "javi_<marca>" + campo "marca"; en SYNC_INICIO/SYNC_FIN resetea               │    │
 │  │  _current_brand = None; UN solo POST por evento (fix doble POST).                            │    │
