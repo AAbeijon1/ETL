@@ -9,7 +9,7 @@ from lib.etl_shared import EMPRESAS, clean_name, _format_elapsed, load_local_tra
 from lib.etl_pg import psql_insert_copy, sync_database_tables
 from lib.sap_conn import get_query_from_manager, execute_query_to_df_chunks, get_all_columns, get_incremental_dates
 from lib.transformer import transform_global
-from lib.etl_drive_export import upload_to_drive, upload_json_to_drive
+from lib.etl_drive_export import upload_to_drive, upload_csv_to_drive, upload_json_to_drive
 from lib.gsheet_write import upload_dataframe_to_gsheet
 from lib.gsheet_conn import discover_all_hojas_from_spreadsheet
 from lib.etl_logger import (
@@ -228,6 +228,9 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
             if incremental_mode and isinstance(q, dict) and "incremental" not in q:
                 log_query_skip(query_name, "no tiene configuraci\u00f3n incremental")
                 continue
+            if incremental_mode and query_filter is None and isinstance(q, dict) and isinstance(q.get("incremental"), dict) and q["incremental"].get("run_separate"):
+                log_query_skip(query_name, "programada por separado (run_separate)")
+                continue
 
             all_cols = {"CompanyDB"}
             for empresa in EMPRESAS:
@@ -259,6 +262,7 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
 
             has_data = False
             empresa_rows = {}
+            csv_frames = []
             try:
                 inc_start_date = None
                 inc_end_date = None
@@ -297,6 +301,8 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                                     df_chunk = local_transform(df_chunk)
                                 df_chunk = df_chunk.loc[:, ~df_chunk.columns.duplicated()]
                                 df_chunk = df_chunk.reindex(columns=list(all_cols))
+                                if config.get('csv_drive_folder'):
+                                    csv_frames.append(df_chunk.copy())
                                 df_chunk.to_sql(table_name, con=connection, if_exists='append', index=False,
                                                 method=psql_insert_copy, chunksize=5000)
                                 empresa_total += len(df_chunk)
@@ -325,6 +331,23 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
             else:
                 elapsed = time.time() - query_start
                 log_query_ok(query_name, 0, _format_elapsed(elapsed))
+
+            csv_drive = config.get('csv_drive_folder')
+            if csv_drive and csv_frames:
+                try:
+                    csv_cols = list(all_cols)
+                    for i, cf in enumerate(csv_frames):
+                        cf.columns = cf.columns.str.upper()
+                        csv_frames[i] = cf.loc[:, ~cf.columns.duplicated()]
+                    for i, cf in enumerate(csv_frames):
+                        csv_frames[i] = cf.reindex(columns=csv_cols)
+                    csv_df = pd.concat(csv_frames, ignore_index=True)
+                    csv_name = q.get('csv_file_name', table_name) if isinstance(q, dict) else table_name
+                    if upload_csv_to_drive(csv_df, csv_drive, csv_name):
+                        log_export_ok("CSV", csv_name, len(csv_df))
+                    del csv_df
+                except Exception as e:
+                    log_info(f"[CSV EXPORT] Error exportando {table_name}: {e}")
 
             time.sleep(1.5)
 

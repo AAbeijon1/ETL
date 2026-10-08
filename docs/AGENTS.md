@@ -177,6 +177,7 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 | Pipeline | Intervalo | Prioridad | Ventana | Log |
 |----------|-----------|-----------|---------|-----|
 | contables_inc | 300s (5 min) | 1 | 24/7 | `cron_inc.log` |
+| contables_gastosfijos | 3600s (1 hora) | 3 | 24/7 | `cron_contables_gastosfijos.log` |
 | sheets | 1800s (30 min) | 2 | 24/7 | `cron_sheets.log` |
 | crediticios | 3600s (1 hora) | 3 | 24/7 | `cron_crediticios.log` |
 | transporteplanta | 3600s (1 hora) | 3 | 24/7 | `cron_transporteplanta.log` |
@@ -253,6 +254,8 @@ Los triggers `_trigger_siomaavs_update()` / `_trigger_tiers_update()` **YA NO EX
 ### Casos Especiales:
 - Queries sin `incremental` se saltan en modo incremental
 - `PENDIENTES DE ENTREGA` no tiene parámetros SAP [%0]/[%1] → solo full load
+- Queries con `incremental.run_separate: true` (2026-10-08, primer uso en el repo: Gastos Fijos de contables) se saltan en el barrido incremental SIN filtro de query (log "programada por separado (run_separate)") y corren por su propio job horario (`contables_gastosfijos`, cada 1h)
+- En modo incremental se puede filtrar por query: `python main.py <tablero> <fuente> incremental "<filtro query>"` (args[3], 2026-10-08) — con filtro seteado NO se aplica el skip por run_separate
 - Lock file: `/srv/etl/.locks/cron_inc.lock` con expiración 15 min
 
 ## 13. Git / Gitea — Configuración y Push (para que «no falle» cada commit)

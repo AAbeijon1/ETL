@@ -33,6 +33,7 @@ LOCK_MAP = {
     'biciscargapedidos': LOCK_DIR / "etl_biciscargapedidos.lock",
     'cifs': LOCK_DIR / "etl_cifs.lock",
     'transportes': LOCK_DIR / "etl_transportes.lock",
+    'auditoria': LOCK_DIR / "etl_auditoria.lock",
 }
 
 
@@ -107,6 +108,9 @@ def run(args=None):
 
     tableros = []
     query_filter = None
+    if incremental_mode and len(args) >= 4:
+        query_filter = args[3].lower().strip('"\'')
+        print(f">>> Filtro de query incremental: '{query_filter}'\n")
 
     if args:
         if filter_arg in ['sap', 'sheets', 'siomaa', 'depc', 'sqlserver', 'sqlite', 'cifs', 'sap_incremental']:

@@ -16,7 +16,7 @@ Extrae datos de SAP HANA desde el Query Manager (tabla `OUQR`) para múltiples e
 - **Reemplazo de Parámetros:** Sustituye placeholders SAP:
   - `[%0]` → Fecha inicio (default: 20210601)
   - `[%1]` → Fecha fin (default: hoy)
-  - `[%2]`, `[%3]` → Rango de cuentas (default: 100000-999999)
+  - `[%2]`, `[%3]` → Rango de cuentas (default: 1-999999; fix 2026-10-06: el inferior era "100000" y excluía cuentas punteadas tipo 1.1.01.x porque lexicográficamente `'1.1...' < '100000'`)
 - **Transformación Global:** Aplica `transform_global()` que:
   - Agrega columna `CompanyDB` con nombre de empresa
   - Normaliza columnas de fecha a formato `YYYY-MM-DD`

@@ -31,6 +31,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  │  $ python main.py ventas                    → Tablero específico "ventas"             │  │    │
 │  │  │  $ python main.py contables sap             → Tablero, solo fuente SAP               │  │    │
 │  │  │  $ python main.py contables sap incremental → Tablero, modo incremental              │  │    │
+│  │  │  $ python main.py contables sap incremental "Gastos Fijos" → Incr.+filtro query      │  │    │
 │  │  │  $ python main.py ventas "DocDate"          → Tablero, filtro por nombre de query    │  │    │
 │  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
 │  │  Archivo: /srv/etl/main.py → lib/etl_cli.py::run()                                        │    │
@@ -104,45 +105,47 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │           ├─▶ SÍ → carga timestamps de última ejecución por pipeline                        │
 │    │           └─▶ NO → inicializa todo a 0.0                                                    │
 │    │                                                                                             │
-│    ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 38 pipelines — ver NOTA al final del bloque):                                             │
+│    ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 40 pipelines — ver NOTA al final del bloque):                                             │
 │    │     ├── 1.  contables_inc       (300s,   prio=1, ventana=24/7)                             │
 │    │     ├── 2.  sheets              (1800s,  prio=2, ventana=24/7)                             │
 │    │     ├── 3.  contables_siomaa    (600s,   prio=2, ventana=24/7)                             │
-│    │     ├── 4.  stockmotos          (600s,   prio=2, ventana=24/7)                             │
-│    │     ├── 5.  asignaciones_magny  (600s,   prio=2, ventana=24/7)                             │
-│    │     ├── 6.  crediticios         (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 7.  ventas_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 8.  transportes_inc     (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 9.  transportes_sqlserver (3600s, prio=3, ventana=24/7)                    │    │
-│    │     ├── 10. transportes_sqlite    (3600s, prio=3, ventana=24/7)                    │    │
-│    │     ├── 11. calidad_inc         (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 12. vendedores_inc      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 13. unificacion_inc     (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 14. series_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 15. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 16. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 17. maestros            (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 18. comex_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 19. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
-│    │     ├── 20. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
-│    │     ├── 21. carros              (14400s, prio=3, ventana=24/7)                             │
-│    │     ├── 22. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 23. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 24. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 25. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
-│    │     ├── 26. bicicletas_inc      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 27. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 28. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 29. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 30. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 31. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
-│    │     ├── 32. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 33. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 34. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 35. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
-│    │     ├── 36. contables_depc      (14400s, prio=3, ventana=24/7)                             │
-│    │     ├── 37. gestion_ventas_repuestos (3600s,  prio=3, ventana=24/7)                        │
-│    │     └── 38. pendientes_entrega_motos_jt (3600s, prio=3, ventana=24/7)                      │
+│    │     ├── 4.  contables_gastosfijos (3600s, prio=3, ventana=24/7) ▲ 2026-10-08: SAP incremental "Gastos Fijos" (run_separate) → cron_contables_gastosfijos.log   │
+│    │     ├── 5.  stockmotos          (600s,   prio=2, ventana=24/7)                             │
+│    │     ├── 6.  asignaciones_magny  (600s,   prio=2, ventana=24/7)                             │
+│    │     ├── 7.  crediticios         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 8.  ventas_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 9.  transportes_inc     (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 10. transportes_sqlserver (3600s, prio=3, ventana=24/7)                    │    │
+│    │     ├── 11. transportes_sqlite    (3600s, prio=3, ventana=24/7)                    │    │
+│    │     ├── 12. calidad_inc         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 13. vendedores_inc      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 14. unificacion_inc     (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 15. series_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 16. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 17. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 18. maestros            (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 19. comex_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 20. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
+│    │     ├── 21. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
+│    │     ├── 22. siomaa_full         (604800s, prio=4, ventana=00:00-06:00, timeout=7200)  ▲ 2026-10-01: runner semanal de full reload de la cadena Siomaa → cron_siomaa_full.log   │
+│    │     ├── 23. carros              (14400s, prio=3, ventana=24/7)                             │
+│    │     ├── 24. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 25. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 26. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 27. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
+│    │     ├── 28. bicicletas_inc      (86400s, prio=3, ventana=24/7) ▲ 2026-10-01: pasó de 3600s a 86400s (1/día)   │
+│    │     ├── 29. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 30. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 31. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 32. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 33. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
+│    │     ├── 34. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 35. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 36. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 37. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
+│    │     ├── 38. contables_depc      (14400s, prio=3, ventana=24/7)                             │
+│    │     ├── 39. gestion_ventas_repuestos (3600s,  prio=3, ventana=24/7)                        │
+│    │     └── 40. pendientes_entrega_motos_jt (3600s, prio=3, ventana=24/7)                      │
 │    │                                                                                             │
 │    │     ├─▶ ¿last == 0.0 O (now - last) >= intervalo?                                          │
 │    │     │     └─▶ SÍ → pipeline "due" (pendiente de ejecución)                                 │
@@ -171,6 +174,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │  │ contables_inc       → python main.py contables sap incremental  → cron_inc.log│   │
 │    │     │  │ sheets              → python main.py sheets                     → cron_sheets.log│   │
 │    │     │  │ contables_siomaa    → python main.py contables siomaa           → cron_siomaa.log│   │
+│    │     │  │ contables_gastosfijos → python main.py contables sap incremental "Gastos Fijos" → cron_contables_gastosfijos.log│   │
 │    │     │  │ stockmotos          → python scripts/stockmotos_runner.py       → cron_stockmotos.log│   │
 │    │     │  │ asignaciones_magny  → python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log│   │
 │    │     │  │ gestion_ventas_repuestos → python scripts/gestion_ventas_repuestos_runner.py → cron_gestion_ventas_repuestos.log│   │
@@ -190,6 +194,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │  │ comex_inc          → python main.py comex sap incremental     → cron_comex.log│   │
 │    │     │  │ sap_full            → python main.py sap                        → cron_sap.log│   │
 │    │     │  │ siomaa              → python main.py siomaa                     → cron_siomal.log│   │
+│    │     │  │ siomaa_full         → python scripts/siomaa_full_reload_runner.py → cron_siomaa_full.log│   │
 │    │     │  │ carros              → python main.py carros depc                → cron_carros.log│   │
 │    │     │  │ contables_depc      → python main.py contables depc             → cron_contables_depc.log│   │
 │    │     │  │ transporteplanta    → python main.py transporteplanta           → cron_transporteplanta.log│   │
@@ -214,7 +219,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
 │  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
 │  El próximo tick (60s después) tomará el siguiente pipeline due.
-│  ⚠ ACTUALIZADO 2026-09-30: la lista de arriba refleja las 38 entradas reales de          │
+│  ⚠ ACTUALIZADO 2026-10-08: la lista de arriba refleja las 40 entradas reales de          │
 │  scheduler.py::SCHEDULE. Historial: + contables_siomaa, stockmotos, asignaciones_magny,     │
 │  bicicletas_inc, lys_inc, tiers_inc, vinnes_inc, siomaavs_inc, finanzas_sheets, 4 javi_cifs,│
 │  transportes_sqlserver, transportes_sqlite, contables_depc (2026-08-13), comex_inc          │
@@ -222,8 +227,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  gestion_ventas_repuestos (2026-09-10, runner export-only JSON 3600s/prio3 →                │
 │  cron_gestion_ventas_repuestos.log), pendientes_entrega_motos_jt (2026-09-28, runner      │
 │  export-only JSON clon 1:1 de gestion_ventas_repuestos, 3600s/prio3 →                       │
-│  cron_pendientes_entrega_motos_jt.log) y maestros (2026-09-30, SAP full 13 queries,        │
-│  3600s/prio3, entre compras_inc y comex_inc → cron_maestros.log). El código manda.          │
+│  cron_pendientes_entrega_motos_jt.log), maestros (2026-09-30, SAP full 13 queries,        │
+│  3600s/prio3, entre compras_inc y comex_inc → cron_maestros.log), siomaa_full (2026-10-01,│
+│  runner semanal de full reload de la cadena Siomaa, 604800s/prio4, ventana 00-06, timeout  │
+│  7200 → cron_siomaa_full.log; last_run seteado a now → 1ª corrida ~2026-10-08; bicicletas_inc │
+│  pasó de 3600s a 86400s (1/día, prio 3, sin ventana → cron_bicicletas.log)) y              │
+│  contables_gastosfijos (2026-10-08, SAP incremental "Gastos Fijos" con run_separate:      │
+│  lookback 180d/RefDate, 3600s/prio3 → cron_contables_gastosfijos.log; el barrido          │
+│  contables_inc de 5 min ya NO la corre). El código manda.                                   │
 │                                                                                                   │
 │  ⚠ NOTA SIOMAA→DEPENDIENTES (2026-08-31, verificado en código):                                   │
 │  - "main.py siomaa" es FILTRO DE FUENTE: recorre TODOS los tableros con siomaa_queries            │
@@ -262,6 +273,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │     │          ├─▶ SÍ → filter_arg = 'sap_incremental' (lock separado)                │
 │    │     │     │          └─▶ NO → filter_arg se queda igual                                     │
 │    │     │     └─▶ NO → incremental_mode = False                                                 │
+│    │     │                                                                                       │
+│    │     ├─▶ ¿incremental_mode Y len(args) >= 4? (2026-10-08)                                    │
+│    │     │     └─▶ SÍ → query_filter = args[3].strip('"\'') (filtro de query en incremental,     │
+│    │     │           ej: main.py contables sap incremental "Gastos Fijos")                       │
 │    │     │                                                                                       │
 │    │     ├─▶ filter_arg = args[0].lower() si args existe, sino None                              │
 │    │     │                                                                                       │
@@ -474,7 +489,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │   │           ├─▶ ¿MODO INCREMENTAL?                                                        │
 │    │   │           │     ├─▶ ¿query NO es dict O dict sin "incremental"?                         │
 │    │   │           │     │     └─▶ SKIP (solo queries con config incremental)                    │
-│    │   │           │     └─▶ ¿query es dict CON "incremental"? → continúa                        │
+│    │   │           │     ├─▶ ¿query es dict CON "incremental"? → continúa                        │
+│    │   │           │     └─▶ ¿incremental SIN query_filter Y "run_separate": true?               │
+│    │   │           │           └─▶ SKIP "programada por separado (run_separate)"                 │
+│    │   │           │               (2026-10-08: Gastos Fijos de contables corre por su job      │
+│    │   │           │               horario; con query_filter seteado NO se salta)               │
 │    │   │           │                                                                             │
 │    │   │           ├─▶ OBTENER ESQUEMA DE COLUMNAS:                                              │
 │    │   │           │     ├─▶ get_all_columns() por cada empresa                                  │
@@ -517,7 +536,13 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │   │           │           ├─▶ execute_query_to_df_chunks(empresa, query_sql,               │
 │    │   │           │           │     chunk_size=5000, start_date, end_date)                     │
 │    │   │           │           │     ├─▶ Reemplaza parámetros [%0]→start_date, [%1]→end_date    │
-│    │   │           │           │     ├─▶ [%2]→"100000", [%3]→"999999" (rangos cuentas)          │
+│    │   │           │           │     ├─▶ [%2]→"1", [%3]→"999999" (rangos cuentas; fix          │
+│    │   │           │           │     │     2026-10-06: límite inferior pasó de "100000" a "1"  │
+│    │   │           │           │     │     para incluir cuentas punteadas tipo 1.1.01.1.01.001;│
+│    │   │           │           │     │     lexicográficamente '1.1...' < '100000' ('.' < '0'   │
+│    │   │           │           │     │     en ASCII) → quedaban excluidas de la query SAP      │
+│    │   │           │           │     │     "Gastos Fijos" de contables; verificado en 4       │
+│    │   │           │           │     │     empresas)                                          │
 │    │   │           │           │     ├─▶ Otros [%N]→"DEFAULT"                                   │
 │    │   │           │           │     ├─▶ fetchmany(5000) en loop                                │
 │    │   │           │           │     └─▶ yield df_chunk (generator)                             │
@@ -718,18 +743,40 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │          │     │           ├─▶ DELETE FROM target WHERE FECHA >= inc_start_date                  │
 │          │     │           └─▶ fetch_and_save_siomaa(start_date=inc_start_date)                  │
 │          │     │                                                                                 │
-│          │     │     NOTA INCIDENTE (2026-08-25):                                                │
-│          │     │     - Starvation en ventana 00-06: siomaa (prio=5, la más baja) no              │
-│          │     │       corría desde 2026-08-21 02:43 (4 días); API respondía OK pero no          │
-│          │     │       había datos nuevos → fix: prio 5→3 + overdue guard en scheduler.         │
-│          │     │     - Backfill: main.py siomaa (lookback 3d), luego reparación de hueco:      │
-│          │     │       faltaba 08-21 y 08-20 tenía undercount (2114 vs API 3173). Se re-        │
-│          │     │       fetch desde API en siomaa.patentamientos + reprocesó                    │
-│          │     │       tiers.patentamientos_tiers y siomaavs.PATENTAMIENTOS_VINNES_ENRIQUE-    │
-│          │     │       CIDA (DELETE>=fecha + reinsert, bulk COPY). max FECHA=08-24.            │
-│          │     │     - NOTA 08-23: NO tiene datos porque la API devuelve 0 ese día             │
-│          │     │       (fin de semana), es esperado, no un hueco.                              │
-│          │     │     └── ¿full? → fetch_and_save_siomaa() (desde 2023-01-01)                   │
+│    │          │     NOTA INCIDENTE (2026-08-25):                                                │
+│    │          │     - Starvation en ventana 00-06: siomaa (prio=5, la más baja) no              │
+│    │          │       corría desde 2026-08-21 02:43 (4 días); API respondía OK pero no          │
+│    │          │       había datos nuevos → fix: prio 5→3 + overdue guard en scheduler.         │
+│    │          │     - Backfill: main.py siomaa (lookback 3d), luego reparación de hueco:      │
+│    │          │       faltaba 08-21 y 08-20 tenía undercount (2114 vs API 3173). Se re-        │
+│    │          │       fetch desde API en siomaa.patentamientos + reprocesó                    │
+│    │          │       tiers.patentamientos_tiers y siomaavs.PATENTAMIENTOS_VINNES_ENRIQUE-    │
+│    │          │       CIDA (DELETE>=fecha + reinsert, bulk COPY). max FECHA=08-24.            │
+│    │          │     - NOTA 08-23: NO tiene datos porque la API devuelve 0 ese día             │
+│    │          │       (fin de semana), es esperado, no un hueco.                              │
+│    │          │     NOTA INCIDENTE (2026-10-01) CAUSA RAÍZ SUBCONTEO:                          │
+│    │          │     - La API ObtenerPatentamientos incorpora registros con FECHA pasada        │
+│    │          │       durante ~60 días (data "asienta" con demora). El incremental diario      │
+│    │          │       (lib/etl_siomal.py:293-294) decide use_incremental =                     │
+│    │          │       incremental_mode OR has_incremental_config → con la config               │
+│    │          │       tableros/siomaa/config.json:8 {lookback_days:3} NUNCA corre full         │
+│    │          │       (aunque se invoque main.py siomaa). Borra y re-busca SOLO 3 días;        │
+│    │          │       registros que entran a la API >3 días después de su FECHA se             │
+│    │          │       pierden → subconteo creciente: Jul -1.175, Ago -5.152, Sep -5.928,       │
+│    │          │       y residuos en meses viejos (Ene +2, Abr +21, …; 0 tras full).            │
+│    │          │     - FIX: full reload manual 2026-10-01 (TRUNCATE + fetch_and_save_siomaa     │
+│    │          │       start_date='2021-01-02' → evita is_initial_load replace del 1er batch,   │
+│    │          │       conserva schema de 26 cols) → siomaa.patentamientos 3.135.574 filas;     │
+│    │          │       luego tiers.patentamientos_tiers (3.135.574 + REFRESH 3 MVs) y           │
+│    │          │       siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA (3.135.574 + _enrich +        │
+│    │          │       exports) → DIF 0 vs API en TODOS los meses muestreados 2021-2026;        │
+│    │          │       Sept DB = 81.521 (antes 75.593). Duración ~28 min.                       │
+│    │          │     - AUTOMATIZACIÓN (2026-10-01): scripts/siomaa_full_reload_runner.py        │
+│    │          │       (semanal, ver NOTA RUNNER al final) absorbe el drift; el diario          │
+│    │          │       (main.py siomaa) SIGUE siendo incremental lookback 3.                    │
+│    │          │     └── ¿full? → fetch_and_save_siomaa(start_date='2021-01-02') (piso         │
+│    │          │          2021-01-01 por diseño; la API tiene histórico 2019/2020 → consultar   │
+│    │          │          con el usuario si ampliar; antes decía 2023-01-01, 2026-10-01)        │
 │          │     │                                                                                 │
 │          │     │     fetch_and_save_siomaa() (lib/siomaa_conn.py):                              │
 │          │     │     ├─▶ NOTA (2026-08-03): fetch_and_save_siomaa es la versión SÍNCRONA        │
@@ -808,6 +855,23 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ║   xlsx" (drive_exports) + Google Sheet "Patentamientos_Enriquecidos_TVS" pestaña "Datos"    │ │
 │  ║   con ID 1IipdiJ7OgMwCR863LO2EipfszyqoHbSLaaQvxO02zFk (gsheet_exports), ambos en carpeta    │ │
 │  ║   1HYGT5mzRSRSwycx987kXyOOaenF9BUcd, filtro MARCA="TVS" excluyendo custmrName vacío.        │ │
+│  ╚════════════════════════════════════════════════════════════════════════════════════════════╝ │
+│  ║ NOTA RUNNER SEMANAL (2026-10-01) scripts/siomaa_full_reload_runner.py:                       │ │
+│  ║   - Recrea la cadena completa: 1) siomaa.patentamientos (TRUNCATE + fetch_and_save_siomaa    │ │
+│  ║     start_date='2021-01-02'); 2) tiers.patentamientos_tiers (TRUNCATE CASCADE + read +      │ │
+│  ║     bulk COPY + REFRESH mv_patentamiento_fecha/mv_stock_base/mv_market_share_mensual);       │ │
+│  ║     3) siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA (TRUNCATE + bulk COPY + _enrich_siomaavs   │ │
+│  ║     + _handle_siomaa_drive_exports). Duración ~28 min.                                       │ │
+│  ║   - Lock propio .locks/etl_siomaa_full.lock (expiración 240 min, patrón PID|timestamp).      │ │
+│  ║   - Mientras corre difiere siomaa/siomaavs_inc/tiers_inc en scheduler_state.json (last_run   │ │
+│  ║     a +2h; keeper thread reafirma cada 60s porque el scheduler reescribe el estado; se       │ │
+│  ║     restauran los valores originales en finally) — el defer manual deja un residuo           │ │
+│  ║     cosmético en el estado que el scheduler auto-corrige.                                    │ │
+│  ║   - Guards de 0 filas: si el full de patentamientos devuelve 0 o el read sale vacío,        │ │
+│  ║     ABORTA antes de propalar el vaciado a tiers/siomaavs (exit 1).                           │ │
+│  ║   - Scheduler: siomaa_full (604800s/prio4/timeout 7200/window 00-06 → cron_siomaa_full.log; │ │
+│  ║     last_run inicial = now → 1ª corrida ~2026-10-08; logrotate.conf bloque diario/rotate 7).│ │
+│  ║   - El validador (main_validador.py siomaa) tarda >10 min con 3.1M filas (timeout 30 min OK).│ │
 │  ╚════════════════════════════════════════════════════════════════════════════════════════════╝ │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
@@ -1333,7 +1397,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── transporteplanta/config.json               ← 1 query SAP + export                          │
 │  │   ├── finanzas/config.json                      ← 1 Google Sheet (solo sheets)                │
 │  │   ├── vendedores/config.json                    ← 5 queries SAP                               │
-│  │   ├── bicicletas/config.json + transformer.py   ← 3 queries SAP, incremental parcial          │
+│  │   ├── bicicletas/config.json + transformer.py   ← 9 queries SAP; SOLO "Informe de Facturación  │
+│  │   │                                                   - UN Bicicletas" incremental (lookback 2,  │
+│  │   │                                                   DocDate); el resto full vía sap_full (8h) │
 │  │   ├── tiers/config.json + transformer.py        ← 2 SAP + 1 Siomaa (clasifica en 5 Tiers)    │
 │  │   ├── lys/config.json + transformer.py          ← 4 queries SAP, incremental parcial          │
 │  │   ├── vinnes/config.json                        ← 1 query SAP, incremental                    │
@@ -1425,6 +1491,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_asignaciones.log                         ← Log de asignaciones                           │
 │  ├── cron_carros.log                               ← Log de carros (DEPC)                        │
 │  ├── cron_contables_depc.log                       ← Log de contables_depc (DEPC Pedidos)        │
+│  ├── cron_contables_gastosfijos.log                ← Log de contables_gastosfijos (SAP incremental "Gastos Fijos", 2026-10-08)│
 │  ├── cron_siomal.log                               ← Log de Siomaa full (ventana 00-06)          │
 │  ├── cron_siomaa.log                               ← Log de contables_siomaa                      │
 │  ├── cron_stockmotos.log                           ← Log de stockmotos (runner)                   │
@@ -1446,6 +1513,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    log, cron_contables_depc.log. Cobertura final: 34/34 cron_*.log + 3 globs monitor.          │
 │  │    ⚠ (2026-09-30) cron_maestros.log NUEVO (35º cron_*.log): falta agregar su bloque a          │
 │  │    logrotate.conf (pendiente; mismo patrón que comex en su momento).                           │
+│  │    ⚠ (2026-10-08) cron_contables_gastosfijos.log NUEVO (36º cron_*.log): falta agregar su      │
+│  │    bloque a logrotate.conf (pendiente).                                                        │
 │  │  - Fix bug: create EXPLÍCITO `create 0664 aplicaciones aplicaciones` (el global sin args no    │
 │  │    regeneraba los activos tras rotar → quedaban solo .gz). Se recrearon los 34 activos y se    │
 │  │    truncaron a los últimos 7 días (mismo inodo, sin romper watchers/scheduler).                 │
@@ -1739,12 +1808,18 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                   NO: unlink (la edad ya no decide — fix P3 2026-07-31)                       │
 │  ├─▶ in_window():   ¿Ventana definida? → ¿Hora actual dentro?                                    │
 │  ├─▶ main():         ¿Pipeline due? → ¿En ventana? → Prioridad → Ejecutar                        │
+│  ├─▶ siomaa_full (2026-10-01): 604800s/prio4/timeout 7200/window 00-06 → scripts/               │
+│  │                   siomaa_full_reload_runner.py (full reload semanal de la cadena Siomaa).    │
+│  │                   Mientras corre, el runner pisa last_run de siomaa/siomaavs_inc/tiers_inc    │
+│  │                   (diferidos 2h, reafirmados cada 60s) y los restaura al final.              │
 │  └─▶ run_shell():   ¿--dry-run? → timeout por pipeline (3600s default / 7200s sap_full) →        │
 │                     killpg(SIGTERM → SIGKILL) si excede                                          │
 │                                                                                                   │
 │  etl_cli.py:                                                                                     │
 │  ├─▶ run():          ¿args >= 3 y "incremental"? → ¿filter_arg en LOCK_MAP?                      │
 │  │                   ¿filter_arg es fuente conocida (incl. sqlite y cifs)? → ¿O es directorio?  │
+│  │                   ¿incremental Y len(args) >= 4? → query_filter = args[3] (2026-10-08,        │
+│  │                   ej: main.py contables sap incremental "Gastos Fijos")                       │
 │  ├─▶ check_lock():   ¿Lock existe? → ¿Formato válido? → ¿PID vivo? → SÍ: bloquear SIEMPRE;       │
 │  │                   NO: unlink (mismo patrón que scheduler y runners)                           │
 │  └─▶ _run_tablero(): ¿Config existe? → ¿Engine ok? → ¿Sheets existe? → ¿Source filter?           │
@@ -1753,6 +1828,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  etl_sap.py:                                                                                     │
 │  ├─▶ process_sap():  ¿incremental_mode? → ¿query_filter match? → ¿querygsheet_sap?               │
 │  │                   ¿queryexcel_sap? → ¿query normal? → ¿Cols found? → ¿incremental config?    │
+│  │                   ¿incremental SIN query_filter Y incremental.run_separate? → SKIP            │
+│  │                   "programada por separado (run_separate)" (2026-10-08: Gastos Fijos de       │
+│  │                   contables; con query_filter seteado NO se salta)                           │
 │  │                   ¿dedup_col? → ¿Chunk con datos? → ¿Error?                                  │
     │  │                   ¿Columnas duplicadas en chunk? → dedup antes de reindex (fix 2026-08-10:   │
     │  │                   'DiscPrcnt' duplicada en RUTA6 abortaba el reindex; etl_sap.py:285, mismo │
@@ -1774,8 +1852,22 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
     │  │                   empresas, sin break. Sheet y JSON propios de REPUESTOS en la papelera de  │
     │  │                   Drive (trashed=true, 2026-09-10); verificado main.py gestioncompras solo │
     │  │                   procesa las 2 queries DATOS_METABASE (7.894 + 66 filas).                 │
-    │  └─▶ get_query_from_manager(): ¿En OUQR? (match exacto → fallback UPPER("QName")=UPPER(?)  │
-    │          2026-09-30) → ¿En OWTR? (ídem con fallback case-insensitive)                        │
+│  └─▶ get_query_from_manager(): ¿En OUQR? (match exacto → fallback UPPER("QName")=UPPER(?)  │
+│          2026-09-30) → ¿En OWTR? (ídem con fallback case-insensitive)                        │
+│  replace_sap_parameters() (sap_conn.py): ¿[%0]? → start_date; ¿[%1]? → end_date;             │
+│           ¿[%2]? → account_start = "1" (FIX 2026-10-06, antes "100000"); ¿[%3]? →            │
+│           "999999"; otros [%N] → "DEFAULT". ÚNICA query del repo que usa [%2]/[%3]:          │
+│           "Query para Base de Datos / Gastos Fijos" (contables) con WHERE Account >= [%2]    │
+│           AND Account <= [%3]. Con '100000' las cuentas '1.*' quedaban fuera ('.' < '0');    │
+│           POST-FIX tabla QueryparaBasedeDatosGastosFijos 1.69M → 4.23M filas (2.543.277 con  │
+│           cuenta iniciada en "1"; LESA 8.381 solo oct 2026).                                 │
+│           (2026-10-08) config de Gastos Fijos: incremental {lookback_days: 180,               │
+│           date_column: "RefDate", run_separate: true} → DEDUP alineado con el filtro real     │
+│           de la query (T0."RefDate" >= [%0]) y no con TaxDate; el barrido contables_inc de   │
+│           5 min la saltea (run_separate) y corre por el job horario contables_gastosfijos    │
+│           (1h, ventana móvil 6 meses: DELETE + reinsert del rango RefDate; verificado        │
+│           2026-10-08 11:41: 511.414 filas, exit 0, 1m13s; la tabla conserva cuentas 1.* y el │
+│           histórico desde 2021-06). El sap_full de 8h sigue haciendo full load normal.       │
 │  ⚠ (2026-09-01, tablero comex) Las empresas SIN la query en SAP se saltan SILENCIOSAMENTE     │
 │     (comportamiento genérico de etl_sap.py): "Consultas de Oferta de Compras - Comex (OC)"    │
 │     existe en LESA/MMSA/RUTA6 pero NO en MELL → ofertas_compras_comex sin filas MELL.         │
@@ -1802,6 +1894,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  etl_siomal.py:                                                                                  │
 │  ├─▶ process():      ¿source_table? → ¿use_incremental? → ¿Tabla origen existe?                   │
 │  │                   ¿tablero == "siomaavs"? → ¿Vinnes existe? → ¿Enrichment ok?                │
+│  ├─▶ use_incremental (etl_siomal.py:293-294): ¿has_incremental_config ("incremental" en la      │
+│  │                   config)? → use_incremental = incremental_mode OR has_incremental_config     │
+│  │                   → con lookback configurado NUNCA corre full (ni main.py siomaa); el full    │
+│  │                   reload solo lo hace el runner semanal (2026-10-01, ver Sección 3.3).        │
 │  └─▶ _write():       ¿Error DependentObjectsStillExist? → Detecta MVs                            │
 │  ⚠ (2026-08-31) NO hay triggers automáticos (_trigger_siomaavs_update / _trigger_tiers_update)  │
 │     en el código (grep 0). Los dependientes (tiers, siomaavs) se actualizan SOLO cuando corren   │
@@ -2033,9 +2129,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              fetch_siomaa_df() usa requests.get(url, params=...) y redacta        │
 │                              password en errores (str(e).replace(pwd,'***')) → sin leak de        │
 │                              secrets a logs (hallazgo code-guardian, Regla 5).                     │
-│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 38 pipelines (2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 40 pipelines (2026-10-08: + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          │
 │                                                                                                   │
-│  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 14 fuentes incl. biciscargapedidos+cifs), check_lock PID-vivo, filtro de fuentes incluye sqlite            │
+│  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 14 fuentes incl. biciscargapedidos+cifs), check_lock PID-vivo, filtro de fuentes incluye sqlite; soporte de filtro de query en modo incremental (args[3], 2026-10-08)            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
 │  lib/etl_shared.py         ← Constantes compartidas (EMPRESAS, clean_name, load_transformer)   │
 │  lib/etl_logger.py         ← Funciones de logging con formato estandarizado                     │
@@ -2048,8 +2144,12 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/sap_conn.py           ← Conexión SAP HANA + Query Manager (OUQR/OWTR) + fetch por chunks;  │
 │                              get_query_from_manager con FALLBACK case-insensitive               │
 │                              UPPER("QName") = UPPER(?) en OUQR y OWTR cuando no hay match        │
-│                              exacto (2026-09-30: "Despachos de importacion" en RUTA6)           │
-│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
+│                              exacto (2026-09-30: "Despachos de importacion" en RUTA6);          │
+│                              replace_sap_parameters reemplaza [%0]/[%1] fechas, [%2]→"1" y      │
+│                              [%3]→"999999" (rangos de cuentas; FIX 2026-10-06: [%2] era        │
+│                              "100000" y excluía cuentas punteadas tipo 1.1.01.x → Gastos       │
+│                              Fijos de contables no traía cuentas iniciadas en "1")             │
+│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); en modo incremental SIN query_filter una query con incremental.run_separate se salta con log "programada por separado (run_separate)" (2026-10-08); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
 │  (2026-09-10 REVERTIDO) single_run/companydb_tag eliminados: etiqueta = empresa del loop      │
 │  (código original, sin break; verificado grep 0 referencias en lib/ y tableros/)              │
 │  lib/sap_a_dataframe.py    ← Script legacy (no usado) para extraer SAP a SQLite                 │
@@ -2084,6 +2184,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                             tiers_inc (main.py tiers sap incremental) es SOLO SAP → no toca      │
 │                             tiers.patentamientos_tiers (queda al día con el siomaa diario 00-06  │
 │                             o manual main.py tiers siomaa incremental).                          │
+│                             ⚠ (2026-10-01) use_incremental (líneas 293-294) = incremental_mode  │
+│                             OR has_incremental_config → con tableros/siomaa/config.json:8       │
+│                             {lookback_days:3} NUNCA corre full (ni main.py siomaa); la API       │
+│                             "asienta" registros con FECHA pasada ~60 días → subconteo de meses   │
+│                             recientes (Sep 75.593 vs 81.521 real) y residuos en meses viejos.    │
+│                             Fix: full reload manual 2026-10-01 (TRUNCATE + start_date           │
+│                             '2021-01-02', 3.135.574 filas, DIF 0 vs API) y runner semanal        │
+│                             scripts/siomaa_full_reload_runner.py para absorber el drift.         │
 │                                                                                                   │
 │  lib/depc_conn.py          ← Conexión API DEPC: batching 30d, paginación por page               │
 │                              (recordsFiltered/recordsTotal dentro de cada rango), normaliza JSON,│
@@ -2155,7 +2263,15 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    a Orden de Fab. v1' resuelven 4/4 en SAP (verificado). Backup del estado previo (latin-1,     
 │    2026-08-31) en tableros/contables/config.json.bkp. Nota: 'PENDIENTES DE ENTREGA' y            
 │    'Trazabilidad Entregas / FC - Motos' dan 2/4 porque NO existen en MELL/MMSA (preexistente,    
-│    NO bug de encoding). Cambio commiteado (4576e17 → origin/master, 2026-09-08).                                  
+│    NO bug de encoding). Cambio commiteado (4576e17 → origin/master, 2026-09-08).                  
+│  ⚠ contables/config.json (2026-10-08): query "Query para Base de Datos / Gastos Fijos" pasó    
+│    de incremental {lookback_days: 3, date_column: "TaxDate"} a {lookback_days: 180,              
+│    date_column: "RefDate", run_separate: true} (180 = 6 meses; RefDate alinea el DEDUP con el    
+│    filtro real de la query T0."RefDate" >= [%0], corrigiendo el drift documentado en Sección 8;  
+│    run_separate es clave NUEVA, primer uso en el repo). La query se actualiza cada 1h por el job 
+│    contables_gastosfijos (ventana móvil 6 meses: DELETE + reinsert del rango RefDate) en vez de  
+│    cada 5 min con 3 días; verificado 2026-10-08 11:41 (511.414 filas, exit 0, 1m13s; la tabla    
+│    conserva cuentas 1.* y el histórico desde 2021-06).                                  
 │  ⚠ gestioncompras (2026-08-18/2026-08-31/2026-09-10): querygsheet_sap ×2 → DATOS_METABASE.      │
 │     DATOS_METABASE con 2 pestañas: "Promedio días Circuito Compras" (7678 filas; 7.894 en        │
 │     2026-09-10) y "... - SOLPED" (76 filas; 66 en 2026-09-10) — sheet intacto; JSON              │
@@ -2230,6 +2346,13 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    Artículo" SOLO MMSA+RUTA6; "Marca" SOLO LESA+RUTA6; "Unidad de Negocios" LESA/MMSA/RUTA6      │
 │    (LESA matchea vía OUQR case-insensitive); MELL sin ninguna → [SKIP]. Scheduler: "maestros"   │
 │    (3600s/prio3, main.py maestros sap → cron_maestros.log) entre compras_inc y comex_inc.       │
+│  ⚠ siomaa/config.json (2026-10-01): siomaa_queries Patentamientos → tableros/siomaa/           │
+│    config.json:8 con incremental {lookback_days: 3, date_column: "FECHA"}. ⚠ CAUSA RAÍZ del     │
+│    subconteo: etl_siomal.py:293-294 use_incremental = incremental_mode OR has_incremental_config│
+│    → el pipeline NUNCA corre full (ni main.py siomaa); la API "asienta" registros con FECHA     │
+│    pasada ~60 días → se pierden los que entran >3 días después de su FECHA (Jul -1.175,         │
+│    Ago -5.152, Sep -5.928; residuos Ene +2/Abr +21 en meses viejos). El lookback se mantiene    │
+│    para el diario; el drift lo absorbe el runner semanal siomaa_full (Secciones 2.1 y 3.3).     │
 │  ⚠ siomaavs (2026-09-16): exportación filtrada MARCA "TVS" vía drive_exports (Excel) +           │
 │    gsheet_exports (Google Sheet "Patentamientos_Enriquecidos_TVS" pestaña "Datos", ID            │
 │    1IipdiJ7OgMwCR863LO2EipfszyqoHbSLaaQvxO02zFk) en carpeta 1HYGT5mzRSRSwycx987kXyOOaenF9BUcd.   │
@@ -2258,7 +2381,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  .locks/*.lock                     ← Archivos de lock (PID|timestamp) para evitar concurrencia  │
 │  .locks/scheduler_state.json       ← Persistencia de timestamps de última ejecución             │
 │                                                                                                   │
-│  cron_*.log                        ← Logs de cada pipeline (scheduler, sap, sheets, etc.)       │
+│  cron_*.log                        ← Logs de cada pipeline (scheduler, sap, sheets, etc.; 2026-10-01: + cron_siomaa_full.log)       │
 │  cache/excel/                      ← Cache de archivos Excel descargados de Drive               │
 │  exports/drive/                    ← Fallback local de exportaciones a Drive                     │
 │                                                                                                   │
@@ -2274,10 +2397,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                                       label "MAESTROS", 2026-09-30); parsea cron_maestros.log   │
 │  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15); WEBHOOK_URL default :8002; 32 watchers (31→32 con maestros, 2026-09-30)     │
 │                                                                                                   │
-│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock PID-vivo (PID vivo → bloquear SIEMPRE); gestion_ventas_repuestos_runner.py (CIERRE 2026-09-15): multi-empresa IDÉNTICO a asignaciones_magny (CompanyDB=empresa real) PERO conserva el fix de expiración por antigüedad age > 15 min (replica lib/etl_cli.py; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice "sin expiración por edad" quedó DESACTUALIZADO — ver Sección 4); pendientes_entrega_motos_jt_runner.py (2026-09-28): clon 1:1 de gestion_ventas_repuestos_runner.py (CompanyDB real, LOCK_EXPIRATION_MINUTES=15, expiración por edad, lock propio .locks/etl_pendientes_entrega_motos_jt.lock)       │
+│  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock PID-vivo (PID vivo → bloquear SIEMPRE); gestion_ventas_repuestos_runner.py (CIERRE 2026-09-15): multi-empresa IDÉNTICO a asignaciones_magny (CompanyDB=empresa real) PERO conserva el fix de expiración por antigüedad age > 15 min (replica lib/etl_cli.py; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice "sin expiración por edad" quedó DESACTUALIZADO — ver Sección 4); pendientes_entrega_motos_jt_runner.py (2026-09-28): clon 1:1 de gestion_ventas_repuestos_runner.py (CompanyDB real, LOCK_EXPIRATION_MINUTES=15, expiración por edad, lock propio .locks/etl_pendientes_entrega_motos_jt.lock); siomaa_full_reload_runner.py (2026-10-01): runner semanal de full reload de la cadena Siomaa (3 pasos: patentamientos → patentamientos_tiers+3 MVs → PATENTAMIENTOS_VINNES_ENRIQUECIDA+enrich+exports; lock propio .locks/etl_siomaa_full.lock 240 min; difiere siomaa/siomaavs_inc/tiers_inc en scheduler_state.json (keeper thread 60s + restore finally); guards de 0 filas aborts; ver Secciones 2.1 y 3.3)       │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
-│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 38 (2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 40 (2026-10-08: + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
 │  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
 │                                                                                                   │

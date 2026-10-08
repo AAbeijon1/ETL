@@ -45,6 +45,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_siomaa.log"),
     },
     {
+        "name": "contables_gastosfijos",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "incremental", "Gastos Fijos"],
+        "log": os.path.join(BASE_DIR, "cron_contables_gastosfijos.log"),
+    },
+    {
         "name": "stockmotos",
         "interval": 600,
         "priority": 2,
@@ -180,6 +187,22 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_siomal.log"),
     },
     {
+        "name": "auditoria",
+        "interval": 86400,
+        "priority": 4,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "auditoria"],
+        "log": os.path.join(BASE_DIR, "cron_auditoria.log"),
+    },
+    {
+        "name": "siomaa_full",
+        "interval": 604800,
+        "priority": 4,
+        "timeout": 7200,
+        "window": {"start": 0, "end": 6},
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "siomaa_full_reload_runner.py")],
+        "log": os.path.join(BASE_DIR, "cron_siomaa_full.log"),
+    },
+    {
         "name": "carros",
         "interval": 14400,
         "priority": 3,
@@ -223,7 +246,7 @@ SCHEDULE = [
     },
     {
         "name": "bicicletas_inc",
-        "interval": 3600,
+        "interval": 86400,
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "bicicletas", "sap", "incremental"],
         "log": os.path.join(BASE_DIR, "cron_bicicletas.log"),

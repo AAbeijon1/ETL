@@ -47,7 +47,7 @@ def replace_sap_parameters(query_sql, start_date=None, end_date=None):
         query_sql = replace_param(query_sql, "[%1]", end_date)
     
     if "[%2]" in query_sql or "'[%2]'" in query_sql or '"[%2]' in query_sql:
-        account_start = "100000"
+        account_start = "1"
         query_sql = replace_param(query_sql, "[%2]", account_start)
     if "[%3]" in query_sql or "'[%3]'" in query_sql or '"[%3]' in query_sql:
         account_end = "999999"
@@ -97,11 +97,22 @@ def get_query_from_manager(schema, query_name):
         result = cursor.fetchone()
         if result:
             return result[0]
-        
+
+        # Fallback case-insensitive: el QName en SAP puede diferir en mayúsculas
+        # entre empresas (p.ej. "Despachos de Importacion" en LESA/MELL/MMSA vs
+        # "Despachos de importacion" en RUTA6). Evita omitir una empresa.
+        cursor.execute('SELECT "QString" FROM "OUQR" WHERE UPPER("QName") = UPPER(?)', (query_name,))
+        result = cursor.fetchone()
+        if result:
+            return result[0]
+
         for col in ['"QString"', '"QueryText"', '"QuerySQL"', '"SQL"', '"Query"']:
             try:
                 cursor.execute(f'SELECT {col} FROM "OWTR" WHERE "QName" = ?', (query_name,))
                 result = cursor.fetchone()
+                if not result:
+                    cursor.execute(f'SELECT {col} FROM "OWTR" WHERE UPPER("QName") = UPPER(?)', (query_name,))
+                    result = cursor.fetchone()
                 if result:
                     print(f"[WARNING] Query '{query_name}' encontrada en OWTR (query personal). Considere migrar a OUQR.")
                     return result[0]

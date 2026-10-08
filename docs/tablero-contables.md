@@ -13,7 +13,7 @@ Propósito: Reportes de gestión contable, stock, ofertas, gastos fijos y trazab
 | Informe Ofertas de Venta_Reporte x Línea | `Informe Ofertas de Venta_Reporte` | SAP OUQR | lookback: 2d, DocDate |
 | PENDIENTES DE ENTREGA | `pendientesdeentrega` | SAP OUQR | No |
 | Informe Órdenes de Venta_Reporte x Línea | `InformerdenesdeVenta_ReportexLneaTodaslasUNSinFiltros` | SAP OUQR | lookback: 1d, DocDate |
-| Query para Base de Datos / Gastos Fijos | `QueryparaBasedeDatosGastosFijos` | SAP OUQR | lookback: 3d, TaxDate |
+| Query para Base de Datos / Gastos Fijos | `QueryparaBasedeDatosGastosFijos` | SAP OUQR | lookback: 180d (6 meses), RefDate, run_separate → job horario contables_gastosfijos |
 | Trazabilidad Entregas / FC - Motos | `TrazabilidadEntregasFCMotos` | SAP OUQR | lookback: 1d, Fecha Factura |
 
 ### Google Sheets
@@ -33,7 +33,7 @@ Propósito: Reportes de gestión contable, stock, ofertas, gastos fijos y trazab
 
 ## 4. Características
 - Tablero más complejo del ecosistema: 3 fuentes, 10 tablas
-- Modo incremental para 5 queries SAP (lookback 1-3 días)
+- Modo incremental para 5 queries SAP (lookback 1-2 días; Gastos Fijos: 180 días / RefDate / run_separate → job horario propio `contables_gastosfijos` cada 1h con ventana móvil de 6 meses)
 - Modo full load para 2 queries SAP (Auditoria Stocks, Pendientes Entrega)
 - Google Sheets se procesa primero, detecta hojas automáticamente
 - SQL Server se procesa antes que SAP por orden de pipelines

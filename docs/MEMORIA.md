@@ -1031,3 +1031,141 @@ Crear un tablero nuevo de datos maestros SAP en el ETL: 13 queries full load hac
 - /srv/etl/monitor/start_watchers.bat — `start_watcher maestros /srv/etl/cron_maestros.log` (31→32).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.1, 4, 5, 6, 8, 9 y 10 actualizadas.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-09-30].
+
+---
+
+## [2026-10-01] Incidente de subconteo en siomaa.patentamientos (lookback 3 vs API con demora) + full reload y runner semanal siomaa_full
+
+### Objetivo
+Diagnosticar por qué la tabla `siomaa.patentamientos` mostraba 75.593 patentadas del 1-30 sep mientras otros informes decían ~80.000; reparar los datos con un full reload y automatizar la corrección semanalmente para absorber el drift de la API.
+
+### Descubrimientos
+- **Causa raíz**: la API de Siomaa (ObtenerPatentamientos) incorpora registros con FECHA pasada durante ~60 días (la data "asienta" con demora). El pipeline `siomaa` con `incremental.lookback_days: 3` (`tableros/siomaa/config.json:8`) borra y re-busca SOLO los últimos 3 días; además `lib/etl_siomal.py:293-294` (`use_incremental = incremental_mode OR has_incremental_config`) hace que NUNCA corra full aunque se invoque `main.py siomaa`. Todo registro que entra a la API >3 días después de su FECHA se pierde → subconteo creciente: Jul -1.175, Ago -5.152, Sep -5.928, y residuos en meses viejos (Ene +2, Abr +21, etc.; confirmado que NINGÚN mes tierne 0 salvo tras full).
+- La API es determinística (llamadas idénticas sin truncamiento: mes completo == suma de sub-fetch por semana); la DB solo tenía duplicados insignificantes (196 pares FECHA+VIN históricos, 0 en sep).
+- La API tiene histórico 2019/2020 (dic-2020 en adelante) que la DB nunca incluyó: el piso del tablero es 2021-01-01 por decisión de diseño (se mantuvo).
+- El run del 2026-10-01 04:08 trajo 7.775 para 28-30 sep; a las 04:30 la misma ventana ya devolvía 8.596 (30-sep creció de 2.205 a 2.956 en minutos): la DB coincide con la API al momento del FETCH, no al "asentarse".
+- `schema-integrity`: sin riesgo en siomaa/siomaavs; en `tiers` hay 3 MVs que dependen de `patentamientos_tiers` (mv_patentamiento_fecha, mv_stock_base, mv_market_share_mensual).
+- scheduler-auditor: la ventana 00-06 y prio 4 del nuevo pipeline son coherentes, sin zombies/duplicados; las 2 SELECT "huérfanas" resultaron ser queries de Metabase de un usuario (userID 13371350), NO huérfanas → no se canceló nada.
+- El defer manual de jobs horarios (siomaa/siomaavs_inc/tiers_inc) deja un residuo cosmético en scheduler_state.json que el scheduler auto-corrige.
+
+### Logrado
+- Backup previo en `/tmp/opencode/backup_siomaa/` (counts_before.json + definiciones de las 4 MVs).
+- **Full reload manual ejecutado** (`/tmp/opencode/full_reload_siomaa.py`): TRUNCATE + `fetch_and_save_siomaa(start_date='2021-01-02')` → `siomaa.patentamientos` 3.135.574 filas (26 cols); luego `tiers.patentamientos_tiers` 3.135.574 + REFRESH de las 3 MVs; luego `siomaavs.PATENTAMIENTOS_VINNES_ENRIQUECIDA` 3.135.574 + `_enrich_siomaavs` + exports (Excel + GS TVS). Duración ~28 min.
+- **Verificación post-reload (clave)**: comparación mensual DB vs API → **DIF 0 en todos los meses muestreados (2021-2026)**; Sept DB = 81.521 (antes 75.593); 28-30 sep coinciden EXACTO con la API "asentada" (el reload capturó el 8.596).
+- `validador-runner`: `main_validador.py siomaa` → cadena íntegra (3.135.574 = 3.135.574, 6 cols numéricas OK). Los 3 diffs en `tiers` son de tablas SAP (Detalle de VINES Entregados -4.7M en deliveryNo: SAP 525.628 vs PG 525.161 — las vistas usan la BAS de SAP; y MKTG Informe Ofertas con 2 diffs) → FUERA de la cadena siomaa, preexistente, pendiente de diagnóstico.
+- **Automatización semanal**: `scripts/siomaa_full_reload_runner.py` (patrón runners del repo): lock propio `.locks/etl_siomaa_full.lock` (240 min), difiere siomaa/siomaavs_inc/tiers_inc en `scheduler_state.json` (keeper thread reafirma cada 60s, restore en finally), guards de 0 filas (aborta antes de propalar vaciado), recrea la cadena completa (3 pasos). Registrado en `scheduler.py` como `siomaa_full` (interval 604800, prio 4, window 00-06, timeout 7200, log cron_siomaa_full.log); `last_run` inicial seteado a now (no corre hasta ~9-Oct). Bloque logrotate para cron_siomaa_full.log agregado a `/srv/etl/logrotate.conf` (instalado a /etc/logrotate.d/etl).
+- QA: code-guardian (6 reglas OK; WARN no bloqueantes: lock no en LOCK_MAP, MEMORIA multi-GB del reader, race en scheduler_state mitigado con keeper, no-atomicidad de pasos con guards de 0 filas) y scheduler-auditor (ventana/prio coherentes, sin zombies, locks sanos; residuo cosmético del defer que se auto-corrige).
+- Sin commit/push (regla de oro: requiere OK explícito del humano).
+
+### Próximos pasos
+- Pedir OK humano para commit/push a Gitea (origin/master, repo aabeijon/ETL). NO versionar conf/, logs, cache/, exports/, *.db. Archivos: scripts/siomaa_full_reload_runner.py (NUEVO), scheduler.py (entry siomaa_full), logrotate.conf (bloque), .locks/scheduler_state.json (last_run siomaa_full).
+- Consultar con el usuario si quiere ampliar el histórico a 2019/2020 (la API los tiene; el piso actual es 2021-01-01 por decisión).
+- Diagnóstico pendiente de los 3 diffs de `tiers` (tablas SAP: Detalle de VINES Entregados y MKTG Informe Ofertas) con log-diagnostician.
+- Monitorear la 1ª corrida automática del runner semanal (~2026-10-08) y que el diario incremental lookback 3 siga estable.
+
+### Archivos relevantes
+- /srv/etl/scripts/siomaa_full_reload_runner.py — NUEVO runner semanal full reload de la cadena Siomaa (3 pasos, lock propio, defer de horarios, guards 0 filas).
+- /srv/etl/scheduler.py — entrada `siomaa_full` en SCHEDULE (604800s/prio4/timeout 7200/window 00-06 → cron_siomaa_full.log); SCHEDULE = 39 pipelines.
+- /srv/etl/logrotate.conf — bloque cron_siomaa_full.log (daily/rotate 7/compress), fuente instalada en /etc/logrotate.d/etl.
+- /srv/etl/.locks/scheduler_state.json — "siomaa_full" con last_run = now (1ª corrida ~2026-10-08).
+- /srv/etl/tableros/siomaa/config.json — incremental lookback_days 3 (causa raíz del subconteo; se mantiene para el diario).
+- /srv/etl/lib/etl_siomal.py — use_incremental = incremental_mode OR has_incremental_config (líneas 293-294): nunca full.
+- DBs Postgres siomaa/tiers/siomaavs — full reload 2026-10-01: 3.135.574 filas c/u, DIF 0 vs API en meses muestreados; Sept 81.521.
+- /tmp/opencode/backup_siomaa/ — backup de counts y definiciones de MVs previo al reload (NO versionar).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1 (siomaa_full en SCHEDULE/comandos/NOTA 39 pipelines), 3.3 (incidente lookback 3 + NOTA RUNNER semanal), 8 (etl_siomal.py use_incremental + scheduler.py siomaa_full) y 9 (scheduler.py, etl_siomal.py, scripts/*.py, cron_*.log, nota final y bloque tableros/siomaa/config.json) actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-01].
+
+---
+
+## [2026-10-01] Baja de frecuencia del pipeline bicicletas_inc en scheduler (3600s → 86400s, una vez por día)
+
+### Objetivo
+Reducir la frecuencia del pipeline `bicicletas_inc` del scheduler, que corría el incremental `main.py bicicletas sap incremental` cada 1 hora (3600s), a UNA vez por día (86400s), manteniendo comando, prioridad 3, sin ventana horaria y log `cron_bicicletas.log`.
+
+### Descubrimientos
+- El tablero `bicicletas` tiene 9 queries SAP en `tableros/bicicletas/config.json` (verificado): solo "Informe de Facturación - UN Bicicletas" tiene config incremental (lookback_days 2, DocDate); el resto son full load que se actualizan vía `sap_full` cada 8h. El incremental horario era innecesario para el ciclo de datos.
+- Las tablas de la DB Postgres `bicicletas` están actualizadas (max DocDate 2026-09-30); la última corrida del pipeline fue hoy 15:24 con exit=0.
+- **docs/AGENTS.md §8.1 tiene la tabla de schedule DESACTUALIZADA** (discrepancia detectada en la auditoría): faltan pipelines reales del scheduler (bicicletas_inc, lys_inc, vinnes_inc, stockmotos, asignaciones_magny, etc.) y por lo tanto tampoco refleja el nuevo intervalo. NO se corrigió en esta tarea (pendiente opcional).
+- El diagrama (Sección 5) decía `bicicletas/config.json ← 3 queries SAP` → corregido al estado real (9 queries) durante esta actualización.
+
+### Logrado
+- `/srv/etl/scheduler.py` (líneas ~233-239): `bicicletas_inc` con `"interval": 86400` (antes 3600). Sin otros cambios: `cmd = main.py bicicletas sap incremental`, `priority` 3, sin `window`, `log = cron_bicicletas.log`.
+- Diagrama actualizado: Sección 2.1 (SCHEDULE entrada 27 bicicletas_inc → (86400s, prio=3, ventana=24/7) + nota ▲ 2026-10-01; NOTA histórica de SCHEDULE con el cambio de intervalo) y Sección 9 (línea scheduler.py: + bicicletas_inc 3600s→86400s; línea bicicletas/config.json: 9 queries SAP corregida).
+- NO se editó código (solo docs/ y MEMORIA.md).
+
+### Próximos pasos
+- Opcional: actualizar la tabla del schedule en `docs/AGENTS.md` §8.1 (desactualizada: faltan pipelines como bicicletas_inc, lys_inc, vinnes_inc, stockmotos, etc.).
+- Solicitar aprobación humana para commit/push a Gitea (regla de oro: NUNCA commit sin OK explícito; origin/master, repo aabeijon/ETL). NO versionar conf/, logs, cache/, exports/, *.db.
+
+### Archivos relevantes
+- /srv/etl/scheduler.py — entrada `bicicletas_inc`: interval 86400s (antes 3600s), prio 3, `main.py bicicletas sap incremental` → cron_bicicletas.log (2026-10-01).
+- /srv/etl/.locks/scheduler_state.json — persistencia de last_run del scheduler; reflejará el nuevo intervalo en los próximos ticks.
+- /srv/etl/tableros/bicicletas/config.json — 9 queries SAP; solo "Informe de Facturación - UN Bicicletas" incremental (lookback 2, DocDate).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1 y 9 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 tabla de schedule desactualizada (pendiente opcional, NO tocada en esta tarea).
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-01].
+
+---
+
+## [2026-10-06] Fix rango de cuentas en el pipeline SAP ([%2] "100000" → "1") — Gastos Fijos de contables no traía cuentas que empiezan con 1
+
+### Objetivo
+Corregir que la query SAP "Query para Base de Datos / Gastos Fijos" del tablero contables no trajera en Metabase las cuentas contables que empiezan con 1 (estilo punteado `1.1.01.1.01.001`).
+
+### Descubrimientos
+- Causa raíz: `lib/sap_conn.py:50` (`replace_sap_parameters`) hardcodeaba `account_start = "100000"` como límite inferior del rango `[%2]`-`[%3]`. La query SAP tiene `WHERE T1."Account" >= [%2] AND T1."Account" <= [%3]`.
+- Por comparación lexicográfica, `'1.1.01.1.01.001' < '100000'` (el punto `.` es menor que `'0'` en ASCII) → todas las cuentas punteadas que empiezan con 1 quedaban excluidas.
+- Verificado con SELECTs de solo lectura contra SAP en las 4 empresas (LESA, RUTA6, MELL, MMSA): con `'100000'` cero filas de cuentas `1.*`; con `'1'` hay miles (LESA 8.381 solo oct 2026).
+- Alcance acotado: escaneadas las 66 queries SAP del repo, "Gastos Fijos" es la ÚNICA que usa `[%2]`/`[%3]`.
+- Hallazgo secundario (SIN resolver, informado como follow-up): el config de Gastos Fijos usa `date_column: "TaxDate"` para el DEDUP incremental pero la query filtra por `RefDate` ([%0]/[%1]) → posible drift en ventanas incrementales.
+
+### Logrado
+- `lib/sap_conn.py:50`: `account_start = "1"` (era `"100000"`); `[%3]` sigue en `"999999"`.
+- Post-fix reload del tablero: `python main.py contables sap "Gastos Fijos"` → `QueryparaBasedeDatosGastosFijos` pasó de ~1.69M a ~4.23M filas; actualmente 2.543.277 filas con cuentas iniciadas en "1".
+- Docs actualizados: diagrama Sección 2 (línea [%2] del pipeline SAP), Sección 8 (condición de `replace_sap_parameters` en el bloque etl_sap.py) y Sección 9 (responsabilidad de `lib/sap_conn.py`); `docs/pipeline-sap_core.md:19` (default 1-999999).
+
+### Próximos pasos
+- Preguntar al humano si quiere subir los cambios a Gitea (regla de oro: NUNCA commit/push sin OK explícito; origin/master, repo aabeijon/ETL). Archivos candidatos: lib/sap_conn.py + docs (diagrama, pipeline-sap_core.md, MEMORIA.md).
+- Follow-up sugerido: revisar el config de Gastos Fijos (`date_column: "TaxDate"` vs filtro por `RefDate`) para el DEDUP incremental → posible drift en ventanas.
+
+### Archivos relevantes
+- /srv/etl/lib/sap_conn.py — `replace_sap_parameters` (línea 50): `account_start = "1"` (fix 2026-10-06).
+- /srv/etl/tableros/contables/config.json — ref: query "Gastos Fijos" con `date_column: "TaxDate"` (posible drift vs `RefDate`; follow-up).
+- /srv/etl/tableros/contables/transformer.py — ref (no modificado).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2 (línea [%2] del pipeline SAP), 8 (replace_sap_parameters) y 9 (lib/sap_conn.py) actualizadas.
+- /srv/etl/docs/pipeline-sap_core.md — línea 19: default del rango de cuentas 1-999999 (fix documentado).
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-06].
+
+---
+
+## [2026-10-08] Gastos Fijos de contables: job horario con ventana móvil de 6 meses (run_separate)
+
+### Objetivo
+Tras el fix previo del rango de cuentas [%2]→"1" (2026-10-06), el usuario pidió que la query "Query para Base de Datos / Gastos Fijos" del tablero contables se actualice cada 1 hora con los últimos 6 meses, en lugar del incremental de 5 minutos con 3 días. Se implementó: configuración de 180 días + RefDate + `run_separate`, skip en el barrido de 5 min, soporte CLI de filtro incremental, y job horario propio en el scheduler.
+
+### Descubrimientos
+- El DEDUP incremental de Gastos Fijos usaba `date_column: "TaxDate"` pero la query filtra por `T0."RefDate" >= [%0]` → drift documentado en Sección 8 del diagrama; el cambio a `RefDate` alinea el DEDUP con el filtro real.
+- `run_separate: true` es clave NUEVA en el repo (primer uso): en modo incremental SIN filtro de query, la query se salta con log "programada por separado (run_separate)" (lib/etl_sap.py:231-233); con `query_filter` seteado NO se salta.
+- El barrido `contables_inc` (300s, prio 1) ya NO corre esta query → la ventana móvil de 6 meses solo la ejecuta el job horario.
+- El `sap_full` de 8h sigue haciendo full load normal de la query (sin cambios).
+
+### Logrado
+- `tableros/contables/config.json`: "Query para Base de Datos / Gastos Fijos" pasó de `incremental: {lookback_days: 3, date_column: "TaxDate"}` a `{lookback_days: 180, date_column: "RefDate", run_separate: true}` (180 = 6 meses).
+- `lib/etl_sap.py` (~línea 231): en modo incremental SIN filtro de query, query con `incremental.run_separate: true` se salta con log "programada por separado (run_separate)".
+- `lib/etl_cli.py` (~líneas 109-112): soporte de filtro de query en modo incremental — `python main.py <tablero> <fuente> incremental "<filtro>"` (args[3] cuando args[2]=='incremental').
+- `scheduler.py` (~líneas 47-53): nuevo job `contables_gastosfijos` (interval 3600s = 1h, priority 3, cmd `main.py contables sap incremental "Gastos Fijos"`, log `cron_contables_gastosfijos.log`) → SCHEDULE = 40 pipelines.
+- Verificado: corrida de prueba y primer tick real del scheduler (2026-10-08 11:41): 511.414 filas, exit 0, 1m13s; la tabla conserva cuentas `1.*` (2,54M filas) y el histórico desde 2021-06.
+- Guardias (config-guardian, code-guardian, scheduler-auditor) aprobaron.
+
+### Próximos pasos
+- Pedir OK humano para push a Gitea (regla de oro: NUNCA commit/push sin OK explícito; origin/master, repo aabeijon/ETL). Archivos candidatos: tableros/contables/config.json, lib/etl_sap.py, lib/etl_cli.py, scheduler.py + docs.
+- Pendiente NO bloqueante: agregar bloque de logrotate para `cron_contables_gastosfijos.log` (36º cron_*.log; igual que cron_maestros.log, pendiente).
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — Gastos Fijos: incremental {lookback_days: 180, date_column: "RefDate", run_separate: true} (2026-10-08).
+- /srv/etl/lib/etl_sap.py — skip por `run_separate` en incremental sin filtro de query (líneas ~231-233).
+- /srv/etl/lib/etl_cli.py — filtro de query en modo incremental: args[3] (líneas ~109-112).
+- /srv/etl/scheduler.py — entry `contables_gastosfijos` (3600s/prio3, `main.py contables sap incremental "Gastos Fijos"` → cron_contables_gastosfijos.log); SCHEDULE = 40 pipelines.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 2.2, 3.1, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/tablero-contables.md — fila de Gastos Fijos actualizada (180d/RefDate/run_separate → job horario) y Sección 4 de características.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-08].

@@ -55,8 +55,9 @@
       "query": "Query para Base de Datos / Gastos Fijos",
       "table_name": "QueryparaBasedeDatosGastosFijos",
       "incremental": {
-        "lookback_days": 3,
-        "date_column": "TaxDate"
+        "lookback_days": 180,
+        "date_column": "RefDate",
+        "run_separate": true
       }
     },
     {
