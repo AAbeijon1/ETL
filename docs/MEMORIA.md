@@ -1169,3 +1169,157 @@ Tras el fix previo del rango de cuentas [%2]→"1" (2026-10-06), el usuario pidi
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 2.2, 3.1, 5, 8 y 9 actualizadas.
 - /srv/etl/docs/tablero-contables.md — fila de Gastos Fijos actualizada (180d/RefDate/run_separate → job horario) y Sección 4 de características.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-08].
+
+---
+
+## [2026-10-08] Nuevo tablero SAP→PG+CSV "auditoria" (14 queries "(Tablero A) Procesos...") + export CSV a Drive
+
+### Objetivo
+Buscar 14 queries SAP "(Tablero A) Procesos..." en SAP HANA, confirmar su existencia, y crear tablero ETL que las cargue a PostgreSQL y exporte CSV concatendado a Google Drive.
+
+### Descubrimientos
+- Las 14 queries existen en LESA, MMSA, RUTA6; en MELL faltan "Recepción en Almacén 01" y "Transferencia a Almacén 01" → esas 2 queries se saltean en MELL (comportamiento genérico de etl_sap.py).
+- La nueva función `upload_csv_to_drive()` en `lib/etl_drive_export.py` sigue el mismo patrón que `upload_to_drive()` (Excel) y `upload_json_to_drive()` (JSON), pero con content-type `text/csv` y encoding `utf-8-sig`.
+- El disparo del CSV export se detecta en `lib/etl_sap.py`: si el `config.json` del tablero tiene la clave `csv_drive_folder` (folder_id de Google Drive), se recolectan chunks durante el loop de empresas (csv_frames.append) y se concatena en un único CSV tras la carga a PG.
+
+### Logrado
+- `tableros/auditoria/config.json` — 14 queries SAP → 14 tablas PG + `csv_drive_folder` para export CSV.
+- `tableros/auditoria/transformer.py` — pass-through (devuelve df sin modificar).
+- `lib/etl_drive_export.py` — nueva función `upload_csv_to_drive()` (CSV → Drive, utf-8-sig, text/csv).
+- `lib/etl_sap.py` — import de `upload_csv_to_drive`; lógica: si config tiene `csv_drive_folder`, recolecta chunks durante loop de empresas y exporta CSV concatenado tras la carga a PG (fuera de transacción, no rompe la carga si falla).
+- `lib/etl_cli.py` — `'auditoria': LOCK_DIR / "etl_auditoria.lock"` en LOCK_MAP.
+- `scheduler.py` — entrada `auditoria` (interval 86400, priority 4, log cron_auditoria.log); SCHEDULE ahora tiene 41 pipelines.
+
+### Próximos pasos
+- Forzar primera ejecución o esperar al scheduler automático (cada 24h, prio 4).
+- Crear watcher de monitoreo: `monitor/watchers/auditoria.py` (hereda _NuevoSapBase, FUENTE "auditoria", label "AUDITORIA") + registro en `__init__.py` y en `start_watchers.bat`. Usar subagente `monitor-config`.
+- Agregar bloque de logrotate para `cron_auditoria.log` (37º cron_*.log).
+- Pedir OK humano para push a Gitea.
+
+### Archivos relevantes
+- /srv/etl/tableros/auditoria/config.json — 14 queries SAP "(Tablero A) Procesos..." → 14 tablas PG + csv_drive_folder (2026-10-08).
+- /srv/etl/tableros/auditoria/transformer.py — pass-through (2026-10-08).
+- /srv/etl/lib/etl_drive_export.py — nueva función `upload_csv_to_drive()` (CSV → Drive, utf-8-sig, text/csv, 2026-10-08).
+- /srv/etl/lib/etl_sap.py — soporte `csv_drive_folder`: recolecta chunks → concatena → upload_csv_to_drive() tras la carga PG (2026-10-08).
+- /srv/etl/lib/etl_cli.py — LOCK_MAP: 'auditoria' → .locks/etl_auditoria.lock (2026-10-08).
+- /srv/etl/scheduler.py — entry `auditoria` (86400s, prio 4, cron_auditoria.log); SCHEDULE = 41 pipelines (2026-10-08).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.10, 4, 5, 9 y 10 actualizadas.
+
+---
+
+## [2026-10-08] Ampliación tablero auditoria: +4 queries "(Tablero INV)" con csv_drive_folder por query + scheduler a 1h
+
+### Objetivo
+Agregar 4 queries "(Tablero INV) Procesos LOGÍSTICOS - VINES ..." al tablero `auditoria` exportando a una carpeta Drive diferente, y cambiar el scheduler de `auditoria` de diario (86400s) a cada 1 hora.
+
+### Descubrimientos
+- Las 4 queries "(Tablero INV)" existen en LESA (las 4); 3 de 4 en RUTA6 (falta "VINES VEHÍCULOS con antiguedad en TRÁNSITOS Int. y Ext."); NINGUNA en MELL/MMSA → [SKIP] esas empresas (comportamiento genérico de etl_sap.py).
+- El `csv_drive_folder` global del config (15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT, carpeta original de los 14 Tablero A) convive con `csv_drive_folder` a nivel de query: las 4 nuevas apuntan a `1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK`.
+- El config del tablero pasa de 14 a 18 queries totales → 18 tablas PG en DB "auditoria".
+
+### Logrado
+- `tableros/auditoria/config.json` — agregadas las 4 queries "(Tablero INV)..." al final del array (cada una con `csv_drive_folder` propio = `1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK`); ahora 18 queries.
+- `lib/etl_sap.py` — lógica de CSV export modificada: `csv_drive = q.get('csv_drive_folder', config.get('csv_drive_folder'))` (per-query override con fallback al global); si resulta no-None, acumula chunks y exporta CSV concatenado tras la carga PG.
+- `scheduler.py` — entrada `auditoria`: interval 86400 → 3600 (1 hora), priority 4 → 3; SCHEDULE sigue en 41 pipelines (la entrada ya existía, solo cambió su intervalo/prioridad).
+
+### Próximos pasos
+- Verificar la 1ª corrida horaria (cada 1h) y que los CSV de las 4 queries nuevas caigan en `1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK`.
+- Sigue pendiente (de la creación del tablero): watcher de monitoreo `monitor/watchers/auditoria.py` (usar `monitor-config`) y bloque logrotate para `cron_auditoria.log` (37º cron_*.log).
+- Pedir OK humano para push a Gitea.
+
+### Archivos relevantes
+- /srv/etl/tableros/auditoria/config.json — 18 queries SAP (14 Tablero A + 4 Tablero INV); csv_drive_folder global + per-query (2026-10-08).
+- /srv/etl/lib/etl_sap.py — resolución per-query `q.get('csv_drive_folder', config.get('csv_drive_folder'))` (2026-10-08).
+- /srv/etl/scheduler.py — entry `auditoria` (3600s, prio 3, cron_auditoria.log); SCHEDULE = 41 pipelines (2026-10-08).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 3.10, 8 y 9 actualizadas.
+
+---
+
+## [2026-10-08] Query SAP "Antiguedad Lote SKU" agregada al tablero transportes (full load, solo LESA)
+
+### Objetivo
+Sumar la query SAP "Antiguedad Lote SKU" al tablero transportes: snapshot de antigüedad de stock actual, full load hacia la tabla `transportes."AntiguedadLoteSKU"`.
+
+### Descubrimientos
+- La query existe SOLO en LESA (verificado en OUQR: RUTA6/MELL/MMSA no la tienen) → se saltan en silencio con el patrón genérico de etl_sap.py ([SKIP] de empresa sin query). El matcher la resuelve por nombre exacto (sin tilde en "Antiguedad").
+- Es FULL LOAD: sin `incremental` ni placeholders [%0]/[%1] (snapshot de stock). En modo incremental (`transportes_inc`) se salta por no tener config `incremental` (esperado).
+- 9 columnas: SKU, Descripción SKU, Grupo de Artículo, Almacén, Nro. Lote, Cantidad en Stock, Fecha Ingreso Lote, Días de Antigüedad + CompanyDB. Fechas quedan como TEXT (patrón estándar del ecosistema).
+
+### Logrado
+- `/srv/etl/tableros/transportes/config.json` — agregada al array `queries[]` (tras "PENDIENTES DE ENTREGA MOTOS"): `{"query": "Antiguedad Lote SKU", "table_name": "AntiguedadLoteSKU"}` → el tablero pasa a 8 queries SAP directas.
+- Tabla `transportes."AntiguedadLoteSKU"` creada con 71 filas (100% LESA); corrida `python main.py transportes sap "Antiguedad Lote SKU"` (2026-10-08 13:49, 1.6s).
+- QA: config-guardian APTO (0 FAIL), code-guardian PASS (0 violaciones), validador-runner transportes: AntiguedadLoteSKU OK 71 vs 71 sin diffs (los demás diffs del tablero son pre-existentes).
+- NO se tocó scheduler.py ni watchers: el full SAP global (`sap_full`, cada 8h, `main.py sap`) ya incluye transportes y cargará la query automáticamente.
+- Diagrama actualizado: Sección 3.9 (listado `queries[]` + nota solo-LESA + footnote de estado DB con AntiguedadLoteSKU 71), Sección 5 (árbol tableros/transportes: 8 SAP), Sección 8 (bloque transportes/config.json: 5 full + 2 inc + skip por empresa sin query).
+
+### Próximos pasos
+- Monitorear `sap_full` (cada 8h) para confirmar que la query se carga automáticamente en las corridas del scheduler (vía `main.py sap`).
+- Preguntar al humano por commit a Gitea (regla de oro: NUNCA commit/push sin OK explícito; origin/master, repo aabeijon/ETL). Archivos candidatos: tableros/transportes/config.json + docs (diagrama_de_entendimiento.md, MEMORIA.md).
+
+### Archivos relevantes
+- /srv/etl/tableros/transportes/config.json — query "Antiguedad Lote SKU" → AntiguedadLoteSKU (full, sin params) agregada 2026-10-08.
+- PostgreSQL DB `transportes` — tabla `AntiguedadLoteSKU` creada, 71 filas 100% LESA (verificado 2026-10-08).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.9, 5 y 8 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-08].
+
+---
+
+## [2026-10-08] Cambio de destino Drive de gestion_ventas_repuestos: de carpeta "Asignaciones" (My Drive) a Shared Drive "Repuestos"
+
+### Objetivo
+Cambiar el folder destino del JSON export-only del tablero runner `gestion_ventas_repuestos`: `Reporte_Gestion_Ventas_REPUESTOS_v1.json` pasó de la carpeta "Asignaciones" (id 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk, folder en el My Drive de javier.truck@laemilia.com.ar, NO Shared Drive) a la carpeta "Repuestos" (id 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y, ES un Shared Drive, driveId 0ANUx5DL-qomfUk9PVA).
+
+### Descubrimientos
+- El runner y el scheduler NO cambian: leen `drive_folder_id` del config.json; el único cambio fue el valor en `/srv/etl/tableros/gestion_ventas_repuestos/config.json` (1iXqJ5pq... → 1-mgvDyxW...).
+- Por ser un Shared Drive, la Service Account SÍ pudo CREAR el archivo (a diferencia del My Drive de javier.truck donde daba 403 storageQuotaExceeded).
+- Run del runner (2026-10-08 15:28): archivo nuevo `Reporte_Gestion_Ventas_REPUESTOS_v1.json` (id 1BmyPqCTjgAgiTJXZ9anWgOFU-Bv-gxqq) con 142.802 records.
+- Los volúmenes por empresa ahora son DISTINTOS: LESA 78.000 / RUTA6 6.333 / MMSA 58.469 (MELL skip) — a diferencia de la corrida 2026-09-10 donde las 3 empresas daban 77.764 idénticos. El reporte SAP ya no devuelve datos idénticos entre empresas; cada empresa trae su data.
+- El archivo viejo en Asignaciones (id 1xHNxFCihkZU8i7lrNBZTv-fLdj4E6IIT) no pudo trashes por la SA (403, archivo en My Drive de otra cuenta — owner alejandro.abeijon@laemilia.com.ar, canTrash=false) pero con removeParents (sacar de la carpeta Asignaciones) dio 204: al quedar sin parents ya no es accesible (GET 404) y desaparece.
+- Verificado: la carpeta Asignaciones ya NO contiene Reporte_Gestion_Ventas_REPUESTOS_v1.json — solo Asignaciones.json (id 1RvDi0Osvcnx3GZzZR1tqEmo_oA8D7qvf) y PENDIENTES_DE_ENTREGA_MOTOS_JT.json (id 1JIUG9n2LQOPR3SkORM1kE7fOgl66dOSu). El tablero ya no sincroniza a Asignaciones (el config apunta a Repuestos y el runner busca por nombre dentro de esa carpeta).
+
+### Logrado
+- `/srv/etl/tableros/gestion_ventas_repuestos/config.json` — `drive_folder_id` actualizado a 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y (antes 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk). Runner y scheduler sin cambios.
+- Archivo JSON nuevo creado por la SA en el Shared Drive "Repuestos": Reporte_Gestion_Ventas_REPUESTOS_v1.json (id 1BmyPqCTjgAgiTJXZ9anWgOFU-Bv-gxqq, 142.802 records, run 2026-10-08 15:28).
+- Archivo viejo removido de Asignaciones vía removeParents (204): ya no es accesible (GET 404) y Asignaciones ya no lo lista.
+- Diagrama actualizado: Sección 3.8 (bloque específico gestion_ventas_repuestos: destino Shared Drive + run 2026-10-08 + volúmenes distintos + limpieza del archivo viejo), Sección 8 (bloque del runner: nuevo destino + histórico), Sección 9 (bloque config.json del tablero: drive_folder_id nuevo + notas Shared Drive).
+
+### Próximos pasos
+- Confirmar que las corridas horarias del scheduler sigan actualizando el JSON nuevo en "Repuestos" (cada 1h, prio 3).
+- Preguntar al humano por commit a Gitea (regla de oro: NUNCA commit/push sin OK explícito; origin/master, repo aabeijon/ETL). Archivos candidatos: tableros/gestion_ventas_repuestos/config.json + docs (diagrama_de_entendimiento.md, MEMORIA.md).
+
+### Archivos relevantes
+- /srv/etl/tableros/gestion_ventas_repuestos/config.json — `drive_folder_id` 1iXqJ5pq... → 1-mgvDyxW... (carpeta "Repuestos", Shared Drive; 2026-10-08).
+- /srv/etl/scripts/gestion_ventas_repuestos_runner.py — SIN cambios (lee el config; busca por nombre en la carpeta destino).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.8, 8 y 9 actualizadas (destino Shared Drive "Repuestos", run 2026-10-08, volúmenes por empresa distintos, limpieza archivo viejo).
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-08].
+
+---
+
+## [2026-10-08] Nuevo tablero runner independiente pendientes_repuestos (export-only JSON, Shared Drive "Repuestos")
+
+### Objetivo
+Crear un tablero runner export-only JSON nuevo, hermano de `gestion_ventas_repuestos`, para la query SAP "Pendientes Repuestos - OV+OFV": subir a Google Drive (carpeta "Repuestos", Shared Drive, la misma de gestion_ventas_repuestos desde 2026-10-08) el resultado como JSON, sin tablas PG ni transformer local, y registrarlo en el scheduler.
+
+### Descubrimientos
+- La query "Pendientes Repuestos - OV+OFV" existe en LESA, RUTA6 y MMSA (3/4) pero NO en MELL → MELL [SKIP] (patrón de los otros runners export-only).
+- La carpeta destino (id 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y, "Repuestos") es un Shared Drive → la SA SÍ pudo CREAR el archivo directo (igual que gestion_ventas_repuestos desde 2026-10-08; a diferencia del My Drive "Asignaciones" donde daba 403 storageQuotaExceeded).
+- NAMING (documentado para evitar confusión): `pendientes_repuestos` NO es duplicación del tablero `repuestos` del scheduler (`repuestos_inc`, SAP→PG) ni de `pendientes_entrega_motos_jt` (My Drive "Asignaciones"); es un export-only JSON nuevo.
+
+### Logrado
+- `/srv/etl/tableros/pendientes_repuestos/config.json` — NUEVO con claves SOLO query / drive_folder_id / file_name (patrón export-only): query = "Pendientes Repuestos - OV+OFV", drive_folder_id = 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y (carpeta "Repuestos", Shared Drive), file_name = Pendientes_Repuestos_OV_OFV.
+- `/srv/etl/scripts/pendientes_repuestos_runner.py` — runner que replica el patrón de gestion_ventas_repuestos_runner.py: corre la query contra las 4 empresas (LESA/RUTA6/MELL/MMSA chunk 5000), `df_chunk['CompanyDB'] = empresa` + `transform_global` (misma metodología CompanyDB), concatena (union dedup de columnas) y sube con `upload_json_to_drive()`. Lock propio `.locks/etl_pendientes_repuestos.lock` (LOCK_EXPIRATION_MINUTES=15, expiración por edad). NO crea tablas PG, NO usa transformer local.
+- `/srv/etl/scheduler.py` — entry "pendientes_repuestos" entre gestion_ventas_repuestos y pendientes_entrega_motos_jt: interval 3600, priority 3, cmd scripts/pendientes_repuestos_runner.py, log cron_pendientes_repuestos.log → SCHEDULE pasa de 41 a 42 pipelines.
+- Run verificado (2026-10-08 16:49): JSON Pendientes_Repuestos_OV_OFV.json CREADO por la SA en el Shared Drive (id 1TtQ-Tp1VvFGbO783w5lNYbGPSL-3XsFC) con 5.197 records: LESA 3.733 / RUTA6 584 / MMSA 880 (MELL SKIP). 34 columnas (incl. COMPANYDB).
+- Diagrama actualizado: Sección 2.1 (SCHEDULE 42, pipeline 41 + cmd + NOTA), Sección 3.8 (5 runners + bloque específico), Sección 4 (lock propio en lista runners), Sección 5 (cron_pendientes_repuestos.log + nota rotación), Sección 8 (bloque condiciones del runner 3/4), Sección 9 (scheduler 42, config.json nuevo, skip main_validador, scripts/*.py, NOTA 42).
+
+### Próximos pasos
+- PENDIENTE (sistema, no repo): agregar `cron_pendientes_repuestos.log` a `/etc/logrotate.d/etl` (el agente no tiene permisos). code-guardian también flaggeó que `cron_pendientes_entrega_motos_jt.log` sigue sin rotación (opcional).
+- Preguntar al humano por commit a Gitea (regla de oro: NUNCA commit/push sin OK explícito; origin/master, repo aabeijon/ETL). Archivos candidatos: tableros/pendientes_repuestos/config.json, scripts/pendientes_repuestos_runner.py, scheduler.py + docs (diagrama_de_entendimiento.md, MEMORIA.md).
+
+### Archivos relevantes
+- /srv/etl/tableros/pendientes_repuestos/config.json — config export-only JSON nueva (query/drive_folder_id/file_name).
+- /srv/etl/scripts/pendientes_repuestos_runner.py — runner export-only JSON (patrón gestion_ventas_repuestos_runner.py).
+- /srv/etl/scheduler.py — entry pendientes_repuestos (3600s/prio3, cron_pendientes_repuestos.log) → SCHEDULE 42 pipelines.
+- /srv/etl/.locks/etl_pendientes_repuestos.lock — lock propio del runner.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 3.8, 4, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-08].

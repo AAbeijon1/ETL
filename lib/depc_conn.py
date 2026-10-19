@@ -15,6 +15,9 @@ from sqlalchemy import text
 
 MAX_LIMIT = 1000
 
+DETALLE_FILTRADO_TABLE = "Detalle_Pedidos_Filtrados"
+EXCLUDE_MODELOS = ("FLETE", "FLETES", "BAULERA", "VARIOS")
+
 
 def get_date_ranges(start_date_str, end_date_str, days_per_block=30):
     """Genera rangos de fechas para batching."""
@@ -96,6 +99,31 @@ def normalize_pedido(row):
         'area': _clean_unicode(row.get('area')),
         'detalles': detalles_text
     }
+
+
+def rebuild_detalle_filtrado(engine, view_name):
+    """Reconstruye la tabla filtrada (solo motos) desde la vista desanidada.
+
+    Misma metodología que la vista {table}_Detalle: se comparte entre todos los
+    tableros DEPC (carros y contables) sin config por tablero.
+    """
+    exclude = ", ".join(f"'{m}'" for m in EXCLUDE_MODELOS)
+    with engine.connect() as conn:
+        exists = conn.execute(text(
+            "SELECT EXISTS (SELECT 1 FROM information_schema.views "
+            "WHERE table_schema = 'public' AND table_name = :v)"
+        ), {"v": view_name}).scalar()
+    if not exists:
+        log_info(f"[DEPC] Vista {view_name} no encontrada, se omite {DETALLE_FILTRADO_TABLE}")
+        return
+    with engine.begin() as conn:
+        conn.execute(text(f'DROP TABLE IF EXISTS "{DETALLE_FILTRADO_TABLE}" CASCADE'))
+        conn.execute(text(f'''
+            CREATE TABLE "{DETALLE_FILTRADO_TABLE}" AS
+            SELECT * FROM "{view_name}"
+            WHERE modelo NOT IN ({exclude})
+        '''))
+    log_info(f"[OK] Tabla {DETALLE_FILTRADO_TABLE} reconstruida desde {view_name} (solo motos)")
 
 
 def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_date=None,
@@ -212,6 +240,9 @@ def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_da
         with engine.begin() as conn:
             conn.execute(text(view_sql))
         log_info(f"[OK] View {table_name}_Detalle creada ({total_records} filas)")
+
+    if total_records > 0:
+        rebuild_detalle_filtrado(engine, f"{table_name}_Detalle")
 
     log_source_total("DEPC", total_records)
     return total_records

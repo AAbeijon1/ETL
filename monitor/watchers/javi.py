@@ -34,8 +34,9 @@ class JaviWatcher(BaseWatcher):
         payload = {"estado": estado, "timestamp": ts, "fuente": fuente}
         if tablero:
             payload["tablero"] = tablero
+        if self._current_brand:
+            payload["marca"] = self._current_brand
         payload.update(extra)
-        ok = False
         try:
             resp = requests.post(self.webhook_url, json=payload, timeout=5)
             if resp.ok:
@@ -43,16 +44,10 @@ class JaviWatcher(BaseWatcher):
                 print(f"[{fuente.upper()}] {tablero:20s} | {estado:20s} | 200{extra_str}")
             else:
                 print(f"[{fuente.upper()}] {tablero:20s} | {estado:20s} | {resp.status_code}")
-            ok = resp.ok
+            return resp.ok
         except requests.ConnectionError:
             print(f"[{fuente.upper()}] Could not connect to {self.webhook_url}")
-        if self._current_brand:
-            agg = dict(payload, fuente=self.FUENTE)
-            try:
-                requests.post(self.webhook_url, json=agg, timeout=5)
-            except requests.ConnectionError:
-                pass
-        return ok
+            return False
 
     PIPELINE = {
         "label": "JAVI CIFS",
@@ -104,6 +99,7 @@ class JaviWatcher(BaseWatcher):
             duration_sec = int(m.group(2))
             total_sec = duration_min * 60 + duration_sec
             emit(self._build_event("", "SYNC_END", detalle=line.strip(), duration_seconds=total_sec))
+            self._current_brand = None
             return {"tablero": None}
 
         m = self._patterns["FIN"].search(line)

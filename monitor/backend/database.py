@@ -158,6 +158,36 @@ def create_tablero_run(sync_run_id: int, name: str, start_time: str | None = Non
         conn.close()
 
 
+def get_open_tablero_run(sync_run_id: int, name: str) -> dict | None:
+    conn = _get_conn()
+    try:
+        row = conn.execute(
+            "SELECT * FROM tablero_run WHERE sync_run_id=? AND name=? AND status='processing' ORDER BY id DESC LIMIT 1",
+            (sync_run_id, name),
+        ).fetchone()
+        return dict(row) if row else None
+    finally:
+        conn.close()
+
+
+def close_stale_tablero_runs(threshold_iso: str):
+    conn = _get_conn()
+    try:
+        conn.execute(
+            "UPDATE tablero_run SET status='interrupted', end_time=? "
+            "WHERE status='processing' AND start_time < ?",
+            (now_iso(), threshold_iso),
+        )
+        conn.execute(
+            "UPDATE query_run SET status='interrupted' "
+            "WHERE status='extracting' AND tablero_run_id IN "
+            "(SELECT id FROM tablero_run WHERE status='interrupted')"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def close_tablero_run(tablero_id: int, end_time: str, status: str = "completed"):
     conn = _get_conn()
     try:
@@ -173,6 +203,12 @@ def close_tablero_run(tablero_id: int, end_time: str, status: str = "completed")
 def create_query_run(tablero_run_id: int, query_name: str, tabla_name: str | None = None) -> int:
     conn = _get_conn()
     try:
+        existing = conn.execute(
+            "SELECT * FROM query_run WHERE tablero_run_id=? AND query_name=? AND status='extracting' ORDER BY id DESC LIMIT 1",
+            (tablero_run_id, query_name),
+        ).fetchone()
+        if existing:
+            return existing["id"]
         cur = conn.execute(
             "INSERT INTO query_run (tablero_run_id, query_name, tabla_name, status) VALUES (?, ?, ?, 'extracting')",
             (tablero_run_id, query_name, tabla_name),

@@ -21,6 +21,7 @@ class ETLStatusPayload(BaseModel):
     detalle: str | None = None
     total_rows: int | None = None
     duration_seconds: float | None = None
+    marca: str | None = None
 
 
 class ConnectionManager:
@@ -72,6 +73,8 @@ async def lifespan(_app: FastAPI):
     if orphan:
         db.close_sync_run(orphan["id"], db.now_iso(), 0, "interrupted")
         print(f"[DB] sync_run huérfano #{orphan['id']} cerrado")
+    db.close_stale_tablero_runs(db.now_iso())
+    print("[DB] tablero_run/query_run huérfanos (processing/extracting) cerrados")
 
     heartbeat_running = True
     metabase_running = True
@@ -133,9 +136,13 @@ async def receive_etl_status(payload: ETLStatusPayload):
     elif payload.estado == "INICIO":
         if current_sync_run_id is None:
             current_sync_run_id = db.create_sync_run(payload.timestamp, payload.fuente)
-        current_tablero_run_id = db.create_tablero_run(
-            current_sync_run_id, payload.tablero, payload.timestamp
-        )
+        existing = db.get_open_tablero_run(current_sync_run_id, payload.tablero)
+        if existing is not None:
+            current_tablero_run_id = existing["id"]
+        else:
+            current_tablero_run_id = db.create_tablero_run(
+                current_sync_run_id, payload.tablero, payload.timestamp
+            )
         current_query_run_id = None
 
     elif payload.estado == "EXTRAYENDO_SAP":

@@ -10,6 +10,30 @@
       }
     },
     {
+      "query": "Despachos de Importacion",
+      "table_name": "despachos_de_importacion",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "Fecha Contable"
+      }
+    },
+    {
+      "query": "Detalle de Transferencias de Stock",
+      "table_name": "detalle_de_transferencias_de_stock",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
+      "query": "Detalle de Solicitudes de Traslado",
+      "table_name": "detalle_de_solicitudes_de_traslado",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
+    },
+    {
       "query": "sincro_date",
       "table_name": "sincro_date"
     }

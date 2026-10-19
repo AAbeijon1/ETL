@@ -19,7 +19,19 @@
       "filter": {
         "MARCA": "TVS"
       },
-	  "exclude_blank": ["custmrName"]
+      "exclude_blank": ["custmrName"]
+    }
+  ],
+  "gsheet_exports": [
+    {
+      "source_table": "PATENTAMIENTOS_VINNES_ENRIQUECIDA",
+      "folder_id": "1HYGT5mzRSRSwycx987kXyOOaenF9BUcd",
+      "file_name": "Patentamientos_Enriquecidos_TVS",
+      "filter": {
+        "MARCA": "TVS"
+      },
+      "exclude_blank": ["custmrName"],
+      "sheet_name": "Datos"
     }
   ]
 }

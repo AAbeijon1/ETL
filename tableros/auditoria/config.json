@@ -1,0 +1,24 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {"query": "(Tablero A) Procesos COMERCIALES - DEVOLUCI\u00d3N o NC en Almac\u00e9n 01", "table_name": "tablero_a_devolucion_nc_alm01"},
+    {"query": "(Tablero A) Procesos COMPRAS - OC sin autorizaci\u00f3n Sup.", "table_name": "tablero_a_oc_sin_autorizacion"},
+    {"query": "(Tablero A) Procesos COMPRAS - Sol. de compra sin autorizaci\u00f3n Sup.", "table_name": "tablero_a_solped_sin_autorizacion"},
+    {"query": "(Tablero A) Procesos FINACIEROS - Facturas duplicadas", "table_name": "tablero_a_facturas_duplicadas"},
+    {"query": "(Tablero A) Procesos FINANCIEROS - Desv\u00edos de facturaci\u00f3n (l\u00ednea agregada en TT de Proveedor)", "table_name": "tablero_a_desvios_facturacion"},
+    {"query": "(Tablero A) Procesos FINANCIEROS - Modificaci\u00f3n de DMSD", "table_name": "tablero_a_modificacion_dmsd"},
+    {"query": "(Tablero A) Procesos FINANCIEROS - Se cre\u00f3 un SN sin su ID FISCAL", "table_name": "tablero_a_sn_sin_id_fiscal"},
+    {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - Desv\u00edos de Despacho (Entregas mayor OV)", "table_name": "tablero_a_desvios_despacho_ov"},
+    {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - Desv\u00edos de Despachos (l\u00ednea agregada en Entrega)", "table_name": "tablero_a_desvios_despachos_linea"},
+    {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - Desv\u00edos en Recepci\u00f3n (l\u00ednea agregada en Recepci\u00f3n)", "table_name": "tablero_a_desvios_recepcion"},
+    {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - EM sin autorizaci\u00f3n", "table_name": "tablero_a_em_sin_autorizacion"},
+    {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - SM sin autorizaci\u00f3n", "table_name": "tablero_a_sm_sin_autorizacion"},
+    {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - Recepci\u00f3n en Almac\u00e9n 01", "table_name": "tablero_a_recepcion_alm01"},
+    {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - Transferencia a Almac\u00e9n 01", "table_name": "tablero_a_transferencia_alm01"},
+    {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES MOTOS con antiguedad en PRODUCCI\u00d3N", "table_name": "tablero_inv_vines_motos_produccion", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"},
+    {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES MOTOS con antiguedad en RETENIDAS", "table_name": "tablero_inv_vines_motos_retenidas", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"},
+    {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES MOTOS con antiguedad en TR\u00c1NSITOS", "table_name": "tablero_inv_vines_motos_transitos", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"},
+    {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES VEH\u00cdCULOS con antiguedad en TR\u00c1NSITOS Int. y Ext.", "table_name": "tablero_inv_vines_vehiculos_transitos", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"}
+  ],
+  "csv_drive_folder": "15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT"
+}

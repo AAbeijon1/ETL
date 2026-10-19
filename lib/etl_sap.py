@@ -332,17 +332,15 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                 elapsed = time.time() - query_start
                 log_query_ok(query_name, 0, _format_elapsed(elapsed))
 
-            csv_drive = config.get('csv_drive_folder')
+            csv_drive = q.get('csv_drive_folder') if isinstance(q, dict) else None
+            if not csv_drive:
+                csv_drive = config.get('csv_drive_folder')
             if csv_drive and csv_frames:
                 try:
-                    csv_cols = list(all_cols)
                     for i, cf in enumerate(csv_frames):
-                        cf.columns = cf.columns.str.upper()
                         csv_frames[i] = cf.loc[:, ~cf.columns.duplicated()]
-                    for i, cf in enumerate(csv_frames):
-                        csv_frames[i] = cf.reindex(columns=csv_cols)
                     csv_df = pd.concat(csv_frames, ignore_index=True)
-                    csv_name = q.get('csv_file_name', table_name) if isinstance(q, dict) else table_name
+                    csv_name = q.get('csv_file_name', query_name) if isinstance(q, dict) else table_name
                     if upload_csv_to_drive(csv_df, csv_drive, csv_name):
                         log_export_ok("CSV", csv_name, len(csv_df))
                     del csv_df

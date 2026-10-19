@@ -18,6 +18,10 @@
       "table_name": "Series_retenidas_y_en_proceso_planta"
     },
     {
+      "query": "Series todos los almacenes - calidad",
+      "table_name": "Series_todos_los_almacenes_calidad"
+    },
+    {
       "query": "sincro_date",
       "table_name": "sincro_date"
     }

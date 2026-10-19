@@ -47,6 +47,10 @@
       "table_name": "pendientes_de_entrega_motos"
     },
     {
+      "query": "Antiguedad Lote SKU",
+      "table_name": "AntiguedadLoteSKU"
+    },
+    {
       "querygsheet_sap": "PENDIENTES DE ENTREGA MOTOS",
       "gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107",
       "file_name": "PENDIENTES DE ENTREGA MOTOS"

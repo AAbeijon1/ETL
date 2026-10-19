@@ -1,5 +1,3 @@
-import gc
-import re
 import time
 import pandas as pd
 import os
@@ -10,10 +8,11 @@ from lib.etl_shared import clean_name, _format_elapsed, load_local_transformer
 from lib.etl_pg import psql_insert_copy
 from lib.siomaa_conn import fetch_and_save_siomaa
 from lib.etl_drive_export import upload_to_drive
+from lib.gsheet_write import upload_dataframe_to_gsheet
 from lib.etl_logger import (
-    log_query_start, log_table_mapping, log_table_prepared, log_table_dropped,
-    log_source_progress, log_query_ok, log_query_skip, log_info,
-    log_incremental, log_source_total, log_export_start, log_export_ok
+    log_query_start, log_table_mapping, log_table_prepared,
+    log_query_ok, log_info,
+    log_incremental, log_export_start, log_export_ok
 )
 
 
@@ -210,56 +209,66 @@ def _enrich_siomaavs(engine, table_name):
 
 
 def _handle_siomaa_drive_exports(engine, config):
-    """Maneja exportaciones a Drive configuradas en el tablero Siomaa."""
-    drive_exports = config.get("drive_exports", [])
-    if not drive_exports:
+    """Maneja exportaciones a Drive y Google Sheets configuradas en el tablero Siomaa."""
+    for export in config.get("drive_exports", []):
+        _handle_siomaa_export(engine, export, kind="excel")
+
+    for export in config.get("gsheet_exports", []):
+        _handle_siomaa_export(engine, export, kind="gsheet")
+
+
+def _handle_siomaa_export(engine, export, kind="excel"):
+    """Exporta una tabla con filtros a Drive (Excel) o Google Sheets."""
+    source_table = export.get("source_table")
+    folder_id = export.get("folder_id")
+    file_name = export.get("file_name")
+    filters = export.get("filter", {})
+    exclude_blank_cols = export.get("exclude_blank", [])
+
+    if not source_table or not folder_id or not file_name:
+        log_info(f"[EXPORT] Configuración incompleta: {export}")
         return
 
-    for export in drive_exports:
-        source_table = export.get("source_table")
-        folder_id = export.get("folder_id")
-        file_name = export.get("file_name")
-        filters = export.get("filter", {})
-        exclude_blank_cols = export.get("exclude_blank", [])
+    label = "GSHEET" if kind == "gsheet" else "DRIVE EXCEL"
+    log_export_start(label, file_name)
+    try:
+        # Leer datos de la tabla
+        with engine.connect() as conn:
+            df = pd.read_sql(text(f'SELECT * FROM public."{source_table}"'), conn)
 
-        if not source_table or not folder_id or not file_name:
-            log_info(f"[EXPORT] Configuraci\u00f3n incompleta: {export}")
-            continue
+        if df.empty:
+            log_info(f"Sin datos en tabla '{source_table}' para exportar")
+            return
 
-        log_export_start("DRIVE EXCEL", file_name)
-        try:
-            # Leer datos de la tabla
-            with engine.connect() as conn:
-                df = pd.read_sql(text(f'SELECT * FROM public."{source_table}"'), conn)
+        # Aplicar filtros inclusivos si existen
+        for col, val in filters.items():
+            if col in df.columns:
+                df = df[df[col] == val]
+                log_info(f"Aplicado filtro: {col} = {val}")
 
-            if df.empty:
-                log_info(f"Sin datos en tabla '{source_table}' para exportar")
-                continue
+        # Excluir registros con valores en blanco en las columnas indicadas
+        for col in exclude_blank_cols:
+            if col in df.columns:
+                df = df[df[col].notna() & (df[col].astype(str).str.strip() != '')]
+                log_info(f"Excluidos blancos en: {col}")
 
-            # Aplicar filtros inclusivos si existen
-            for col, val in filters.items():
-                if col in df.columns:
-                    df = df[df[col] == val]
-                    log_info(f"Aplicado filtro: {col} = {val}")
+        if df.empty:
+            log_info(f"Sin datos tras aplicar filtros para '{file_name}'")
+            return
 
-            # Excluir registros con valores en blanco en las columnas indicadas
-            for col in exclude_blank_cols:
-                if col in df.columns:
-                    df = df[df[col].notna() & (df[col].astype(str).str.strip() != '')]
-                    log_info(f"Excluidos blancos en: {col}")
+        # Exportar
+        if kind == "gsheet":
+            ok = upload_dataframe_to_gsheet(df, folder_id, file_name, sheet_name=export.get("sheet_name", "Datos"))
+        else:
+            ok = upload_to_drive(df, folder_id, file_name)
 
-            if df.empty:
-                log_info(f"Sin datos tras aplicar filtros para '{file_name}'")
-                continue
+        if ok:
+            log_export_ok(label, file_name, len(df))
+        else:
+            log_info(f"Error subiendo '{file_name}' ({kind})")
 
-            # Exportar
-            if upload_to_drive(df, folder_id, file_name):
-                log_export_ok("DRIVE EXCEL", file_name, len(df))
-            else:
-                log_info(f"Error al subir '{file_name}' a Drive")
-
-        except Exception as e:
-            log_info(f"Error procesando exportaci\u00f3n '{file_name}': {e}")
+    except Exception as e:
+        log_info(f"Error procesando exportación '{file_name}': {e}")
 
 
 def process_siomal_tablero(engine, config, tablero_name, incremental_mode=False):

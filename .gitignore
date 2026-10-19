@@ -12,6 +12,8 @@ monitor/.env
 
 # Logs y salidas de runtime
 *.log
+*.log.*
+*.bkp*
 siomaa_full*.log
 
 # Estado y locks

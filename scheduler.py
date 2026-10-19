@@ -73,6 +73,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_gestion_ventas_repuestos.log"),
     },
     {
+        "name": "pendientes_repuestos",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "pendientes_repuestos_runner.py")],
+        "log": os.path.join(BASE_DIR, "cron_pendientes_repuestos.log"),
+    },
+    {
         "name": "pendientes_entrega_motos_jt",
         "interval": 3600,
         "priority": 3,
@@ -188,8 +195,8 @@ SCHEDULE = [
     },
     {
         "name": "auditoria",
-        "interval": 86400,
-        "priority": 4,
+        "interval": 3600,
+        "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "auditoria"],
         "log": os.path.join(BASE_DIR, "cron_auditoria.log"),
     },

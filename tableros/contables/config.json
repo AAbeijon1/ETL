@@ -36,6 +36,10 @@
       "table_name": "pendientesdeentrega"
     },
 	{
+      "query": "Reporte para Valuación de Inventario_Historia de Movimientos",
+      "table_name": "reporte_para_valuacion_de_inventario_historia_de_movimientos"
+    },
+	{
       "query": "Intercompany",
       "table_name": "intercompany"
     },
