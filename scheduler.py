@@ -101,6 +101,20 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_ventas.log"),
     },
     {
+        "name": "ventas_pendientes",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "ventas", "sap", "PENDIENTES DE ENTREGA MOTOS"],
+        "log": os.path.join(BASE_DIR, "cron_ventas_pendientes.log"),
+    },
+    {
+        "name": "ventas_facturacion",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "ventas", "sap", "INFORME DE FACTURACION"],
+        "log": os.path.join(BASE_DIR, "cron_ventas_facturacion.log"),
+    },
+    {
         "name": "transportes_inc",
         "interval": 3600,
         "priority": 3,
@@ -215,6 +229,13 @@ SCHEDULE = [
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "carros", "depc"],
         "log": os.path.join(BASE_DIR, "cron_carros.log"),
+    },
+    {
+        "name": "carros_inc",
+        "interval": 1800,
+        "priority": 2,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "carros", "depc", "incremental"],
+        "log": os.path.join(BASE_DIR, "cron_carros_inc.log"),
     },
     {
         "name": "contables_depc",

@@ -1323,3 +1323,125 @@ Crear un tablero runner export-only JSON nuevo, hermano de `gestion_ventas_repue
 - /srv/etl/.locks/etl_pendientes_repuestos.lock — lock propio del runner.
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 3.8, 4, 5, 8 y 9 actualizadas.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-08].
+
+---
+
+## [2026-10-19] Sync working tree a Gitea (commit 3ed12c3 → origin/master OK) + cierre de trabajo acumulado
+
+### Objetivo
+Sincronizar el working tree completo con Gitea: el usuario pidió subir TODO el trabajo acumulado pendiente. Se hizo QA previo (config-guardian, code-guardian, scheduler-auditor — todos PASS sin bloqueantes) y se commiteó + pusheó a `origin/master` (repo `aabeijon/ETL`) con aprobación humana. Esta entrada cierra el ciclo registrando el commit y actualizando el diagrama.
+
+### Descubrimientos
+- El commit `3ed12c3` agrupó 13 bloques de trabajo acumulado de sesiones previas (la mayoría ya documentados en entradas anteriores de esta MEMORIA; ver referencia en cada ítem):
+  1. **Tablero auditoria** (2026-10-08): 18 queries SAP "(Tablero A) Procesos..." + "(Tablero INV) Procesos..." → 18 tablas PG + export CSV a Drive (csv_drive_folder global 15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT; las 4 "(Tablero INV)" usan per-query 1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK que sobreescribe el global). Scheduler: auditoria interval 86400→3600, priority 4→3.
+  2. **Runners + tableros nuevos** (2026-09-28/2026-10-08): scripts/pendientes_repuestos_runner.py + tableros/pendientes_repuestos (query "Pendientes Repuestos - OV+OFV" → JSON Drive, folder 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y); scripts/pendientes_entrega_motos_jt_runner.py + tableros/pendientes_entrega_motos_jt (query "PENDIENTES DE ENTREGA MOTOS_JT" → JSON Drive, folder 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk). Pendientes_repuestos agregado al SCHEDULE (3600s, prio 3).
+  3. **Contables — query NUEVA full load** "Reporte para Valuación de Inventario_Historia de Movimientos" → tabla `reporte_para_valuacion_de_inventario_historia_de_movimientos` (16 cols TEXT, 191.814 filas, Fecha Cont 2021-06-01→2026-10-16, LESA/MMSA/RUTA6/MELL). Se sincroniza SOLO en sap_full (cada 8h), se saltea en contables_inc (sin incremental). — ÚNICO cambio realmente nuevo no documentado antes.
+  4. **lib/etl_siomal.py** (2026-09-16): refactor `_handle_siomaa_drive_exports` → `_handle_siomaa_export(engine, export, kind="excel"|"gsheet")`; nuevo soporte gsheet_exports (usa upload_dataframe_to_gsheet). Limpieza de imports muertos (gc, re, log_table_dropped, log_source_progress, log_query_skip, log_source_total).
+  5. **tableros/siomaavs/config.json** (2026-09-16): nuevo bloque gsheet_exports (PATENTAMIENTOS_VINNES_ENRIQUECIDA, MARCA=TVS, excluye blank custmrName, sheet "Datos", folder 1HYGT5mzRSRSwycx987kXyOOaenF9BUcd).
+  6. **lib/etl_sap.py** (2026-10-08/2026-10-19): export CSV por query — csv_drive_folder resolvido por query primero (q.get) o global; csv_name = query_name; se eliminó uppercase/reindex de cols previo (solo dedup de columnas duplicadas). NOTA QA: el gate de acumulación (etl_sap.py:304) usa SOLO `config.get('csv_drive_folder')` global → si alguien configura csv_drive_folder SOLO por query (sin global), no exporta; hoy correcto porque auditoria tiene ambos.
+  7. **lib/etl_drive_export.py** (2026-10-08/2026-10-19): nueva función upload_csv_to_drive() (CSV → Drive, utf-8-sig, update multipart con driveId, fallback local exports/drive/).
+  8. **lib/depc_conn.py** (2026-09-17): nueva rebuild_detalle_filtrado(engine, view_name) — reconstruye tabla Detalle_Pedidos_Filtrados (solo motos, excluye FLETE/FLETES/BAULERA/VARIOS) desde la vista {table}_Detalle tras cada carga DEPC (solo si total_records > 0).
+  9. **monitor/backend** (2026-09-18): get_open_tablero_run (reusa tablero_run en processing en vez de duplicar), close_stale_tablero_runs (cierra tablero_run processing antiguos y query_run extracting asociados), dedupe en create_query_run. main.py: al INICIO reusa tablero_run abierto; en lifespan cierra huérfanos.
+  10. **monitor/watchers/javi.py** (2026-09-18): agrega "marca" al payload; resetea _current_brand al SYNC_END; simplificado (retorna resp.ok, sin post agregado de marca).
+  11. **logrotate.conf**: bloque para cron_siomaa_full.log (2026-10-01).
+  12. **Otros configs**: comex +3 queries incrementales (despachos_de_importacion/Fecha Contable, detalle_de_transferencias_de_stock/DocDate, detalle_de_solicitudes_de_traslado/DocDate, lookback 2); calidad + "Series todos los almacenes - calidad" (full load); transportes + "Antiguedad Lote SKU" (full load); gestion_ventas_repuestos drive_folder_id 1iXqJ5pqC36lBR2CTuP7oBAI50uymVZUk→1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y; muchos config.json/transformer con cambio de modo 644→755.
+  13. **.gitignore**: agregado *.log.* (logs rotados .gz) y *.bkp*.
+- QA previo sin bloqueantes (registrados como pendientes):
+  - auditoria: descripción/MEMORIA anterior dice 19 queries, el archivo tiene 18 (verificar si falta una o corrección de count).
+  - contables/queries[3]: table_name "Informe Ofertas de Venta_Reporte " con espacio final (frágil).
+  - etl_sap.py:304: gate de csv_frames usa config.get('csv_drive_folder') global; si alguien configura csv_drive_folder SOLO por query (sin global), no exporta. Función hoy correcta (auditoria tiene ambos).
+  - siomaa_full_reload_runner.py: no toma etl_siomal.lock (riesgo ante main.py siomaa manual durante reload).
+  - Scheduler: inanición pre-existente de pipelines diarios con ventana (siomaa, javi_*) por overdue-guard (norm>=2) + prio 3 — no relacionado con los cambios.
+
+### Logrado
+- Commit `3ed12c3` pusheado a `origin/master` OK (repo aabeijon/ETL) con aprobación humana. Todo el trabajo acumulado quedó versionado (sin secretos: conf/, logs, *.db, cache/, exports/ siguen en .gitignore).
+- Diagrama actualizado en las secciones afectadas:
+  - **Sección 3.10** (auditoria/CSV export): gate de acumulación por global config (etl_sap.py:304), resolución per-query/global, csv_name = query_name, sin UPPER/reindex (dedup de duplicadas), upload_csv_to_drive con driveId + fallback exports/drive/.
+  - **Sección 3.3** (Siomaa): nota QA del runner semanal siomaa_full (no toma etl_siomal.lock).
+  - **Sección 5**: árbol de tableros contables (11 SAP: 5 inc — Gastos Fijos run_separate — + 6 full; + query NUEVA valuación de inventario con counts) y línea lib/etl_drive_export.py (Excel + JSON + CSV).
+  - **Sección 8**: bloque contables/transformer + nota de la query "Reporte para Valuación de Inventario_Historia de Movimientos" (full, solo sap_full, se saltea en inc).
+  - **Sección 9**: lib/etl_drive_export.py (upload_csv_to_drive), lib/etl_siomal.py (refactor _handle_siomaa_export + limpieza imports), contables/config.json (nota 2026-10-19 valuación), .gitignore (*.log.* + *.bkp*). SCHEDULE = 42 pipelines ya reflejado.
+- MEMORIA.md con esta entrada [2026-10-19].
+
+### Próximos pasos
+- Pendientes QA no bloqueantes: verificar count de queries de auditoria (18 vs 19); table_name de ofertas de venta con espacio final (frágil); decidir si se soporta csv_drive_folder solo por query (gate etl_sap.py:304); evaluar que siomaa_full_reload_runner.py tome etl_siomal.lock; inanición de pipelines diarios con ventana (overdue-guard + prio 3) — revisar prioridades si se degrada siomaa/javi_*.
+- Pendientes de sesiones previas sin cambios: watcher de monitoreo para auditoria (monitor/watchers/auditoria.py, usar monitor-config) y bloque logrotate para cron_auditoria.log; cron_pendientes_repuestos.log y cron_pendientes_entrega_motos_jt.log sin rotación (sistema, no repo).
+
+### Archivos relevantes
+- /srv/etl/tableros/auditoria/config.json + transformer.py — 18 queries SAP → 18 tablas PG + CSV a Drive (global + per-query) (2026-10-08).
+- /srv/etl/tableros/pendientes_repuestos/ + scripts/pendientes_repuestos_runner.py — runner export-only JSON (2026-10-08).
+- /srv/etl/tableros/pendientes_entrega_motos_jt/ + scripts/pendientes_entrega_motos_jt_runner.py — runner export-only JSON (2026-09-28).
+- /srv/etl/tableros/contables/config.json — query FULL "Reporte para Valuación de Inventario_Historia de Movimientos" → reporte_para_valuacion_de_inventario_historia_de_movimientos (2026-10-19; 16 cols TEXT, 191.814 filas, solo sap_full).
+- /srv/etl/lib/etl_siomal.py — _handle_siomaa_export(kind excel/gsheet) + limpieza imports muertos (2026-09-16/2026-10-19).
+- /srv/etl/lib/etl_sap.py — CSV export: csv_drive_folder per-query/global, csv_name = query_name, sin UPPER/reindex; gate global en :304 (2026-10-08/2026-10-19).
+- /srv/etl/lib/etl_drive_export.py — upload_csv_to_drive() con driveId + fallback local (2026-10-08/2026-10-19).
+- /srv/etl/lib/depc_conn.py — rebuild_detalle_filtrado() (2026-09-17).
+- /srv/etl/monitor/backend/{database.py,main.py} + monitor/watchers/javi.py — dedupe tablero_run/query_run + reaper huérfanos + marca (2026-09-18).
+- /srv/etl/scheduler.py — auditoria (3600s/prio3), pendientes_repuestos (3600s/prio3); SCHEDULE = 42 pipelines.
+- /srv/etl/logrotate.conf — bloque cron_siomaa_full.log (2026-10-01).
+- /srv/etl/.gitignore — *.log.* + *.bkp* (2026-10-19).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.3, 3.10, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-19].
+
+---
+
+## [2026-10-27] Frecuencias Metabase (pedido de Agustín): 3 jobs nuevos en scheduler + fix incremental DEPC + validación carros/ventas
+
+### Objetivo
+Pedido de Agustín de actualizar la frecuencia de tablas de Metabase: `Pedidos_Detalle` (Carro) cada 30 min, e informes de ventas que estaban en 8h pasan a 1h. Se agregaron 3 jobs al scheduler, se corrigió el camino incremental de DEPC (nunca ejecutado antes) y se validaron carros y ventas.
+
+### Descubrimientos
+- **Falso positivo del validador en carros**: `validate_depc()` cuenta SOLO LESA (usa `DEFAULT_BASE_URL` hardcodeado) mientras la tabla `Pedidos` de PG tiene LESA+MAGNY (multi-empresa desde 2026-08-31) → el DIF reportado NO es real. Mejora posible: iterar `dq["companies"]` en `validate_depc()` para sumar ambas empresas.
+- **sap_full caído / DIF −27 real en informe_de_ventas_motos**: `sap_full` no corre desde 2026-10-26 20:21 (~14.8h al momento, intervalo 8h) y el incremental de ventas solo cubre lookback 2 días → las filas con fecha retroactiva quedan afuera. Se recomienda re-correr el full SAP.
+- **Fix necesario en etl_depc.py (~línea 54)**: el DELETE de dedup incremental usaba `WHERE FECHA BETWEEN` SIN comillas → PostgreSQL foldaba a `fecha` (minúscula) y fallaba con `UndefinedColumn`; el camino incremental DEPC nunca se había ejecutado antes (carros/contables_depc siempre corrieron full 2026-01-01→hoy cada 4h). Fix aplicado: `WHERE "FECHA" BETWEEN` (comillas, case-sensitive). Tras el fix, run manual `main.py carros depc incremental` OK: LESA 36 + MAGNY 11 = 47 filas del último día.
+- **sync_history.db (monitor/backend) congelado** desde 2026-09-21 12:12: 60 runs en estado `running` sin cierre, max `sync_run.id` 11051 (los watchers no cierran runs desde esa fecha; tema pre-existente, sin acción hoy).
+- **El scheduler loguea "✓ nombre | duracion" SIN mirar el exit code**: un job que falla con exit=1 se marca igualmente ✓ (caso `carros_inc` 10:58, su 1er run con el DELETE roto). Posible mejora: chequear `returncode` en `run_shell()` y loguear ✗/FAIL.
+- El full `carros` (cada 4h) corre `main.py carros depc` SIN modo incremental → hace full 2026-01-01→hoy cada 4h; el nuevo `carros_inc` (cada 30 min) cubre la frescura entre fulls (incremental lookback 1 día).
+- Los nuevos jobs `ventas_pendientes`/`ventas_facturacion` corren FULL del query (no incremental): "PENDIENTES DE ENTREGA MOTOS" e "INFORME DE FACTURACION" pasan de actualizarse cada 8h (vía sap_full) a cada 1h.
+
+### Logrado
+- `/srv/etl/scheduler.py`: +3 jobs → SCHEDULE = 45 pipelines:
+  - `carros_inc` (2026-10-27): `main.py carros depc incremental`, interval 1800s (30 min), prio 2, log `cron_carros_inc.log` (insertado tras `carros`, antes de `contables_depc`).
+  - `ventas_pendientes`: `main.py ventas sap "PENDIENTES DE ENTREGA MOTOS"` (full), interval 3600s (1h), prio 3, log `cron_ventas_pendientes.log`.
+  - `ventas_facturacion`: `main.py ventas sap "INFORME DE FACTURACION"` (full), interval 3600s (1h), prio 3, log `cron_ventas_facturacion.log`. (ambos insertados tras `ventas_inc`).
+- `/srv/etl/lib/etl_depc.py` (~línea 54): fix DELETE incremental `'WHERE FECHA BETWEEN'` → `'WHERE "FECHA" BETWEEN'`. Primer run incremental DEPC en producción completado OK (47 filas, LESA 36 + MAGNY 11).
+- Validación: `informe_de_facturacion_motos` OK (129.386 = 129.386), `pendientes_de_entrega_motos` OK (2.861 = 2.861), `informe_de_ventas_motos` DIF −27 real (causa: sap_full caído, ver arriba), carros DIF (falso positivo, ver arriba).
+- Diagrama actualizado: Secciones 1, 2.1 (lista SCHEDULE 45 + comandos + nota historial), 3.4 (nota incremental DEPC), 8 (scheduler: SCHEDULE 45 + hallazgo exit code; etl_depc.py fix; main_validador falso positivo) y 9 (scheduler 45 + etl_depc fix + validador falso positivo).
+
+### Próximos pasos
+- Re-correr el full SAP (`main.py sap` o esperar próximo `sap_full`) para cerrar el DIF de `informe_de_ventas_motos` (filas retroactivas fuera del lookback 2 del incremental).
+- Mejorar `validate_depc()` para iterar `dq["companies"]` (sumar LESA+MAGNY) y eliminar el falso positivo de carros.
+- Revisar `run_shell()` del scheduler para chequear `returncode` y loguear ✓/✗ según el estado real (no solo duración).
+- Investigar `sync_history.db` congelado (60 runs `running` sin cierre desde 2026-09-21; revisar backend de monitoreo).
+- Solicitar aprobación humana para commit a Gitea (cambios en scheduler.py + lib/etl_depc.py + docs).
+
+### Archivos relevantes
+- /srv/etl/scheduler.py — +3 jobs (carros_inc, ventas_pendientes, ventas_facturacion) → SCHEDULE = 45 pipelines (2026-10-27).
+- /srv/etl/lib/etl_depc.py — fix ~línea 54: DELETE dedup incremental con `"FECHA"` entre comillas (2026-10-27).
+- /srv/etl/main_validador.py — sin cambios; hallazgo: validate_depc() solo LESA → falso positivo carros (pendiente mejora).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.4, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-27].
+
+---
+
+## [2026-10-27] Seguimiento: DIF de informe_de_ventas_motos cerrado con full SAP + validación TODO COINCIDE (entrada relacionada: "Frecuencias Metabase")
+
+### Objetivo
+Recuperar el DIF de −27 filas de `informe_de_ventas_motos` detectado en la entrada previa (causa: sap_full caído desde 26/10 20:21) y confirmar integridad de ventas con el validador.
+
+### Descubrimientos
+- `sap_full` estuvo hambreado (no corrió entre 26/10 20:21 y su retoma) — causa raíz aún sin investigar; queda pendiente (no urgente).
+- Pendientes heredados de la entrada previa, sin cambios: falso positivo del validador DEPC (`validate_depc()` cuenta SOLO LESA, debería iterar `dq["companies"]`), `run_shell()` del scheduler no detecta exit codes (marca ✓ aunque falle con exit=1), y `sync_history.db` congelado desde 2026-09-21.
+
+### Logrado
+- Ejecutado `python main.py ventas sap` (full del tablero ventas, duración 1m 4s) → recuperó las −27 filas de `informe_de_ventas_motos`.
+- Ejecutado `python main_validador.py ventas "INFORME"` → **TODO COINCIDE**: `informe_de_ventas_motos` SAP 157125 = PG 157125; `informe_de_facturacion_motos` SAP 129417 = PG 129417 (16 columnas validadas, 0 diffs).
+
+### Próximos pasos
+- Investigar por qué `sap_full` quedó hambreado (no corrió entre 26/10 20:21 y su retoma) — no urgente.
+- Corregir falso positivo del validador DEPC: iterar `dq["companies"]` en `validate_depc()` (hoy cuenta solo LESA).
+- Revisar `run_shell()` del scheduler para chequear exit codes (hoy no los detecta).
+- Verificar `sync_history.db` congelado desde 2026-09-21.
+
+### Archivos relevantes
+- /srv/etl/docs/MEMORIA.md — esta entrada de seguimiento [2026-10-27] (sin cambios en código; la entrada previa documenta scheduler.py + lib/etl_depc.py).

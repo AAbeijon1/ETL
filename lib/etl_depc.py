@@ -51,7 +51,7 @@ def process_depc_tablero(engine, config, tablero_name, incremental_mode=False):
             log_incremental(query_name, start_date, end_date)
             if engine:
                 with engine.connect() as conn:
-                    conn.execute(text(f'DELETE FROM "{table_name}" WHERE FECHA BETWEEN :s AND :e'),
+                    conn.execute(text(f'DELETE FROM "{table_name}" WHERE "FECHA" BETWEEN :s AND :e'),
                                  {"s": start_date, "e": end_date})
                     conn.commit()
                 log_info(f"[INCREMENTAL] DELETE WHERE FECHA BETWEEN {start_date} AND {end_date} en '{table_name}'")
