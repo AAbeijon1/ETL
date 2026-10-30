@@ -16,6 +16,10 @@ STATE_FILE = LOCK_DIR / "scheduler_state.json"
 LOCK_EXPIRATION_MINUTES = 60
 
 REST_SECONDS = 30
+# Presupuesto por invocacion cron: mientras haya tareas vencidas que quepan en
+# este presupuesto, se ejecutan en cadena (1 pipeline por invocacion era la
+# causa de la inanicion de fulls/sap_full). Cron relanza cada 60s.
+TICK_BUDGET_SECONDS = 55
 DRY_RUN = "--dry-run" in sys.argv
 # Timeout por pipeline: evita que un main.py colgado bloquee el scheduler
 # indefinidamente (caso crediticios, 8 días colgado). Se matará el grupo de
@@ -150,6 +154,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_transportes_sqlite.log"),
     },
     {
+        "name": "imrp",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "imrp", "sqlserver"],
+        "log": os.path.join(BASE_DIR, "cron_imrp.log"),
+    },
+    {
         "name": "calidad_inc",
         "interval": 3600,
         "priority": 3,
@@ -232,28 +243,21 @@ SCHEDULE = [
         "name": "siomaa_full",
         "interval": 604800,
         "priority": 4,
-        "timeout": 7200,
         "window": {"start": 0, "end": 6},
+        "timeout": 7200,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "siomaa_full_reload_runner.py")],
         "log": os.path.join(BASE_DIR, "cron_siomaa_full.log"),
     },
     {
         "name": "carros",
-        "interval": 14400,
+        "interval": 1800,
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "carros", "depc"],
         "log": os.path.join(BASE_DIR, "cron_carros.log"),
     },
     {
-        "name": "carros_inc",
-        "interval": 1800,
-        "priority": 2,
-        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "carros", "depc", "incremental"],
-        "log": os.path.join(BASE_DIR, "cron_carros_inc.log"),
-    },
-    {
         "name": "contables_depc",
-        "interval": 14400,
+        "interval": 1800,
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "depc"],
         "log": os.path.join(BASE_DIR, "cron_contables_depc.log"),
@@ -517,61 +521,85 @@ def main():
                     log(f"⚠ ALERTA: {p['name']} no corre desde hace {age:.1f}x su intervalo "
                         f"({(now-last)/3600:.1f}h) → revisar")
 
-        due = []
-        skipped = []
-        for p in SCHEDULE:
-            last = last_run.get(p["name"], 0.0)
-            if last == 0.0 or (now - last) >= p["interval"]:
-                if not in_window(p.get("window")):
-                    skipped.append(p["name"])
-                else:
-                    due.append(p)
+        # Presupuesto por invocacion: ejecutar en cadena las tareas vencidas
+        # mientras quepan en TICK_BUDGET_SECONDS. Cron relanza cada 60s.
+        tick_start = time.time()
+        ran = 0
+        while True:
+            now = time.time()
+            due = []
+            skipped = []
+            for p in SCHEDULE:
+                last = last_run.get(p["name"], 0.0)
+                if last == 0.0 or (now - last) >= p["interval"]:
+                    if not in_window(p.get("window")):
+                        skipped.append(p["name"])
+                    else:
+                        due.append(p)
 
-        if not due:
-            msg = "Nada pendiente"
-            if skipped:
-                msg += f" (+{len(skipped)} fuera de ventana: {', '.join(skipped)})"
-            log(msg)
-            return
+            if not due:
+                msg = "Nada pendiente"
+                if skipped:
+                    msg += f" (+{len(skipped)} fuera de ventana: {', '.join(skipped)})"
+                log(msg)
+                break
 
-        due.sort(key=lambda x: x["priority"])
+            due.sort(key=lambda x: x["priority"])
 
-        # Overdue guard: si alguna tarea quedó vencida por más de un intervalo
-        # completo, prioriza por grado de atraso real (atraso/interval) en vez
-        # de solo por prioridad. Evita que pipelines de prioridad alta con
-        # intervalos cortos (ej: contables_inc cada 300s) acaparen el tick y
-        # dejen hambreadas a tareas diarias (ej: siomaa). En grado normal no
-        # altera la priorización.
-        task = due[0]
-        best_norm = None
-        for p in due:
-            last = last_run.get(p["name"], 0.0)
-            if last:
-                norm = (now - last) / p["interval"]
-                if norm >= 2 and (best_norm is None or norm > best_norm):
-                    best_norm = norm
-                    task = p
+            # Overdue guard: si alguna tarea quedó vencida por más de un intervalo
+            # completo, prioriza por grado de atraso real (atraso/interval) en vez
+            # de solo por prioridad. Evita que pipelines de prioridad alta con
+            # intervalos cortos (ej: contables_inc cada 300s) acaparen el tick y
+            # dejen hambreadas a tareas diarias (ej: siomaa). En grado normal no
+            # altera la priorización.
+            task = due[0]
+            best_norm = None
+            for p in due:
+                last = last_run.get(p["name"], 0.0)
+                if last:
+                    norm = (now - last) / p["interval"]
+                    if norm >= 2 and (best_norm is None or norm > best_norm):
+                        best_norm = norm
+                        task = p
 
-        logfile_name = os.path.basename(task["log"])
-        if last_run.get(task["name"], 0.0) != 0.0:
-            elapsed = now - last_run[task["name"]]
-            log(f"→ {task['name']} (cada {task['interval']}s → {logfile_name}) (pasaron {elapsed:.0f}s)")
-        else:
-            log(f"→ {task['name']} (cada {task['interval']}s → {logfile_name}) (primera ejecucion)")
+            # Si ya se agotó el presupuesto del tick y la tarea elegida NO está
+            # gravemente atrasada, ceder al próximo cron en vez de arrancarla.
+            elapsed_tick = time.time() - tick_start
+            if elapsed_tick >= TICK_BUDGET_SECONDS:
+                last = last_run.get(task["name"], 0.0)
+                overdue_norm = (now - last) / task["interval"] if last else 0.0
+                if overdue_norm < 2:
+                    log(f"Presupuesto tick agotado ({elapsed_tick:.0f}s); cede al próximo cron ({len(due)} tareas vencidas)")
+                    break
 
-        t0 = time.time()
-        result = run_shell(task["cmd"], task["log"], timeout=task.get("timeout", DEFAULT_TASK_TIMEOUT))
-        actual_duration = time.time() - t0
-        dur_min = actual_duration / 60
+            logfile_name = os.path.basename(task["log"])
+            if last_run.get(task["name"], 0.0) != 0.0:
+                elapsed = now - last_run[task["name"]]
+                log(f"→ {task['name']} (cada {task['interval']}s → {logfile_name}) (pasaron {elapsed:.0f}s)")
+            else:
+                log(f"→ {task['name']} (cada {task['interval']}s → {logfile_name}) (primera ejecucion)")
 
-        if actual_duration > task["interval"]:
-            log(f"⚠ {task['name']} | duracion {dur_min:.1f}m > intervalo {task['interval']}s | REST {REST_SECONDS}s")
-        else:
-            log(f"✓ {task['name']} | duracion {dur_min:.1f}m | REST {REST_SECONDS}s")
-        if not DRY_RUN:
+            t0 = time.time()
+            result = run_shell(task["cmd"], task["log"], timeout=task.get("timeout", DEFAULT_TASK_TIMEOUT))
+            actual_duration = time.time() - t0
+            dur_min = actual_duration / 60
+
+            if actual_duration > task["interval"]:
+                log(f"⚠ {task['name']} | duracion {dur_min:.1f}m > intervalo {task['interval']}s")
+            else:
+                log(f"✓ {task['name']} | duracion {dur_min:.1f}m")
+            ran += 1
+
             last_run[task["name"]] = time.time()
-            save_state(last_run)
-            time.sleep(REST_SECONDS)
+            if not DRY_RUN:
+                save_state(last_run)
+
+            if actual_duration <= 120:
+                time.sleep(min(REST_SECONDS, 10))
+
+            if time.time() - tick_start >= TICK_BUDGET_SECONDS:
+                log(f"Presupuesto tick agotado ({time.time() - tick_start:.0f}s) tras {ran} tareas")
+                break
 
     finally:
         release_lock()

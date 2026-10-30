@@ -1,23 +1,35 @@
-import os
 from sqlalchemy import create_engine, text
-from dotenv import load_dotenv
+from dotenv import dotenv_values
+from urllib.parse import quote
 
-load_dotenv('conf/sqlserver.env')
+ENV_FILES = {
+    "default": "conf/sqlserver.env",
+    "imrp": "conf/imrp.env",
+}
 
-def get_sqlserver_engine():
-    server = os.getenv('SQLSERVER_ADDRESS')
-    port = os.getenv('SQLSERVER_PORT', '1433')
-    user = os.getenv('SQLSERVER_USER')
-    password = os.getenv('SQLSERVER_PASSWORD')
-    database = os.getenv('SQLSERVER_DATABASE', 'master')
+def get_sqlserver_engine(connection="default"):
+    if connection not in ENV_FILES:
+        print(f"[ERROR] Conexion SQL Server desconocida: '{connection}'")
+        return None
+    env_file = ENV_FILES[connection]
+    env = dotenv_values(env_file)
+    server = env.get('SQLSERVER_ADDRESS')
+    port = env.get('SQLSERVER_PORT', '1433')
+    user = env.get('SQLSERVER_USER')
+    password = env.get('SQLSERVER_PASSWORD')
+    database = env.get('SQLSERVER_DATABASE', 'master')
+
+    if not server or not user or password is None:
+        print(f"[ERROR] Faltan variables de conexion SQL Server en {env_file}")
+        return None
     
-    connection_url = f"mssql+pymssql://{user}:{password}@{server}:{port}/{database}"
+    connection_url = f"mssql+pymssql://{quote(user, safe='')}:{quote(password, safe='')}@{server}:{port}/{database}"
     
     try:
         engine = create_engine(connection_url)
         return engine
     except Exception as e:
-        print(f"[ERROR] No se pudo crear motor SQL Server: {e}")
+        print(f"[ERROR] No se pudo crear motor SQL Server ({connection}): {e}")
         return None
 
 def execute_sqlserver_query(engine, query, params=None):

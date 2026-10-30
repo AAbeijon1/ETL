@@ -354,9 +354,9 @@ def depc_rows_to_df(pedidos):
     return df
 
 
-def fetch_sqlserver_df(sql):
+def fetch_sqlserver_df(sql, connection="default"):
     from lib.sqlserver_conn import get_sqlserver_engine, fetch_sqlserver_to_dataframe
-    engine = get_sqlserver_engine()
+    engine = get_sqlserver_engine(connection)
     if not engine:
         return None
     df = fetch_sqlserver_to_dataframe(engine, sql)
@@ -658,7 +658,8 @@ def validate_sqlserver(tablero_name, engine, sqlserver_queries, query_filter):
             total_not_validated += 1
             continue
         try:
-            df_sqlserver = fetch_sqlserver_df(sql)
+            connection = sq.get("connection", "default") if isinstance(sq, dict) else "default"
+            df_sqlserver = fetch_sqlserver_df(sql, connection)
             v, d, n = validate_table_against_pg(tablero_name, engine, table_name, df_sqlserver,
                                                 "SQL Server", count_row_diff=True)
         except Exception as e:

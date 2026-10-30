@@ -145,7 +145,7 @@ async def receive_etl_status(payload: ETLStatusPayload):
             )
         current_query_run_id = None
 
-    elif payload.estado == "EXTRAYENDO_SAP":
+    elif payload.estado in ("EXTRAYENDO_SAP", "EXTRAYENDO_SQLSERVER"):
         if current_tablero_run_id is not None and payload.query:
             current_query_run_id = db.create_query_run(
                 current_tablero_run_id, payload.query, payload.tabla

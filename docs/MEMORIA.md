@@ -1535,3 +1535,76 @@ Agregar la query "Tipos de cambio" (solo LESA) al tablero contables: tabla `tipo
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 5, 8 y 9 actualizadas (SCHEDULE 46 reales, contables 14 SAP, cron_contables_tiposcambio.log, drift carros_inc corregido).
 - /srv/etl/docs/tablero-contables.md — tabla de queries SAP actualizada a 14 (5 inc + 9 full) + características con job contables_tiposcambio.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-30].
+
+---
+
+## [2026-10-30] Nuevo tablero IMRP (SQL Server) + soporte multi-conexión
+
+### Objetivo
+Crear el tablero `imrp` con fuente SQL Server (base Motomel), cargando la query "Takt time" a PostgreSQL como tabla `takt_time` con reemplazo full, y habilitar múltiples conexiones SQL Server en el pipeline sin romper transportes/contables.
+
+### Descubrimientos
+- La conexión IMRP apunta a `imrp-mssql.lesa.ba` (FQDN, 192.168.120.48), puerto 1433, base `Motomel`, usuario `UserQuery`; credenciales en `conf/imrp.env` (permisos 600, NO versionado).
+- Origen: 337 filas en `dbo.LINEAMODELOTIEMPO`; tras INNER JOIN con `dbo.MODELO` + `dbo.SECTORES` quedan 334 (3 sin match). Rango FECHA 2023-02-14 a 2026-10-29; 9 sectores y 164 modelos distintos.
+- El pipeline SQL Server era mono-conexión (siempre `conf/sqlserver.env`), incluido el validador → fue necesario parametrizar la conexión por query para que `main_validador.py imrp` no validara contra el SQL Server default.
+- Drift corregido en el diagrama: `SCHEDULE` real pasa de 46 a 47 entradas; `LOCK_MAP` de `etl_cli.py` no son 14 fuentes (ya eran más con auditoria/cifs/biciscargapedidos) y ahora suma `imrp`.
+- La DB PostgreSQL `imrp` se creó con owner `tableros` usando el superusuario `backup` (el usuario `tableros` no tiene CREATEDB).
+
+### Logrado
+- `tableros/imrp/config.json`: 1 entrada en `sqlserver_queries` — query "Takt time", `connection: "imrp"`, `table_name: "takt_time"`, SQL sobre `dbo.LINEAMODELOTIEMPO` + `dbo.MODELO` + `dbo.SECTORES`. Full replace, SIN incremental.
+- `lib/sqlserver_conn.py`: multi-conexión con `ENV_FILES = {"default": "conf/sqlserver.env", "imrp": "conf/imrp.env"}` y `get_sqlserver_engine(connection="default")`; `dotenv_values` por archivo, falla explícito si falta conexión/variables y escapa user/password con `urllib.parse.quote(..., safe='')`. Backward compatible.
+- `lib/etl_sqlserver.py`: por query lee `sq.get("connection", "default")` y lo pasa a `get_sqlserver_engine(connection)`.
+- `main_validador.py`: `fetch_sqlserver_df(sql, connection="default")` y `validate_sqlserver` usan `sq.get("connection","default")` → `main_validador.py imrp` valida contra IMRP.
+- `lib/etl_cli.py`: `LOCK_MAP['imrp'] = .locks/etl_imrp.lock`.
+- `scheduler.py`: job `imrp` (interval 3600s, priority 3, cmd `main.py imrp sqlserver`, log `/srv/etl/cron_imrp.log`), insertado tras `transportes_sqlite`. SCHEDULE 46 → 47.
+- `logrotate.conf`: bloque para `/srv/etl/cron_imrp.log` (daily, rotate 7, compress).
+- Monitor: `monitor/watchers/imrp.py` y `monitor/backend/watchers/imrp.py` (IMRPWatcher, subclase de SQLServerWatcher, FUENTE="imrp", label "IMRP", nodo SQL Server renombrado a IMRP); registrados en ambos `__init__.py`; línea `start_watcher imrp "/srv/etl/cron_imrp.log"` en `monitor/start_watchers.bat` (32 → 33 watchers). `monitor/backend/main.py` trata `EXTRAYENDO_SQLSERVER` igual que `EXTRAYENDO_SAP` para registrar query_run.
+- Nuevo `docs/tablero-imrp.md`.
+- Verificaciones: `python main.py imrp sqlserver` → 334 filas en 0.5s, tabla `imrp.public.takt_time` (LINMODID bigint, FECHA timestamp, SECTORID bigint, SECTOR text, MODELOID bigint, MODELO text, TAKT double precision); `python main_validador.py imrp` → ROW COUNT 334 vs 334, columnas OK, FECHA SKIP (date), TODO COINCIDE; lock `.locks/etl_imrp.lock` toma/libera correcto.
+- Guardias aprobados: code-guardian, config-guardian, scheduler-auditor y monitor-config (FAIL de lock y validador corregidos).
+
+### Próximos pasos
+- OK humano para push a Gitea (código + config + docs; `conf/imrp.env` NO se versiona).
+- Mantener `conf/imrp.env` con permisos 600 y fuera de git.
+
+### Archivos relevantes
+- /srv/etl/tableros/imrp/config.json — query "Takt time" (connection imrp) → tabla takt_time, full replace (2026-10-30).
+- /srv/etl/lib/sqlserver_conn.py — multi-conexión default/imrp vía ENV_FILES + get_sqlserver_engine(connection).
+- /srv/etl/lib/etl_sqlserver.py — connection por query hacia get_sqlserver_engine.
+- /srv/etl/main_validador.py — fetch_sqlserver_df/validate_sqlserver con connection por query.
+- /srv/etl/lib/etl_cli.py — LOCK_MAP['imrp'].
+- /srv/etl/scheduler.py — job imrp (3600s/prio3, main.py imrp sqlserver → cron_imrp.log); SCHEDULE = 47.
+- /srv/etl/logrotate.conf — bloque cron_imrp.log.
+- /srv/etl/monitor/watchers/imrp.py, /srv/etl/monitor/backend/watchers/imrp.py — IMRPWatcher; __init__.py + start_watchers.bat (33 watchers).
+- /srv/etl/monitor/backend/main.py — EXTRAYENDO_SQLSERVER tratado como EXTRAYENDO_SAP.
+- /srv/etl/docs/tablero-imrp.md — doc del tablero.
+- /srv/etl/conf/imrp.env — credenciales SQL Server IMRP (600, NO versionado).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.5, 4, 5, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-30].
+
+---
+
+## [2026-10-30] Corrección de drift detectado por diagram-guard (locks, logrotate, carros_inc)
+
+### Objetivo
+Aplicar en el diagrama las correcciones de drift reportadas por diagram-guard, sin tocar código.
+
+### Descubrimientos
+- `LOCK_MAP` real de `lib/etl_cli.py` tiene **19 entradas**, no 16: faltaban `carros`, `contables` y `transportes` (`etl_carros.lock`, `etl_contables.lock`, `etl_transportes.lock`).
+- Logrotate: son **40 patrones = 37 cron_*.log + 3 globs monitor**; cobertura actual **37 de 46 cron_*.log** (no 34/34).
+- `cron_ventas_pendientes.log` y `cron_ventas_facturacion.log` existen pero **NO** tienen bloque en `logrotate.conf` (pendiente).
+- `cron_carros_inc.log` **SÍ existe** como residuo histórico (corrida 2026-10-27, 3307 líneas, sin rotación), aunque el job `carros_inc` NO existe en `scheduler.py`.
+
+### Logrado
+- §4: agregados al bloque LOCK_MAP `carros`, `contables` y `transportes`.
+- §9: "LOCK_MAP 16 entradas" → **19 entradas**.
+- §5: "37 patrones = 34 cron_*.log + 3 globs monitor" → **40 patrones = 37 cron_*.log + 3 globs monitor**; "Cobertura final: 34/34" → **"Cobertura actual: 37 de 46 cron_*.log + 3 globs monitor"**.
+- §5: nota nueva de `cron_ventas_pendientes.log`/`cron_ventas_facturacion.log` sin bloque logrotate; `cron_imrp.log` sin ordinal ("41º") y con referencia `logrotate.conf:283-289`.
+- §2.1 y §8: corregida la frase sobre `cron_carros_inc.log` (job inexistente, archivo residual existente).
+
+### Próximos pasos
+- OK humano para push a Gitea (solo docs).
+
+### Archivos relevantes
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 4, 5, 8 y 9 corregidas por drift.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-30].

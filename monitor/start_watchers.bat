@@ -23,7 +23,7 @@ echo "   ✓ Procesos anteriores terminados"
 echo ""
 
 # ── Iniciar watchers ──
-echo "[2/3] Iniciando 32 watchers..."
+echo "[2/3] Iniciando 33 watchers..."
 
 start_watcher() {
   local fuente="$1"
@@ -47,6 +47,7 @@ start_watcher sheets           "/srv/etl/cron_sheets.log"
 start_watcher siomaa           "/srv/etl/cron_siomal.log"
 start_watcher depc             "/srv/etl/cron_depc.log"
 start_watcher sqlserver        "/srv/etl/cron_sqlserver.log"
+start_watcher imrp             "/srv/etl/cron_imrp.log"
 start_watcher sqlite           "/srv/etl/cron_sqlite.log"
 start_watcher inc              "/srv/etl/cron_inc.log"
 start_watcher asignaciones     "/srv/etl/cron_asignaciones.log"
@@ -82,14 +83,14 @@ echo ""
 # ── Verificar ──
 echo "[3/3] Verificando procesos..."
 COUNT=$(ps aux | grep run_watcher | grep -v grep | wc -l)
-echo "   → $COUNT watchers corriendo (esperados: 32)"
+echo "   → $COUNT watchers corriendo (esperados: 33)"
 
-if [ "$COUNT" -ge 32 ]; then
+if [ "$COUNT" -ge 33 ]; then
   echo "=== ✅ $COUNT watchers corriendo ==="
   echo ""
   echo "Para ver logs: tail -f $MONITOR_DIR/watcher_{fuente}.log"
 else
-  echo "=== ⚠️  Solo $COUNT/32 watchers activos ==="
+  echo "=== ⚠️  Solo $COUNT/33 watchers activos ==="
   echo "   Revisá errores:"
   echo "   for f in $MONITOR_DIR/watcher_*.log; do"
   echo "     echo \"--- \$f ---\"; tail -5 \"\$f\"; echo"

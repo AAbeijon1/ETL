@@ -1,0 +1,10 @@
+{
+  "sqlserver_queries": [
+    {
+      "query": "Takt time",
+      "connection": "imrp",
+      "sql": "SELECT LMT.LinModID, LMT.LinModFec AS Fecha, S.SectoresID AS SectorID, S.SectoresNom AS Sector, M.ModeloID, M.ModeloNom AS Modelo, LMT.LineaModeloTakt AS Takt FROM dbo.LINEAMODELOTIEMPO AS LMT INNER JOIN dbo.MODELO AS M ON LMT.ModeloID = M.ModeloID INNER JOIN dbo.SECTORES AS S ON LMT.LinModSectID = S.SectoresID ORDER BY Fecha",
+      "table_name": "takt_time"
+    }
+  ]
+}

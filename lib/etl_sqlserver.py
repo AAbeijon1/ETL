@@ -27,14 +27,16 @@ def process_sqlserver_tablero(engine, config, tablero_name, incremental_mode=Fal
         query_name = sq["query"] if isinstance(sq, dict) else sq
         table_name = sq.get("table_name", clean_name(query_name)) if isinstance(sq, dict) else clean_name(query_name)
 
+        connection = sq.get("connection", "default") if isinstance(sq, dict) else "default"
+
         log_query_start(query_name, "SQL Server")
         log_table_mapping(query_name, table_name)
         sqlserver_start = time.time()
 
         try:
-            sqlserver_engine = get_sqlserver_engine()
+            sqlserver_engine = get_sqlserver_engine(connection)
             if not sqlserver_engine:
-                log_info(f"[ERR] No se pudo conectar a SQL Server")
+                log_info(f"[ERR] No se pudo conectar a SQL Server ({connection})")
                 continue
 
             query = sq.get("sql", "") if isinstance(sq, dict) else ""

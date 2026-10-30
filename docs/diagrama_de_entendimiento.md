@@ -63,7 +63,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 > algunos tableros pero **NO está implementado** (no hay lógica que lo lea).
 >
 > **NOTA (2026-09-30, actualizado 2026-10-30):** El ENTRY POINT 1 (cron → scheduler.py) ganó pipelines:
-> SCHEDULE = 46 entradas (+ `maestros` 2026-09-30 — SAP full 13 queries → `cron_maestros.log`,
+> SCHEDULE = 47 entradas (+ `maestros` 2026-09-30 — SAP full 13 queries → `cron_maestros.log`,
 > insertado entre compras_inc y comex_inc; + `pendientes_entrega_motos_jt` 2026-09-28,
 > runner export-only JSON → `cron_pendientes_entrega_motos_jt.log`; + `pendientes_repuestos`
 > 2026-10-08, runner export-only JSON "Pendientes Repuestos - OV+OFV" →
@@ -73,8 +73,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 > cambiando `carros` y `contables_depc` de 14400s a 1800s — drift corregido); +
 > `contables_precios` 2026-10-30 — SAP full "Lista de precios" (2 queries) →
 > `cron_contables_precios.log`; + `contables_tiposcambio` 2026-10-30 — SAP full
-> "Tipos de cambio" (solo LESA) → `cron_contables_tiposcambio.log`, ver Sección 2.1).
-> Ver Secciones 2.1, 3.8 y 9.
+> "Tipos de cambio" (solo LESA) → `cron_contables_tiposcambio.log`; + `imrp` 2026-10-30 —
+> SQL Server fuente IMRP (base Motomel, tabla `takt_time`) → `cron_imrp.log`, ver Sección 2.1).
+> Ver Secciones 2.1, 3.5 y 9.
 
 ---
 
@@ -114,7 +115,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │           ├─▶ SÍ → carga timestamps de última ejecución por pipeline                        │
 │    │           └─▶ NO → inicializa todo a 0.0                                                    │
 │    │                                                                                             │
-│    │     ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 46 pipelines — ver NOTA al final del bloque):                                             │
+│    │     ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 47 pipelines — ver NOTA al final del bloque):                                             │
 │    │     ├── 1.  contables_inc       (300s,   prio=1, ventana=24/7)                             │
 │    │     ├── 2.  sheets              (1800s,  prio=2, ventana=24/7)                             │
 │    │     ├── 3.  contables_siomaa    (600s,   prio=2, ventana=24/7)                             │
@@ -126,41 +127,42 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     ├── 9.  transportes_inc     (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 10. transportes_sqlserver (3600s, prio=3, ventana=24/7)                    │    │
 │    │     ├── 11. transportes_sqlite    (3600s, prio=3, ventana=24/7)                    │    │
-│    │     ├── 12. calidad_inc         (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 13. vendedores_inc      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 14. unificacion_inc     (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 15. series_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 16. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 17. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 18. maestros            (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 19. comex_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 20. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
-│    │     ├── 21. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
-│    │     ├── 22. auditoria           (3600s,  prio=3, ventana=24/7)  ▲ 2026-10-08: +4 queries "(Tablero INV)"; 18 queries total   │
-│    │     ├── 23. siomaa_full         (604800s, prio=4, ventana=00:00-06:00, timeout=7200)  ▲ 2026-10-01: runner semanal de full reload de la cadena Siomaa → cron_siomaa_full.log   │
-│    │     ├── 24. carros              (1800s,  prio=3, ventana=24/7)  ▲ 2026-10-27: pasó de 14400s a 1800s (30 min, full DEPC) — la frescura de Pedidos_Detalle se implementó así; NO existe job "carros_inc" separado (drift corregido 2026-10-30)│
-│    │     ├── 25. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 26. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 27. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 28. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
-│    │     ├── 29. bicicletas_inc      (86400s, prio=3, ventana=24/7) ▲ 2026-10-01: pasó de 3600s a 86400s (1/día)   │
-│    │     ├── 30. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 31. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 32. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 33. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 34. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
-│    │     ├── 35. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 36. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 37. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
-│    │     ├── 38. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
-│    │     ├── 39. contables_depc      (1800s,  prio=3, ventana=24/7)  ▲ 2026-10-27: pasó de 14400s a 1800s (30 min) │
-│    │     ├── 40. gestion_ventas_repuestos (3600s,  prio=3, ventana=24/7)                        │
-│    │     ├── 41. pendientes_repuestos (3600s,   prio=3, ventana=24/7)  ▲ 2026-10-08: NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV" → cron_pendientes_repuestos.log │
-│    │     ├── 42. pendientes_entrega_motos_jt (3600s, prio=3, ventana=24/7)                      │
-│    │     ├── 43. ventas_pendientes  (3600s, prio=3, ventana=24/7)  ▲ 2026-10-27: NUEVO main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" (full) → cron_ventas_pendientes.log; pendientes_de_entrega_motos pasó de 8h a 1h │
-│    │     ├── 44. ventas_facturacion (3600s, prio=3, ventana=24/7)  ▲ 2026-10-27: NUEVO main.py ventas sap "INFORME DE FACTURACION" (full) → cron_ventas_facturacion.log; informe_de_facturacion_motos pasó de 8h a 1h │
-│    │     ├── 45. contables_precios (3600s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py contables sap "Lista de precios" (full, filtro query) → cron_contables_precios.log; carga lista_de_precios_01 (4 empresas) + lista_de_precios_veh (solo LESA) │
-│    │     └── 46. contables_tiposcambio (3600s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py contables sap "Tipos de cambio" (full, filtro query, sin incremental) → cron_contables_tiposcambio.log; tabla tipos_de_cambio — pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY, desde ORTT), SOLO LESA (1.400 filas) │
+│    │     ├── 12. imrp                (3600s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py imrp sqlserver (full replace) → cron_imrp.log; fuente SQL Server IMRP (base Motomel, dbo.LINEAMODELOTIEMPO+MODELO+SECTORES) → tabla takt_time (334 filas, 3 sin match por INNER JOIN) │
+│    │     ├── 13. calidad_inc         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 14. vendedores_inc      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 15. unificacion_inc     (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 16. series_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 17. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 18. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 19. maestros            (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 20. comex_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 21. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200)               │
+│    │     ├── 22. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
+│    │     ├── 23. auditoria           (3600s,  prio=3, ventana=24/7)  ▲ 2026-10-08: +4 queries "(Tablero INV)"; 18 queries total   │
+│    │     ├── 24. siomaa_full         (604800s, prio=4, ventana=00:00-06:00, timeout=7200)  ▲ 2026-10-01: runner semanal de full reload de la cadena Siomaa → cron_siomaa_full.log   │
+│    │     ├── 25. carros              (1800s,  prio=3, ventana=24/7)  ▲ 2026-10-27: pasó de 14400s a 1800s (30 min, full DEPC) — la frescura de Pedidos_Detalle se implementó así; NO existe job "carros_inc" separado (drift corregido 2026-10-30)│
+│    │     ├── 26. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 27. gestioncompras      (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 28. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 29. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
+│    │     ├── 30. bicicletas_inc      (86400s, prio=3, ventana=24/7) ▲ 2026-10-01: pasó de 3600s a 86400s (1/día)   │
+│    │     ├── 31. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 32. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 33. vinnes_inc          (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 34. siomaavs_inc        (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 35. finanzas_sheets     (1800s,  prio=2, ventana=24/7)                             │
+│    │     ├── 36. javi_benelli        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 37. javi_motomel        (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 38. javi_suzuki         (86400s, prio=3, ventana=05:00-06:00)                      │
+│    │     ├── 39. javi_morbidelli     (86400s, prio=3, ventana=06:00-07:00)                      │
+│    │     ├── 40. contables_depc      (1800s,  prio=3, ventana=24/7)  ▲ 2026-10-27: pasó de 14400s a 1800s (30 min) │
+│    │     ├── 41. gestion_ventas_repuestos (3600s,  prio=3, ventana=24/7)                        │
+│    │     ├── 42. pendientes_repuestos (3600s,   prio=3, ventana=24/7)  ▲ 2026-10-08: NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV" → cron_pendientes_repuestos.log │
+│    │     ├── 43. pendientes_entrega_motos_jt (3600s, prio=3, ventana=24/7)                      │
+│    │     ├── 44. ventas_pendientes  (3600s, prio=3, ventana=24/7)  ▲ 2026-10-27: NUEVO main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" (full) → cron_ventas_pendientes.log; pendientes_de_entrega_motos pasó de 8h a 1h │
+│    │     ├── 45. ventas_facturacion (3600s, prio=3, ventana=24/7)  ▲ 2026-10-27: NUEVO main.py ventas sap "INFORME DE FACTURACION" (full) → cron_ventas_facturacion.log; informe_de_facturacion_motos pasó de 8h a 1h │
+│    │     ├── 46. contables_precios (3600s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py contables sap "Lista de precios" (full, filtro query) → cron_contables_precios.log; carga lista_de_precios_01 (4 empresas) + lista_de_precios_veh (solo LESA) │
+│    │     └── 47. contables_tiposcambio (3600s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py contables sap "Tipos de cambio" (full, filtro query, sin incremental) → cron_contables_tiposcambio.log; tabla tipos_de_cambio — pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY, desde ORTT), SOLO LESA (1.400 filas) │
 │    │                                                                                             │
 │    │     ├─▶ ¿last == 0.0 O (now - last) >= intervalo?                                          │
 │    │     │     └─▶ SÍ → pipeline "due" (pendiente de ejecución)                                 │
@@ -204,6 +206,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │  │ transportes_inc     → python main.py transportes sap incremental→ cron_transportes.log│   │
 │    │     │  │ transportes_sqlserver → python main.py transportes sqlserver  → cron_transportes_sqlserver.log│   │
 │  │  │  │ transportes_sqlite    → python main.py transportes sqlite     → cron_transportes_sqlite.log│   │
+│    │     │  │ imrp                → python main.py imrp sqlserver        → cron_imrp.log│   │
 │    │     │  │ calidad_inc         → python main.py calidad sap incremental    → cron_calidad.log│   │
 │    │     │  │ vendedores_inc      → python main.py vendedores sap             → cron_vendedores.log│   │
 │    │     │  │ unificacion_inc     → python main.py unificacion sap            → cron_unificacion.log│   │
@@ -240,7 +243,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
 │  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
 │  El próximo tick (60s después) tomará el siguiente pipeline due.
-│  ⚠ ACTUALIZADO 2026-10-30: la lista de arriba refleja las 46 entradas reales de          │
+│  ⚠ ACTUALIZADO 2026-10-30: la lista de arriba refleja las 47 entradas reales de          │
 │  scheduler.py::SCHEDULE. Historial: + contables_siomaa, stockmotos, asignaciones_magny,     │
 │  bicicletas_inc, lys_inc, tiers_inc, vinnes_inc, siomaavs_inc, finanzas_sheets, 4 javi_cifs,│
 │  transportes_sqlserver, transportes_sqlite, contables_depc (2026-08-13), comex_inc          │
@@ -266,8 +269,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  "INFORME DE FACTURACION" FULL, 3600s/prio3 → cron_ventas_facturacion.log;                │
 │  informe_de_facturacion_motos pasó de 8h a 1h full). ⚠ DRIFT CORREGIDO 2026-10-30: la     │
 │  sesión 2026-10-27 documentó un job "carros_inc" (main.py carros depc incremental,        │
-│  1800s/prio2 → cron_carros_inc.log) que NO existe en scheduler.py::SCHEDULE (grep 0;      │
-│  tampoco existe cron_carros_inc.log). La frescura de Pedidos_Detalle cada 30 min se        │
+│  1800s/prio2 → cron_carros_inc.log) que NO existe en scheduler.py::SCHEDULE (grep 0; el      │
+│  archivo /srv/etl/cron_carros_inc.log SÍ existe como residuo histórico de la corrida          │
+│  2026-10-27, 3307 líneas, sin bloque logrotate). La frescura de Pedidos_Detalle cada 30 min se │
 │  implementó cambiando carros y contables_depc de 14400s a 1800s (full DEPC). Y el         │
 │  NUEVO 2026-10-30 contables_precios (main.py contables sap "Lista de precios" FULL,       │
 │  3600s/prio3 → cron_contables_precios.log; corre las 2 queries de listas de precios,      │
@@ -275,7 +279,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  2026-10-30 contables_tiposcambio (main.py contables sap "Tipos de cambio" FULL,          │
 │  3600s/prio3 → cron_contables_tiposcambio.log; query pivote de cotizaciones desde         │
 │  2023-01-01, SOLO LESA; tabla tipos_de_cambio, 1.400 filas; sin incremental; insertado    │
-│  tras contables_precios).                                                                  │
+│  tras contables_precios). Y el NUEVO 2026-10-30 imrp (main.py imrp sqlserver FULL REPLACE, │
+│  3600s/prio3 → cron_imrp.log; fuente SQL Server IMRP — conexión `imrp` a                 │
+│  imrp-mssql.lesa.ba:1433 base Motomel, credenciales conf/imrp.env; query "Takt time"      │
+│  sobre dbo.LINEAMODELOTIEMPO+MODELO+SECTORES → tabla takt_time, 334 filas de 337 origen;  │
+│  SIN incremental; insertado tras transportes_sqlite).                                     │
 │  El código manda.                                                                           │
 │                                                                                                   │
 │  ⚠ NOTA SIOMAA→DEPENDIENTES (2026-08-31, verificado en código):                                   │
@@ -1044,10 +1052,18 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │                                                                                             │
 │    └─▶ POR CADA sq en sqlserver_queries[]:                                                      │
 │          │                                                                                       │
-│          ├─▶ Extraer: query_name, table_name, sql_query                                         │
+│          ├─▶ Extraer: query_name, table_name, sql_query, connection                            │
+│          │     └─▶ connection = sq.get("connection", "default")  (2026-10-30)                  │
 │          │                                                                                       │
-│          ├─▶ get_sqlserver_engine() → conexión a SQL Server via mssql+pymssql                   │
-│          │     └─▶ Lee conf/sqlserver.env (SQLSERVER_ADDRESS, USER, PASSWORD, DATABASE)          │
+│          ├─▶ get_sqlserver_engine(connection) → conexión a SQL Server via mssql+pymssql        │
+│          │     └─▶ MULTI-CONEXIÓN (2026-10-30): ENV_FILES = {                                   │
+│          │           "default": "conf/sqlserver.env",  ← transportes / contables               │
+│          │           "imrp":    "conf/imrp.env" }      ← tablero imrp (permisos 600, NO git)    │
+│          │         Cada archivo se lee con dotenv_values() (independiente por conexión);        │
+│          │         variables: SQLSERVER_ADDRESS, USER, PASSWORD, DATABASE.                     │
+│          │         Falla EXPLÍCITO si la conexión no existe en ENV_FILES o si falta alguna       │
+│          │         variable. user/password se escapan con urllib.parse.quote(..., safe='').      │
+│          │         Backward compatible: get_sqlserver_engine() sin args = "default".             │
 │          │                                                                                       │
 │          ├─▶ fetch_sqlserver_to_dataframe(engine, sql_query)                                    │
 │          │     └─▶ pd.read_sql(text(query), conn)                                               │
@@ -1469,6 +1485,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    'biciscargapedidos': .locks/etl_biciscargapedidos.lock,  (agregado 2026-07-31)
 │  │    'cifs':             .locks/etl_cifs.lock,                                          │    │
 │  │    'auditoria':        .locks/etl_auditoria.lock,  (agregado 2026-10-08)            │    │
+│  │    'imrp':             .locks/etl_imrp.lock,  (agregado 2026-10-30)                  │    │
+│  │    'carros':           .locks/etl_carros.lock,  (agregado 2026-10-30)                 │    │
+│  │    'contables':        .locks/etl_contables.lock,  (agregado 2026-10-30)              │    │
+│  │    'transportes':      .locks/etl_transportes.lock,  (agregado 2026-10-30)            │    │
 │  │  }                                                                                           │    │
 │  │  Formato: "{PID}|{timestamp ISO}"                                                           │    │
 │  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE, solo se elimina si el PID está muerto (scheduler.py y runners stockmotos/asignaciones_magny). OJO: etl_cli.py, gestion_ventas_repuestos_runner.py (2026-09-15), pendientes_repuestos_runner.py (2026-10-08, clon) y pendientes_entrega_motos_jt_runner.py (2026-09-28, clon 1:1) SÍ expiran por edad: age > LOCK_EXPIRATION (15 min) → unlink aunque el PID siga vivo; luego se verifica el PID.                                                                     │    │
@@ -1531,7 +1551,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                                                  aplicaciones aplicaciones (create EXPLÍCITO   │
 │  │                                                  porque el create global de /etc/logrotate.conf│
 │  │                                                  NO regeneraba los activos tras rotar). Total  │
-│  │                                                  37 patrones = 34 cron_*.log + 3 globs monitor │
+│  │                                                  40 patrones = 37 cron_*.log + 3 globs monitor │
 │  │                                                  (monitor/watcher_*.log, monitor/backend/      │
 │  │                                                  watcher_*.log, monitor/*_watcher.log).        │
 │  │                                                                                                │
@@ -1643,10 +1663,15 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                                                  grupos_de_articulos, marca, modelo,           │
 │  │                                                  pais_de_origen, rodado, rubro, subfamilia,    │
 │  │                                                  subrubros, talle, unidad_de_negocios          │
-│  │   └── auditoria/config.json + transformer.py    ← 2026-10-08: 18 queries SAP full load   │
+│  │   ├── auditoria/config.json + transformer.py    ← 2026-10-08: 18 queries SAP full load   │
 │  │                                                  (14 "(Tablero A)" + 4 "(Tablero INV)") → │
 │  │                                                  PG + CSV export a Drive (csv_drive_folder│
 │  │                                                  global + per-query); pass-through       │
+│  │   └── imrp/config.json                           ← NUEVO 2026-10-30: 1 SQL Server query   │
+│  │                                                  "Takt time" (connection "imrp") sobre    │
+│  │                                                  dbo.LINEAMODELOTIEMPO + dbo.MODELO +    │
+│  │                                                  dbo.SECTORES → tabla takt_time (334     │
+│  │                                                  filas; FULL replace, SIN incremental)    │
 │  │                                                                                                │
 │  ├── conf/                                          ← Credenciales y variables de entorno        │
 │  │   ├── sap.env                                   ← SAP HANA (address, port, user, password)    │
@@ -1656,7 +1681,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── service_account.json                      ← Service Account para Google APIs            │
 │  │   ├── siomaa.env                                ← API Siomaa (user, password)                 │
 │  │   ├── depc.env                                  ← API DEPC (X-API-KEY): DEPC_API_KEY (Motomel) + DEPC_MAGNY_API_KEY (Magny, 2026-08-31) │
-│  │   ├── sqlserver.env                             ← SQL Server (address, user, password)        │
+│  │   ├── sqlserver.env                             ← SQL Server default (address, user, password) — transportes/contables │
+│  │   ├── imrp.env                                  ← SQL Server IMRP (imrp-mssql.lesa.ba:1433, base Motomel, usuario UserQuery; permisos 600, NO versionado; 2026-10-30) │
 │  │   ├── cifs.env                                  ← CIFS/SMB (CIFS_USER, CIFS_PASSWORD)         │
 │  │   └── metabase.env                              ← Metabase: URLs no secretas + credenciales de migración (MB_SRC_*/MB_DST_*); METABASE_URL/USER/PASSWORD (scripts); ya no hay secretos en el código (2026-08-06) │
 │  │                                                                                                │
@@ -1677,6 +1703,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── etl_biciscargapedidos.lock                ← Lock biciscargapedidos (agregado 2026-07-31)
 │  │   ├── etl_cifs.lock                             ← Lock pipeline cifs (javi)                            │
 │  │   ├── etl_auditoria.lock                        ← Lock auditoría (2026-10-08)                           │
+│  │   ├── etl_imrp.lock                             ← Lock tablero imrp (2026-10-30)                         │
 │  │   └── scheduler_state.json                      ← Timestamps de última ejecución              │
 │  │                                                                                                │
 │  ├── cron_scheduler.log                            ← Log del scheduler (sin duplicar: log() escribe 1 vez por f.write; print solo si stdout es TTY)                           │
@@ -1707,6 +1734,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_comex.log                               ← Log de comex_inc (SAP incremental, 2026-09-01)     │
 │  ├── cron_maestros.log                            ← Log de maestros (SAP full 13 queries, 2026-09-30)  │
 │  ├── cron_auditoria.log                           ← Log de auditoría (SAP 18 queries + CSV export, 2026-10-08) │
+│  ├── cron_imrp.log                                ← Log de imrp (SQL Server IMRP "Takt time", full replace, 2026-10-30; rotado en logrotate.conf) │
 │  │                                                                                                │
 │  │  ⚠ ROTACIÓN DE LOGS (2026-09-21):                                                              │
 │  │  - Auditoría: /etc/logrotate.d/etl (el que realmente rota) tenía SOLO 3 bloques (cron_sap,     │
@@ -1715,7 +1743,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    monitor/watcher_inc.log 41 MB).                                                             │
 │  │  - 6 logs NO estaban registrados y se AGREGARON: cron_siomaa.log, cron_asignaciones_magny.log, │
 │  │    cron_gestion_ventas_repuestos.log, cron_transportes_sqlserver.log, cron_transportes_sqlite. │
-│  │    log, cron_contables_depc.log. Cobertura final: 34/34 cron_*.log + 3 globs monitor.          │
+│  │    log, cron_contables_depc.log. Cobertura actual: 37 de 46 cron_*.log + 3 globs monitor.     │
 │  │    ⚠ (2026-09-30) cron_maestros.log NUEVO (35º cron_*.log): falta agregar su bloque a          │
 │  │    logrotate.conf (pendiente; mismo patrón que comex en su momento).                           │
 │  │    ⚠ (2026-10-08) cron_contables_gastosfijos.log NUEVO (36º cron_*.log): falta agregar su      │
@@ -1728,6 +1756,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    a logrotate.conf (pendiente; mismo patrón que los anteriores).                              │
 │  │    ⚠ (2026-10-30) cron_contables_tiposcambio.log NUEVO (40º cron_*.log): falta agregar su      │
 │  │    bloque a logrotate.conf (pendiente; mismo patrón que los anteriores).                       │
+│  │    ⚠ (2026-10-27) cron_ventas_pendientes.log y cron_ventas_facturacion.log EXISTEN y NO         │
+│  │    tienen bloque en logrotate.conf (pendiente).                                                 │
+│  │    ✔ (2026-10-30) cron_imrp.log NUEVO: su bloque logrotate YA fue agregado (logrotate.conf:283-289) │
 │  │  - Fix bug: create EXPLÍCITO `create 0664 aplicaciones aplicaciones` (el global sin args no    │
 │  │    regeneraba los activos tras rotar → quedaban solo .gz). Se recrearon los 34 activos y se    │
 │  │    truncaron a los últimos 7 días (mismo inodo, sin romper watchers/scheduler).                 │
@@ -1759,6 +1790,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   ├── pipeline-pg_core.md                       ← Doc de la carga PostgreSQL                  │
 │  │   ├── pipeline-monitor.md                       ← Doc del sistema de monitoreo                │
 │  │   ├── flujo-patentamientos-siomaa.md            ← Doc flujo patentamientos Siomaa             │
+│  │   ├── tablero-imrp.md                           ← Doc del tablero imrp (SQL Server IMRP, 2026-10-30) │
 │  │   └── tablero-*.md                              ← Docs individuales de cada tablero           │
 │  │                                                                                                │
 │  ├── monitor/                                       ← Sistema de monitoreo en tiempo real         │
@@ -1778,8 +1810,11 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │   └── maestros.py                           ← MaestrosWatcher (hereda _NuevoSapBase,       │
 │  │   │                                                FUENTE "maestros", label "MAESTROS";        │
 │  │   │                                                2026-09-30 → cron_maestros.log)             │
-│  │   │   ⚠ __init__.py → WATCHERS registra 32 watchers; start_watchers.bat arranca 32 (31→32     │
-│  │   │     con maestros: `start_watcher maestros /srv/etl/cron_maestros.log`)                     │
+│  │   │   └── imrp.py                                ← IMRPWatcher (subclase SQLServerWatcher,      │
+│  │   │                                                FUENTE "imrp", label "IMRP", nodo SQL Server│
+│  │   │                                                renombrado a IMRP; 2026-10-30 → cron_imrp.log)│
+│  │   │   ⚠ __init__.py → WATCHERS registra 33 watchers; start_watchers.bat arranca 33 (32→33     │
+│  │   │     con imrp: `start_watcher imrp /srv/etl/cron_imrp.log`)                                  │
 │  │   └── backend/                                   ← Backend FastAPI + WebSocket                 │
 │  │       ├── main.py                               ← FastAPI (puerto 8002 desde 2026-09-18; webhooks, WS) │
 │  │       └── watchers/                             ← Watchers backend (segunda implementación)   │
@@ -2025,7 +2060,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                   siomaa_full_reload_runner.py (full reload semanal de la cadena Siomaa).    │
 │  │                   Mientras corre, el runner pisa last_run de siomaa/siomaavs_inc/tiers_inc    │
 │  │                   (diferidos 2h, reafirmados cada 60s) y los restaura al final.              │
-│  ├─▶ (2026-10-30) SCHEDULE = 46 pipelines: + contables_precios (main.py contables sap "Lista de  │
+│  ├─▶ (2026-10-30) SCHEDULE = 47 pipelines: + imrp (main.py imrp sqlserver FULL REPLACE,       │
+│  │                   3600s/prio3 → cron_imrp.log; fuente SQL Server IMRP — conexión "imrp" a  │
+│  │                   imrp-mssql.lesa.ba:1433 base Motomel vía conf/imrp.env; tabla takt_time,   │
+│  │                   SIN incremental; insertado tras transportes_sqlite) y + contables_precios (main.py contables sap "Lista de  │
 │  │                   precios" FULL, 3600s/prio3 → cron_contables_precios.log; corre las 2 queries │
 │  │                   de listas de precios sin incremental ni run_separate; insertado tras        │
 │  │                   contables_gastosfijos) y + contables_tiposcambio (main.py contables sap     │
@@ -2039,7 +2077,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                   cron_ventas_facturacion.log; informe_de_facturacion_motos pasó de 8h a 1h). │
 │  │                   ⚠ DRIFT CORREGIDO 2026-10-30: la sesión 2026-10-27 documentó un job         │
 │  │                   carros_inc (main.py carros depc incremental, 1800s/prio2 → cron_carros_inc. │
-│  │                   log) que NO existe en scheduler.py (grep 0; tampoco el log). La frescura    │
+│  │                   log) que NO existe en scheduler.py (grep 0; el archivo cron_carros_inc.log SÍ │
+│  │                   existe como residuo histórico de la corrida 2026-10-27, 3307 líneas, sin    │
+│  │                   bloque logrotate). La frescura                                                │
 │  │                   de Pedidos_Detalle cada 30 min se implementó cambiando carros y             │
 │  │                   contables_depc de 14400s a 1800s (full DEPC).                               │
 │  │                   Pedido de Agustín:                                                          │
@@ -2218,6 +2258,13 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │      Órdenes de Venta) → SQL Server FULL replace (documentos ruteados) → SQLite FULL replace       │
 │      (9 tablas) → exports gsheet (4 querygsheet_sap + Documentos ruteados).                         │
 │                                                                                                   │
+│  etl_sqlserver.py (2026-10-30):                                                                   │
+│  ├─▶ process_sqlserver_tablero(): ¿sqlserver_queries vacío? → return; POR CADA sq →               │
+│  │                   connection = sq.get("connection", "default") (si falta, default) →            │
+│  │                   get_sqlserver_engine(connection) (multi-conexión: ENV_FILES default/imrp) →  │
+│  │                   fetch → df.columns = UPPER → to_sql(if_exists='replace') = FULL REPLACE      │
+│  │                   (sin incremental). Tablero imrp: query "Takt time", table_name takt_time.     │
+│                                                                                                   │
 │  main_validador.py:                                                                              │
 │  ├─▶ main():          ¿arg es fuente (sap|sheets|siomaa|depc|sqlserver|sqlite)? → ¿tablero?      │
 │  ├─▶ process_tablero(): ¿6 fuentes del config? → queries → google_sheets → depc_queries →        │
@@ -2229,7 +2276,10 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                    empresa); duplicados: PG con filas de más → difieren row count y SUMs      │
 │  ├─▶ validate_sqlserver(): fetch+validate en try/except → query rota = "no_validada" y NO tumba  │
 │  │                    la corrida (fix 2026-08-14; 'Stock Actual' ref. tabla inventario            │
-│  │                    inexistente en VKM_PROD; antes crash pymssql)                              │
+│  │                    inexistente en VKM_PROD; antes crash pymssql). (2026-10-30)                 │
+│  │                    fetch_sqlserver_df(sql, connection="default") y validate_sqlserver usan      │
+│  │                    sq.get("connection","default") → `main_validador.py imrp` valida contra la   │
+│  │                    conexión IMRP (conf/imrp.env), no contra el SQL Server default.             │
 │  └─▶ fetch_siomaa_df(): requests.get(url, params={...}) (NO &Password= en URL); excepción:       │
 │                        redacta el password: str(e).replace(pwd,'***') → sin leak de secrets      │
 │                        (fix 2026-08-14; hallazgo code-guardian, Regla 5)                          │
@@ -2417,7 +2467,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              (ELIMINADOS). Valida las 6 fuentes de cualquier tablero: SAP (queries │
 │                              vía lib/sap_conn), Google Sheets (google_sheets vía lib/gsheet_conn), │
 │                              DEPC (depc_queries vía lib/depc_conn), SQL Server (sqlserver_queries │
-│                              vía lib/sqlserver_conn), SQLite (sqlite_queries directo), Siomaa      │
+│                              vía lib/sqlserver_conn, con `connection` por query default/imrp)   │
+│                              SQLite (sqlite_queries directo), Siomaa                             │
 │                              (siomaa_queries directo a la API). Compara SUM por columna numérica + │
 │                              row count fuente vs PostgreSQL (tolerancia <0.01%); NO desglosa por   │
 │                              empresa (compara totales); coerción numérica robusta                 │
@@ -2441,9 +2492,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              (2026-10-27) FALSO POSITIVO carros: validate_depc() usa DEFAULT_      │
 │                              BASE_URL (solo LESA) mientras PG tiene LESA+MAGNY → DIF reportado no  │
 │                              es real; pendiente iterar dq["companies"] (ver Sección 8).            │
-│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 46 pipelines (2026-10-30: + contables_precios main.py contables sap "Lista de precios" FULL 3600s/prio3 → cron_contables_precios.log — 2 queries de listas de precios sin incremental; + contables_tiposcambio main.py contables sap "Tipos de cambio" FULL 3600s/prio3 → cron_contables_tiposcambio.log — query pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY), SOLO LESA, sin incremental; 2026-10-27: + ventas_pendientes main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" full 3600s/prio3 → cron_ventas_pendientes.log; + ventas_facturacion main.py ventas sap "INFORME DE FACTURACION" full 3600s/prio3 → cron_ventas_facturacion.log — pedido de Agustín: tablas Metabase 8h→1h y Pedidos_Detalle cada 30 min (⚠ el "carros_inc" documentado NO existe en el código: carros/contables_depc pasaron de 14400s a 1800s — drift corregido 2026-10-30); 2026-10-08: + pendientes_repuestos NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV" 3600s/prio3 → cron_pendientes_repuestos.log; NO confundir con repuestos_inc SAP→PG; + auditoria 86400s→3600s / prio4→3, 18 queries SAP full → cron_auditoria.log; + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 47 pipelines (2026-10-30: + imrp main.py imrp sqlserver FULL REPLACE 3600s/prio3 → cron_imrp.log — fuente SQL Server IMRP, tabla takt_time, sin incremental, insertado tras transportes_sqlite; + contables_precios main.py contables sap "Lista de precios" FULL 3600s/prio3 → cron_contables_precios.log — 2 queries de listas de precios sin incremental; + contables_tiposcambio main.py contables sap "Tipos de cambio" FULL 3600s/prio3 → cron_contables_tiposcambio.log — query pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY), SOLO LESA, sin incremental; 2026-10-27: + ventas_pendientes main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" full 3600s/prio3 → cron_ventas_pendientes.log; + ventas_facturacion main.py ventas sap "INFORME DE FACTURACION" full 3600s/prio3 → cron_ventas_facturacion.log — pedido de Agustín: tablas Metabase 8h→1h y Pedidos_Detalle cada 30 min (⚠ el "carros_inc" documentado NO existe en el código: carros/contables_depc pasaron de 14400s a 1800s — drift corregido 2026-10-30); 2026-10-08: + pendientes_repuestos NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV" 3600s/prio3 → cron_pendientes_repuestos.log; NO confundir con repuestos_inc SAP→PG; + auditoria 86400s→3600s / prio4→3, 18 queries SAP full → cron_auditoria.log; + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          │
 │                                                                                                   │
-│  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 14 fuentes incl. biciscargapedidos+cifs), check_lock PID-vivo, filtro de fuentes incluye sqlite; soporte de filtro de query en modo incremental (args[3], 2026-10-08)            │
+│  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 19 entradas incl. biciscargapedidos, cifs, auditoria, imrp, carros, contables y transportes), check_lock PID-vivo, filtro de fuentes incluye sqlite; soporte de filtro de query en modo incremental (args[3], 2026-10-08); (2026-10-30) LOCK_MAP['imrp'] = .locks/etl_imrp.lock            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
 │  lib/etl_shared.py         ← Constantes compartidas (EMPRESAS, clean_name, load_transformer)   │
 │  lib/etl_logger.py         ← Funciones de logging con formato estandarizado                     │
@@ -2543,11 +2594,19 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              "Staging descartada", conserva tabla vigente. Cubre rutas multi-e      │
 │                              mpresa y single company                                                                                                                    │
 │                                                                                                   │
-│  lib/sqlserver_conn.py     ← Conexión SQL Server vía pymssql                                    │
-│  lib/etl_sqlserver.py      ← Pipeline SQL Server: ejecuta query → carga a PG (psql_insert_copy); │
-│                             si el entry sqlserver_queries es dict con clave "gsheet" exporta     │
-│                             df_batch a Google Sheets vía lib/gsheet_write.upload_dataframe_to_   │
-│                             gsheet (folder/file_name/tab por config); log import/ok (2026-08-24)  │
+│  lib/sqlserver_conn.py     ← Conexión SQL Server vía pymssql. (2026-10-30) MULTI-CONEXIÓN:      │
+│                              ENV_FILES = {"default": "conf/sqlserver.env", "imrp":              │
+│                              "conf/imrp.env"}; get_sqlserver_engine(connection="default") lee   │
+│                              cada archivo con dotenv_values() (independiente), falla EXPLÍCITO  │
+│                              si la conexión/variables no existen y escapa user/password con      │
+│                              urllib.parse.quote(..., safe=''). Backward compatible con           │
+│                              transportes/contables.                                              │
+│  lib/etl_sqlserver.py      ← Pipeline SQL Server: POR QUERY lee sq.get("connection","default")  │
+│                             y lo pasa a get_sqlserver_engine(connection); ejecuta query → carga  │
+│                             a PG con FULL replace (psql_insert_copy); si el entry es dict con    │
+│                             clave "gsheet" exporta df_batch a Google Sheets vía lib/gsheet_write.│
+│                             upload_dataframe_to_gsheet (folder/file_name/tab); log import/ok     │
+│                             (2026-08-24)                                                          │
 │                                                                                                   │
 │  lib/etl_sqlite.py         ← Pipeline SQLite: lee archivos .db locales y carga a PG             │
 │  lib/etl_cifs.py           ← Pipeline CIF: lee queries SAP y exporta TXT a share SMB (smbclient);│
@@ -2556,6 +2615,12 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  lib/consultar_queries_empresas.py ← Script diagnóstico: verifica qué queries existen en SAP   │
 │                                                                                                   │
 │  tableros/<nombre>/config.json     ← Define queries, fuentes, modo incremental por tablero      │
+│  ⚠ tableros/imrp/config.json (2026-10-30, NUEVO tablero SQL Server→PG): 1 entrada en           │
+│    sqlserver_queries: query "Takt time", connection "imrp", table_name "takt_time". SQL sobre   │
+│    dbo.LINEAMODELOTIEMPO + dbo.MODELO + dbo.SECTORES (INNER JOIN; 337 origen → 334 filas, 3 sin │
+│    match). FULL replace, SIN incremental. Columnas en MAYÚSCULAS (LINMODID, FECHA, SECTORID,    │
+│    SECTOR, MODELOID, MODELO, TAKT). Rango FECHA 2023-02-14→2026-10-29; 9 sectores / 164 modelos.│
+│    DB PostgreSQL "imrp" creada (owner tableros). Job horario imrp (3600s/prio3) → cron_imrp.log.│
 │  ⚠ tableros/gestion_ventas_repuestos/config.json (2026-09-10; CIERRE 2026-09-15; DESTINO DRIVE   │
 │    cambiado 2026-10-08): tablero runner export-only JSON con claves SOLO query / drive_folder_id │
 │    / file_name (patrón asignaciones_magny; SIN single_run/companydb_tag — el intento del         │
@@ -2738,7 +2803,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              any(re.search(...)) → NO convierte TEXTO a '0.0' ("Cuenta de         │
 │                              Existencias", "Currency", "Referencia 2/3", "U_Financieros").        │
 │                                                                                                   │
-│  conf/*.env                        ← Variables de entorno con credenciales de cada servicio (única fuente de secretos desde 2026-08-06)   │
+│  conf/*.env                        ← Variables de entorno con credenciales de cada servicio (única fuente de secretos desde 2026-08-06; 2026-10-30 suma conf/imrp.env para SQL Server IMRP — permisos 600, NO versionado)   │
 │  conf/*.json                       ← Credenciales OAuth2 y Service Account para Google APIs     │
 │  .env.template                     ← Plantilla (valores vacíos) de variables de conf/*.env y monitor/.env (2026-08-14)    │
 │  .gitignore                        ← Bloques secretos/logs/runtime del repo: conf/, monitor/.env, *.env reales, *.log, *.log.* (rotados .gz, 2026-10-19), *.bkp* (backups, 2026-10-19), .locks/, cache/, exports/, *.db, .venv/, __pycache__, monitor/pylibs, .opencode/, .agents/, .vscode/, .idea/ (2026-08-14)   │
@@ -2757,16 +2822,20 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  monitor/run_watcher.py            ← CLI para ejecutar watchers por fuente                      │
 │  monitor/log_watcher.py            ← Parser de logs en tiempo real                              │
 │  monitor/watchers/*.py             ← Watchers específicos (SAP, Sheets, Finanzas, etc.); apuntan al webhook http://localhost:8002/webhook/etl-status (default start_watchers.bat; antes :8001)         │
+│  monitor/watchers/imrp.py          ← IMRPWatcher (2026-10-30): subclase de SQLServerWatcher,      │
+│                                       FUENTE "imrp", label "IMRP", nodo SQL Server renombrado a  │
+│                                       IMRP; parsea cron_imrp.log. También en                   │
+│                                       monitor/backend/watchers/imrp.py (segunda implementación). │
 │  monitor/watchers/javi.py          ← JaviWatcher (FUENTE javi, 2026-09-18): trackea _current_brand por marca; UN solo POST por evento con fuente "javi_<marca>" + campo 'marca'; resetea _current_brand en SYNC_INICIO/SYNC_FIN (fix: antes hacía DOBLE POST → tablero_run gemelo 'processing' huérfano)          │
 │  monitor/backend/watchers/*.py     ← Segunda implementación de watchers (backend)               │
 │  monitor/watchers/maestros.py      ← MaestrosWatcher (FUENTE "maestros", hereda _NuevoSapBase,   │
 │                                       label "MAESTROS", 2026-09-30); parsea cron_maestros.log   │
-│  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15); WEBHOOK_URL default :8002; 32 watchers (31→32 con maestros, 2026-09-30)     │
+│  monitor/start_watchers.bat        ← Arranque de watchers en Windows (Server:192.168.83.15); WEBHOOK_URL default :8002; 33 watchers (32→33 con imrp, 2026-10-30)     │
 │                                                                                                   │
 │  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock PID-vivo (PID vivo → bloquear SIEMPRE); gestion_ventas_repuestos_runner.py (CIERRE 2026-09-15): multi-empresa IDÉNTICO a asignaciones_magny (CompanyDB=empresa real) PERO conserva el fix de expiración por antigüedad age > 15 min (replica lib/etl_cli.py; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice "sin expiración por edad" quedó DESACTUALIZADO — ver Sección 4); pendientes_entrega_motos_jt_runner.py (2026-09-28): clon 1:1 de gestion_ventas_repuestos_runner.py (CompanyDB real, LOCK_EXPIRATION_MINUTES=15, expiración por edad, lock propio .locks/etl_pendientes_entrega_motos_jt.lock); pendientes_repuestos_runner.py (2026-10-08): clon del patrón gestion_ventas_repuestos (CompanyDB real, LOCK_EXPIRATION_MINUTES=15, expiración por edad, lock propio .locks/etl_pendientes_repuestos.lock; query "Pendientes Repuestos - OV+OFV" existe 3/4, MELL [SKIP], destino Shared Drive "Repuestos"); siomaa_full_reload_runner.py (2026-10-01): runner semanal de full reload de la cadena Siomaa (3 pasos: patentamientos → patentamientos_tiers+3 MVs → PATENTAMIENTOS_VINNES_ENRIQUECIDA+enrich+exports; lock propio .locks/etl_siomaa_full.lock 240 min; difiere siomaa/siomaavs_inc/tiers_inc en scheduler_state.json (keeper thread 60s + restore finally); guards de 0 filas aborts; ver Secciones 2.1 y 3.3)       │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
-│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 46 (2026-10-30: + contables_precios; + contables_tiposcambio; 2026-10-27: + ventas_pendientes; + ventas_facturacion (⚠ carros_inc NO existe — drift corregido, carros/contables_depc a 1800s); 2026-10-08: + pendientes_repuestos; + auditoria (+18 queries); + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 47 (2026-10-30: + imrp; + contables_precios; + contables_tiposcambio; 2026-10-27: + ventas_pendientes; + ventas_facturacion (⚠ carros_inc NO existe — drift corregido, carros/contables_depc a 1800s); 2026-10-08: + pendientes_repuestos; + auditoria (+18 queries); + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
 │  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
 │                                                                                                   │
@@ -2817,25 +2886,30 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │  POST /webhook/etl-status → payload JSON:                                                   │    │
 │  │  {                                                                                          │    │
 │  │    "tablero": "ventas",                                                                      │    │
-│  │    "estado": "INICIO" | "EXTRAYENDO_SAP" | "CARGANDO_PG" | "FIN_EXITO" | "ERROR",           │    │
+│  │    "estado": "INICIO" | "EXTRAYENDO_SAP" | "EXTRAYENDO_SQLSERVER" | "CARGANDO_PG" | "FIN_EXITO" | "ERROR", │
 │  │    "timestamp": "2026-07-02T10:00:00",                                                       │    │
 │  │    "fuente": "sap",                                                                          │    │
 │  │    "query": "...", "tabla": "...", "total_rows": 1234, "duration_seconds": 27.3             │    │
 │  │  }                                                                                          │    │
 │  │  ⚠ javi (2026-09-18): fuente = "javi_<marca>" si hay marca (si no "javi"); campo extra      │    │
 │  │  "marca" ("benelli"|"motomel"|"suzuki"|"morbidelli") cuando _current_brand está set.        │    │
+│  │  ⚠ imrp (2026-10-30): monitor/backend/main.py trata EXTRAYENDO_SQLSERVER IGUAL que           │    │
+│  │  EXTRAYENDO_SAP → registra/actualiza query_run (dedup) para las extracciones SQL Server.      │    │
 │  │  send_event() hace UN SOLO POST por evento (antes doble POST en javi.py:49-54: uno con      │    │
 │  │  fuente=javi_<marca> + uno agregado con fuente=javi → tablero_run gemelo con mismo          │    │
 │  │  start_time; FIN_EXITO cerraba solo el último y el primero quedaba 'processing' huérfano).  │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
-│  │  WATCHERS (2026-09-30): monitor/watchers/__init__.py registra 32 watchers en WATCHERS;      │    │
+│  │  WATCHERS (2026-10-30): monitor/watchers/__init__.py registra 33 watchers en WATCHERS;      │    │
 │  │  comex.py → WATCHERS["comex"] (ComexWatcher, hereda de _NuevoSapBase, FUENTE "comex",        │    │
 │  │  label "COMEX"); maestros.py → WATCHERS["maestros"] (MaestrosWatcher, hereda de               │    │
 │  │  _NuevoSapBase, FUENTE "maestros", label "MAESTROS", 2026-09-30 → cron_maestros.log);        │    │
-│  │  monitor/start_watchers.bat arranca 32 watchers (conteo 31→32 al agregar maestros:            │    │
-│  │  `start_watcher maestros /srv/etl/cron_maestros.log`).                                       │    │
+│  │  imrp.py → WATCHERS["imrp"] (IMRPWatcher, subclase SQLServerWatcher, FUENTE "imrp",          │    │
+│  │  label "IMRP", nodo SQL Server renombrado a IMRP, 2026-10-30 → cron_imrp.log); registrado    │    │
+│  │  también en monitor/backend/watchers/imrp.py.                                                 │    │
+│  │  monitor/start_watchers.bat arranca 33 watchers (conteo 32→33 al agregar imrp:                │    │
+│  │  `start_watcher imrp "/srv/etl/cron_imrp.log"`).                                              │    │
 │  │  ⚠ (2026-10-08) auditoria: PENDIENTE — falta crear monitor/watchers/auditoria.py              │    │
 │  │     (hereda _NuevoSapBase, FUENTE "auditoria", label "AUDITORIA", cron_auditoria.log),        │    │
 │  │     registrar en __init__.py (WATCHERS["auditoria"]) y agregar a start_watchers.bat.          │    │
