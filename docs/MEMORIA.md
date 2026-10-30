@@ -1445,3 +1445,60 @@ Recuperar el DIF de −27 filas de `informe_de_ventas_motos` detectado en la ent
 
 ### Archivos relevantes
 - /srv/etl/docs/MEMORIA.md — esta entrada de seguimiento [2026-10-27] (sin cambios en código; la entrada previa documenta scheduler.py + lib/etl_depc.py).
+
+---
+
+## [2026-10-29] Gate failed_blocks para staging incompleta DEPC
+
+### Objetivo
+Cubrir el hallazgo ALTO de code-guardian previo: si un bloque de la API DEPC fallaba (status ≠ 200), el pipeline promovía la staging con huecos de datos mediante atomic_swap. Se necesita protección contra staging incompleta.
+
+### Descubrimientos
+- `fetch_and_save_depc()` en `lib/depc_conn.py` ahora retorna tupla `(total_records, failed_blocks)` — counter se inicializa en línea ~204 y se incrementa dentro del while cuando un batch falla.
+- En `lib/etl_depc.py`, ambos call sites (multi-empresa y single company) unpackan la tupla: `recs, fails = fetch_and_save_depc(...)`.
+- Gate de swap: solo promueve si `total_records > 0 AND failed_blocks == 0`; caso contrario droppea staging y loguea "Staging descartada" conservando tabla vigente.
+- Sin cambios de cadencia ni comportamiento funcional normal (si todos los bloques son exitosos, flow idéntico a previo).
+
+### Logrado
+- `lib/depc_conn.py`: counter `failed_blocks = 0` inicializado; incrementado cuando status ≠ 200; return como tuple de 2 valores.
+- `lib/etl_depc.py`: ambos call sites actualizados para unpackar tuple y aplicar gate de swap anti-staging-incompleta.
+
+### Próximos pasos
+- Monitorear logs cron_carros.log / cron_contables_depc.log para detectar fallos de bloque DEPC y ver si el gate está siendo triggered correctamente.
+- Si hay fallos frecuentes de bloques, investigar causa raíz (timeout, rate-limiting, estabilidad del endpoint).
+
+### Archivos relevantes
+- /srv/etl/lib/depc_conn.py — agregado counter failed_blocks y retorno tuple (total_records, failed_blocks) desde fetch_and_save_depc().
+- /srv/etl/lib/etl_depc.py — ambos call sites unpackan tuple + gate failed_blocks antes de atomic_swap (solo promueve si 0 fallos).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.4 (flow diagrama + nota) y 9 (mapa archivos depc) actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-29].
+
+---
+
+## [2026-10-30] Listas de precios en contables: 2 queries full nuevas + job horario contables_precios
+
+### Objetivo
+Subir a la DB contables las queries SAP "Lista de precios 01" (todas las empresas) y "Lista de precios VEH" (solo LESA, tabla separada por requisito del usuario), con frecuencia horaria dedicada.
+
+### Descubrimientos
+- Verificado en SAP OUQR: nombres exactos de ambas queries, existencia por empresa (01 → 4/4; VEH → solo LESA) y SQL sin parámetros de fecha (sin [%0]/[%1]).
+- "Lista de precios 01" usa filtro `ListName='Lista de precios 01' AND validFor='Y' AND Price>0`; "Lista de precios VEH" usa `ListName='Listas de precios Vehículos'`. Columnas: Codigo/Descripcion/Precio/Moneda + CompanyDB.
+- Decidido con el usuario: frecuencia cada 1 h (job dedicado `contables_precios`) y nombres de tabla `lista_de_precios_01` / `lista_de_precios_veh`. VEH en tabla SEPARADA (no se mezcla con 01).
+- etl_sap.py ya saltea empresas donde la query no existe (VEH → solo LESA) — sin cambios de código.
+
+### Logrado
+- `tableros/contables/config.json`: +2 queries al array "queries" (sin incremental, modo full): "Lista de precios 01" → `lista_de_precios_01` y "Lista de precios VEH" → `lista_de_precios_veh`. Total SAP en contables: 11 → 13 queries (5 inc + 8 full).
+- `scheduler.py`: nuevo job `contables_precios` (interval 3600s = 1h, priority 3, cmd `main.py contables sap "Lista de precios"`, log `cron_contables_precios.log`), insertado tras `contables_gastosfijos` → SCHEDULE = 46 pipelines. Corre en modo FULL con filtro de query que matchea solo esas dos queries; sin run_separate ni incremental.
+- Carga inicial verificada: `lista_de_precios_01` 89.491 filas (LESA 48.582, RUTA6 6.023, MELL 2.173, MMSA 32.713); `lista_de_precios_veh` 10.617 filas (solo LESA).
+- Guardias aprobados: config-guardian, scheduler-auditor, code-guardian.
+
+### Próximos pasos
+- OK humano para push a Gitea (archivos: tableros/contables/config.json, scheduler.py + docs).
+- Pendiente no bloqueante: agregar bloque de logrotate para `cron_contables_precios.log` (39º cron_*.log; mismo patrón que los anteriores pendientes).
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — +2 queries full "Lista de precios 01" / "Lista de precios VEH" → lista_de_precios_01 / lista_de_precios_veh (2026-10-30).
+- /srv/etl/scheduler.py — job `contables_precios` (3600s/prio3, `main.py contables sap "Lista de precios"` full → cron_contables_precios.log); SCHEDULE = 46 pipelines.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 5, 8 y 9 actualizadas (SCHEDULE 46, contables 13 SAP, cron_contables_precios.log).
+- /srv/etl/docs/tablero-contables.md — tabla de queries SAP actualizada a 13 (5 inc + 8 full) + características con job contables_precios.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-30].

@@ -71,6 +71,14 @@
         "lookback_days": 1,
         "date_column": "Fecha Entrega"
       }
+    },
+    {
+      "query": "Lista de precios 01",
+      "table_name": "lista_de_precios_01"
+    },
+    {
+      "query": "Lista de precios VEH",
+      "table_name": "lista_de_precios_veh"
     }
   ],
   "sqlserver_queries": [

@@ -5,16 +5,22 @@ Propósito: Reportes de gestión contable, stock, ofertas, gastos fijos y trazab
 
 ## 2. Queries e Ingesta
 
-### SAP (6 queries, 5 con incremental)
+### SAP (13 queries, 5 con incremental)
 | Query | Tabla Destino | Origen | Incremental |
 |-------|---------------|--------|-------------|
 | Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL. | `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` | SAP OUQR | lookback: 2d, DocDate |
 | Informe de Auditoria de Stocks | `Informe_de_Auditoria_de_Stocks` | SAP OUQR | No |
+| Stock Valorizado por Almacén | `Stock_Valorizado_por_Almacen` | SAP OUQR | No |
 | Informe Ofertas de Venta_Reporte x Línea | `Informe Ofertas de Venta_Reporte` | SAP OUQR | lookback: 2d, DocDate |
-| PENDIENTES DE ENTREGA | `pendientesdeentrega` | SAP OUQR | No |
+| PENDIENTES DE ENTREGA MOTOS | `pendientesdeentrega` | SAP OUQR | No |
+| Reporte para Valuación de Inventario_Historia de Movimientos | `reporte_para_valuacion_de_inventario_historia_de_movimientos` | SAP OUQR | No (solo sap_full 8h) |
+| Intercompany | `intercompany` | SAP OUQR | No |
+| Producción: análisis de EP y RP vinculdas a Orden de Fab. v1 | `produccion_analisis_de_ep_y_rp_vinculdas_a_orden_de_fab` | SAP OUQR | No |
 | Informe Órdenes de Venta_Reporte x Línea | `InformerdenesdeVenta_ReportexLneaTodaslasUNSinFiltros` | SAP OUQR | lookback: 1d, DocDate |
 | Query para Base de Datos / Gastos Fijos | `QueryparaBasedeDatosGastosFijos` | SAP OUQR | lookback: 180d (6 meses), RefDate, run_separate → job horario contables_gastosfijos |
 | Trazabilidad Entregas / FC - Motos | `TrazabilidadEntregasFCMotos` | SAP OUQR | lookback: 1d, Fecha Factura |
+| Lista de precios 01 | `lista_de_precios_01` | SAP OUQR | No (full, job contables_precios 1h) |
+| Lista de precios VEH | `lista_de_precios_veh` | SAP OUQR | No (full, job contables_precios 1h) |
 
 ### Google Sheets
 | Documento | Hojas |
@@ -32,8 +38,9 @@ Propósito: Reportes de gestión contable, stock, ofertas, gastos fijos y trazab
 - **Transformaciones:** Global (CompanyDB + normalización de fechas)
 
 ## 4. Características
-- Tablero más complejo del ecosistema: 3 fuentes, 10 tablas
+- Tablero más complejo del ecosistema: 4 fuentes, 19 tablas (13 SAP + 1 SQL Server + 1 DEPC + 3 Siomaa + sincro_date)
 - Modo incremental para 5 queries SAP (lookback 1-2 días; Gastos Fijos: 180 días / RefDate / run_separate → job horario propio `contables_gastosfijos` cada 1h con ventana móvil de 6 meses)
-- Modo full load para 2 queries SAP (Auditoria Stocks, Pendientes Entrega)
+- Modo full load para 8 queries SAP (Auditoria Stocks, Stock Valorizado, Pendientes Entrega, Valuación Inventario, Intercompany, Producción EP/RP, Lista de precios 01, Lista de precios VEH)
+- **Listas de precios (2026-10-30):** 2 queries full nuevas → `lista_de_precios_01` (existe en las 4 empresas: LESA/RUTA6/MELL/MMSA; filtro `ListName='Lista de precios 01' AND validFor='Y' AND Price>0`; carga inicial 89.491 filas) y `lista_de_precios_veh` (SOLO LESA; filtro `ListName='Listas de precios Vehículos'`; 10.617 filas; tabla SEPARADA por requisito del usuario). Corren por el job horario propio `contables_precios` (cada 1h, full, filtro query "Lista de precios") → `cron_contables_precios.log`. Sin incremental → se saltean en `contables_inc`.
 - Google Sheets se procesa primero, detecta hojas automáticamente
 - SQL Server se procesa antes que SAP por orden de pipelines

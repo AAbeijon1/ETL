@@ -52,6 +52,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_contables_gastosfijos.log"),
     },
     {
+        "name": "contables_precios",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "Lista de precios"],
+        "log": os.path.join(BASE_DIR, "cron_contables_precios.log"),
+    },
+    {
         "name": "stockmotos",
         "interval": 600,
         "priority": 2,

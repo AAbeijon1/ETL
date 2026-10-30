@@ -178,6 +178,7 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 |----------|-----------|-----------|---------|-----|
 | contables_inc | 300s (5 min) | 1 | 24/7 | `cron_inc.log` |
 | contables_gastosfijos | 3600s (1 hora) | 3 | 24/7 | `cron_contables_gastosfijos.log` |
+| contables_precios | 3600s (1 hora) | 3 | 24/7 | `cron_contables_precios.log` |
 | sheets | 1800s (30 min) | 2 | 24/7 | `cron_sheets.log` |
 | crediticios | 3600s (1 hora) | 3 | 24/7 | `cron_crediticios.log` |
 | transporteplanta | 3600s (1 hora) | 3 | 24/7 | `cron_transporteplanta.log` |
