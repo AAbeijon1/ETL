@@ -1502,3 +1502,36 @@ Subir a la DB contables las queries SAP "Lista de precios 01" (todas las empresa
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 5, 8 y 9 actualizadas (SCHEDULE 46, contables 13 SAP, cron_contables_precios.log).
 - /srv/etl/docs/tablero-contables.md — tabla de queries SAP actualizada a 13 (5 inc + 8 full) + características con job contables_precios.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-30].
+
+---
+
+## [2026-10-30] Query "Tipos de cambio" en tablero contables (solo LESA) + job horario contables_tiposcambio
+
+### Objetivo
+Agregar la query "Tipos de cambio" (solo LESA) al tablero contables: tabla `tipos_de_cambio` con pivote de cotizaciones, sincronizada por un job dedicado cada 1 h. Verificado en SAP OUQR (existencia solo en LESA, SQL pivote sin parámetros).
+
+### Descubrimientos
+- La query existe SOLO en LESA (verificado en SAP OUQR; RUTA6/MELL/MMSA no la tienen → [SKIP] genérico de etl_sap.py). SQL: pivote de cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY) desde ORTT, sin parámetros [%0]/[%1] → full load (sin incremental). Columnas: Fecha, USD, EUR, CNY, BRL, DIR, JPY + CompanyDB.
+- El usuario eligió frecuencia cada 1 h (job dedicado `contables_tiposcambio`), no el incremental de 5 min.
+- Data quality del ORIGEN (verificado directo en SAP, NO es del pipeline): la tabla ORTT contiene fechas anómalas reales (RateDate max = 2202-11-03 y una fila 2026-11-23, futura).
+- **DRIFT detectado durante la actualización del diagrama**: la sesión 2026-10-27 documentó un job `carros_inc` (main.py carros depc incremental, 1800s/prio2 → cron_carros_inc.log) que NO existe en scheduler.py (grep 0; tampoco existe cron_carros_inc.log). La frescura de Pedidos_Detalle cada 30 min se implementó cambiando `carros` y `contables_depc` de 14400s a 1800s (full DEPC). Se corrigió el diagrama para reflejar el estado real. **Conteo real del SCHEDULE: 46 entradas (incluida contables_tiposcambio), NO 47** — el conteo previo de 46 incluía el fantasma carros_inc.
+
+### Logrado
+- `tableros/contables/config.json`: + query "Tipos de cambio" → `tipos_de_cambio` (sin incremental, full load). Total SAP en contables: 13 → 14 queries (5 inc — incluida Gastos Fijos con run_separate — + 9 full).
+- `scheduler.py`: nuevo job `contables_tiposcambio` (interval 3600s = 1h, priority 3, cmd `main.py contables sap "Tipos de cambio"`, log `cron_contables_tiposcambio.log`), insertado tras `contables_precios`. Full con filtro de query.
+- Carga inicial verificada: 1.400 filas, CompanyDB = solo LESA.
+- Guardias aprobados: config-guardian, scheduler-auditor, code-guardian.
+- Diagrama actualizado: Secciones 1, 2.1 (SCHEDULE 46 reales + drift carros_inc corregido + job nuevo), 5 (árbol contables 14 SAP + cron_contables_tiposcambio.log + rotación 40º), 8 (bloques scheduler + contables + nota data quality ORTT) y 9 (scheduler.py + contables/config.json + NOTA final).
+- `docs/tablero-contables.md`: tabla de queries SAP actualizada a 14 (5 inc + 9 full) + características con job contables_tiposcambio y nota de data quality.
+
+### Próximos pasos
+- OK humano para push a Gitea (archivos: tableros/contables/config.json, scheduler.py + docs).
+- Pendiente no bloqueante: agregar bloque de logrotate para `cron_contables_tiposcambio.log` (40º cron_*.log; mismo patrón que los anteriores pendientes).
+- Confirmar con el usuario si el `carros_inc` documentado en la sesión 2026-10-27 fue intencionalmente reemplazado por el cambio de intervalo de carros/contables_depc a 1800s (el diagrama ahora refleja el código).
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — query "Tipos de cambio" → tipos_de_cambio (full, sin params, 2026-10-30).
+- /srv/etl/scheduler.py — job `contables_tiposcambio` (3600s/prio3, `main.py contables sap "Tipos de cambio"` full → cron_contables_tiposcambio.log); SCHEDULE real = 46 pipelines (incluida esta entrada).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 5, 8 y 9 actualizadas (SCHEDULE 46 reales, contables 14 SAP, cron_contables_tiposcambio.log, drift carros_inc corregido).
+- /srv/etl/docs/tablero-contables.md — tabla de queries SAP actualizada a 14 (5 inc + 9 full) + características con job contables_tiposcambio.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-30].

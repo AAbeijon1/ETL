@@ -79,6 +79,10 @@
     {
       "query": "Lista de precios VEH",
       "table_name": "lista_de_precios_veh"
+    },
+    {
+      "query": "Tipos de cambio",
+      "table_name": "tipos_de_cambio"
     }
   ],
   "sqlserver_queries": [

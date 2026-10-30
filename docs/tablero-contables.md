@@ -5,7 +5,7 @@ Propósito: Reportes de gestión contable, stock, ofertas, gastos fijos y trazab
 
 ## 2. Queries e Ingesta
 
-### SAP (13 queries, 5 con incremental)
+### SAP (14 queries, 5 con incremental)
 | Query | Tabla Destino | Origen | Incremental |
 |-------|---------------|--------|-------------|
 | Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL. | `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` | SAP OUQR | lookback: 2d, DocDate |
@@ -21,6 +21,7 @@ Propósito: Reportes de gestión contable, stock, ofertas, gastos fijos y trazab
 | Trazabilidad Entregas / FC - Motos | `TrazabilidadEntregasFCMotos` | SAP OUQR | lookback: 1d, Fecha Factura |
 | Lista de precios 01 | `lista_de_precios_01` | SAP OUQR | No (full, job contables_precios 1h) |
 | Lista de precios VEH | `lista_de_precios_veh` | SAP OUQR | No (full, job contables_precios 1h) |
+| Tipos de cambio | `tipos_de_cambio` | SAP OUQR (solo LESA) | No (full, job contables_tiposcambio 1h) |
 
 ### Google Sheets
 | Documento | Hojas |
@@ -38,9 +39,10 @@ Propósito: Reportes de gestión contable, stock, ofertas, gastos fijos y trazab
 - **Transformaciones:** Global (CompanyDB + normalización de fechas)
 
 ## 4. Características
-- Tablero más complejo del ecosistema: 4 fuentes, 19 tablas (13 SAP + 1 SQL Server + 1 DEPC + 3 Siomaa + sincro_date)
+- Tablero más complejo del ecosistema: 4 fuentes, 20 tablas (14 SAP + 1 SQL Server + 1 DEPC + 3 Siomaa + sincro_date)
 - Modo incremental para 5 queries SAP (lookback 1-2 días; Gastos Fijos: 180 días / RefDate / run_separate → job horario propio `contables_gastosfijos` cada 1h con ventana móvil de 6 meses)
-- Modo full load para 8 queries SAP (Auditoria Stocks, Stock Valorizado, Pendientes Entrega, Valuación Inventario, Intercompany, Producción EP/RP, Lista de precios 01, Lista de precios VEH)
+- Modo full load para 9 queries SAP (Auditoria Stocks, Stock Valorizado, Pendientes Entrega, Valuación Inventario, Intercompany, Producción EP/RP, Lista de precios 01, Lista de precios VEH, Tipos de cambio)
 - **Listas de precios (2026-10-30):** 2 queries full nuevas → `lista_de_precios_01` (existe en las 4 empresas: LESA/RUTA6/MELL/MMSA; filtro `ListName='Lista de precios 01' AND validFor='Y' AND Price>0`; carga inicial 89.491 filas) y `lista_de_precios_veh` (SOLO LESA; filtro `ListName='Listas de precios Vehículos'`; 10.617 filas; tabla SEPARADA por requisito del usuario). Corren por el job horario propio `contables_precios` (cada 1h, full, filtro query "Lista de precios") → `cron_contables_precios.log`. Sin incremental → se saltean en `contables_inc`.
+- **Tipos de cambio (2026-10-30):** query full nueva → `tipos_de_cambio` (SOLO LESA; pivote de cotizaciones desde 2023-01-01 — Fecha + USD/EUR/CNY/BRL/DIR/JPY — desde ORTT, sin parámetros [%0]/[%1] → full; carga inicial 1.400 filas, CompanyDB=LESA). Corre por el job horario propio `contables_tiposcambio` (cada 1h, full, filtro query "Tipos de cambio") → `cron_contables_tiposcambio.log`. Sin incremental → se saltea en `contables_inc`. Nota de datos: la tabla ORTT de SAP contiene fechas anómalas reales (RateDate max = 2202-11-03 y una fila 2026-11-23, futura) — data quality del origen, NO del pipeline (verificado directo en SAP).
 - Google Sheets se procesa primero, detecta hojas automáticamente
 - SQL Server se procesa antes que SAP por orden de pipelines
