@@ -168,6 +168,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_calidad.log"),
     },
     {
+        "name": "calidad_full",
+        "interval": 86400,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "calidad", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_calidad.log"),
+    },
+    {
         "name": "vendedores_inc",
         "interval": 3600,
         "priority": 3,
@@ -220,6 +227,7 @@ SCHEDULE = [
         "name": "sap_full",
         "interval": 28800,
         "priority": 4,
+        "max_delay": 7200,
         "timeout": 7200,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "sap"],
         "log": os.path.join(BASE_DIR, "cron_sap.log"),
@@ -324,13 +332,6 @@ SCHEDULE = [
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "siomaavs", "siomaa", "incremental"],
         "log": os.path.join(BASE_DIR, "cron_siomaavs.log"),
-    },
-    {
-        "name": "finanzas_sheets",
-        "interval": 1800,
-        "priority": 2,
-        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "finanzas", "sheets"],
-        "log": os.path.join(BASE_DIR, "cron_finanzas.log"),
     },
     {
         "name": "javi_benelli",
@@ -544,28 +545,53 @@ def main():
                 log(msg)
                 break
 
-            due.sort(key=lambda x: x["priority"])
+            # Tareas con ventana horaria: prioridad absoluta mientras estén
+            # vencidas y dentro de su ventana. Si no se ejecutan ahora, pierden
+            # el día (caso javi_* / siomaa).
+            urgent = False
+            windowed = [p for p in due if p.get("window")]
+            if windowed:
+                task = sorted(windowed, key=lambda x: (
+                    x["priority"],
+                    x["window"]["end"],
+                    ((x["window"]["end"] - x["window"]["start"]) % 24) or 24,
+                ))[0]
+                urgent = True
+            else:
+                # Tareas con deadline duro: intervalo + max_delay. Evita que
+                # sap_full quede postergado indefinidamente por el overdue guard.
+                hard_due = []
+                for p in due:
+                    last = last_run.get(p["name"], 0.0)
+                    if last and p.get("max_delay") and (now - last) >= p["interval"] + p["max_delay"]:
+                        hard_due.append(p)
+                if hard_due:
+                    task = max(hard_due, key=lambda x: (now - last_run.get(x["name"], now)) / x["interval"])
+                    urgent = True
+                else:
+                    due.sort(key=lambda x: x["priority"])
 
-            # Overdue guard: si alguna tarea quedó vencida por más de un intervalo
-            # completo, prioriza por grado de atraso real (atraso/interval) en vez
-            # de solo por prioridad. Evita que pipelines de prioridad alta con
-            # intervalos cortos (ej: contables_inc cada 300s) acaparen el tick y
-            # dejen hambreadas a tareas diarias (ej: siomaa). En grado normal no
-            # altera la priorización.
-            task = due[0]
-            best_norm = None
-            for p in due:
-                last = last_run.get(p["name"], 0.0)
-                if last:
-                    norm = (now - last) / p["interval"]
-                    if norm >= 2 and (best_norm is None or norm > best_norm):
-                        best_norm = norm
-                        task = p
+                    # Overdue guard: si alguna tarea quedó vencida por más de un intervalo
+                    # completo, prioriza por grado de atraso real (atraso/interval) en vez
+                    # de solo por prioridad. Evita que pipelines de prioridad alta con
+                    # intervalos cortos (ej: contables_inc cada 300s) acaparen el tick y
+                    # dejen hambreadas a tareas diarias (ej: siomaa). En grado normal no
+                    # altera la priorización.
+                    task = due[0]
+                    best_norm = None
+                    for p in due:
+                        last = last_run.get(p["name"], 0.0)
+                        if last:
+                            norm = (now - last) / p["interval"]
+                            if norm >= 2 and (best_norm is None or norm > best_norm):
+                                best_norm = norm
+                                task = p
 
-            # Si ya se agotó el presupuesto del tick y la tarea elegida NO está
-            # gravemente atrasada, ceder al próximo cron en vez de arrancarla.
+            # Si ya se agotó el presupuesto del tick y la tarea elegida NO es
+            # urgente (ventana/deadline duro) ni está gravemente atrasada,
+            # ceder al próximo cron en vez de arrancarla.
             elapsed_tick = time.time() - tick_start
-            if elapsed_tick >= TICK_BUDGET_SECONDS:
+            if elapsed_tick >= TICK_BUDGET_SECONDS and not urgent:
                 last = last_run.get(task["name"], 0.0)
                 overdue_norm = (now - last) / task["interval"] if last else 0.0
                 if overdue_norm < 2:
@@ -590,7 +616,11 @@ def main():
                 log(f"✓ {task['name']} | duracion {dur_min:.1f}m")
             ran += 1
 
-            last_run[task["name"]] = time.time()
+            # Para tareas con ventana, sellar el inicio (evita que una corrida
+            # que termina después de window.end pierda la ventana del día
+            # siguiente). Para el resto, sellar el fin: si duró >= intervalo,
+            # no se relanza inmediatamente en el próximo tick.
+            last_run[task["name"]] = t0 if task.get("window") else time.time()
             if not DRY_RUN:
                 save_state(last_run)
 

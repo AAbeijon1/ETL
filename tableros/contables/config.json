@@ -85,13 +85,6 @@
       "table_name": "tipos_de_cambio"
     }
   ],
-  "sqlserver_queries": [
-    {
-      "query": "Stock Actual",
-      "sql": "SELECT * FROM inventario WHERE fecha = CAST(GETDATE() AS DATE)",
-      "table_name": "stock_actual"
-    }
-  ],
   "depc_queries": [
     {
       "query": "Pedidos",

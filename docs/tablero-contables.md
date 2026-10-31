@@ -28,21 +28,18 @@ Propósito: Reportes de gestión contable, stock, ofertas, gastos fijos y trazab
 |-----------|-------|
 | 1P9NTdEREjhLh6TrpzxTcpkotUeky7J8G | UnidadesPpto2026, Hoja1 |
 
-### SQL Server
-| Query | Tabla | SQL |
-|-------|-------|-----|
-| Stock Actual | `stock_actual` | `SELECT * FROM inventario WHERE fecha = CAST(GETDATE() AS DATE)` |
-
 ## 3. Dependencias
-- **Pipeline requerido:** SAP + Sheets + SQL Server (`python main.py contables` o `python main.py contables sap incremental`)
+- **Pipelines requeridos:** SAP + Sheets + Siomaa + DEPC (`python main.py contables`,
+  `python main.py contables sap incremental`, `python main.py contables siomaa`,
+  `python main.py contables depc`). Ya NO se invoca `sqlserver`.
 - **Empresas SAP:** Todas (LESA, RUTA6, MELL, MMSA)
 - **Transformaciones:** Global (CompanyDB + normalización de fechas)
 
 ## 4. Características
-- Tablero más complejo del ecosistema: 4 fuentes, 20 tablas (14 SAP + 1 SQL Server + 1 DEPC + 3 Siomaa + sincro_date)
+- Tablero más complejo del ecosistema: **4 fuentes** (SAP, Sheets, Siomaa, DEPC) y **19 tablas declaradas** (14 SAP + 1 DEPC + 3 Siomaa + sincro_date). Ya NO incluye SQL Server ni `stock_actual` (eliminados 2026-10-30).
 - Modo incremental para 5 queries SAP (lookback 1-2 días; Gastos Fijos: 180 días / RefDate / run_separate → job horario propio `contables_gastosfijos` cada 1h con ventana móvil de 6 meses)
 - Modo full load para 9 queries SAP (Auditoria Stocks, Stock Valorizado, Pendientes Entrega, Valuación Inventario, Intercompany, Producción EP/RP, Lista de precios 01, Lista de precios VEH, Tipos de cambio)
 - **Listas de precios (2026-10-30):** 2 queries full nuevas → `lista_de_precios_01` (existe en las 4 empresas: LESA/RUTA6/MELL/MMSA; filtro `ListName='Lista de precios 01' AND validFor='Y' AND Price>0`; carga inicial 89.491 filas) y `lista_de_precios_veh` (SOLO LESA; filtro `ListName='Listas de precios Vehículos'`; 10.617 filas; tabla SEPARADA por requisito del usuario). Corren por el job horario propio `contables_precios` (cada 1h, full, filtro query "Lista de precios") → `cron_contables_precios.log`. Sin incremental → se saltean en `contables_inc`.
 - **Tipos de cambio (2026-10-30):** query full nueva → `tipos_de_cambio` (SOLO LESA; pivote de cotizaciones desde 2023-01-01 — Fecha + USD/EUR/CNY/BRL/DIR/JPY — desde ORTT, sin parámetros [%0]/[%1] → full; carga inicial 1.400 filas, CompanyDB=LESA). Corre por el job horario propio `contables_tiposcambio` (cada 1h, full, filtro query "Tipos de cambio") → `cron_contables_tiposcambio.log`. Sin incremental → se saltea en `contables_inc`. Nota de datos: la tabla ORTT de SAP contiene fechas anómalas reales (RateDate max = 2202-11-03 y una fila 2026-11-23, futura) — data quality del origen, NO del pipeline (verificado directo en SAP).
 - Google Sheets se procesa primero, detecta hojas automáticamente
-- SQL Server se procesa antes que SAP por orden de pipelines
+- DEPC (Pedidos) se procesa antes que SAP por orden de pipelines; ya NO hay paso SQL Server

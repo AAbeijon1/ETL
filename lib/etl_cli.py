@@ -24,6 +24,7 @@ LOCK_MAP = {
     'depc': LOCK_DIR / "etl_depc.lock",
     'carros': LOCK_DIR / "etl_carros.lock",
     'contables': LOCK_DIR / "etl_contables.lock",
+    'calidad': LOCK_DIR / "etl_calidad.lock",
     'sqlserver': LOCK_DIR / "etl_sqlserver.lock",
     'imrp': LOCK_DIR / "etl_imrp.lock",
     'sqlite': LOCK_DIR / "etl_sqlite.lock",

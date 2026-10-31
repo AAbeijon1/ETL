@@ -291,7 +291,7 @@ def normalize_queries(queries):
 # 3. FETCH DE FUENTES (reutiliza los conectores del pipeline, no duplica conexiones)
 # ═══════════════════════════════════════════════════════════════════════════════
 
-def fetch_sap_df(query_name, start_date="20200101", end_date=None):
+def fetch_sap_df(query_name, start_date="20210601", end_date=None):
     """Trae la query de SAP de las 4 empresas concatenada."""
     from lib.sap_conn import get_query_from_manager, execute_query_to_df_chunks
     if end_date is None:
@@ -480,7 +480,7 @@ def validate_sap(tablero_name, engine, queries, query_filter):
             continue
 
         today = datetime.now().strftime('%Y-%m-%d')
-        start_date = "20200101"
+        start_date = "20210601"
         end_date = today.replace('-', '')
         print(f"  * {query_name[:50]} [FULL: {start_date} -> {end_date}]")
 

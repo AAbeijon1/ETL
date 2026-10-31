@@ -1544,7 +1544,7 @@ Agregar la query "Tipos de cambio" (solo LESA) al tablero contables: tabla `tipo
 Crear el tablero `imrp` con fuente SQL Server (base Motomel), cargando la query "Takt time" a PostgreSQL como tabla `takt_time` con reemplazo full, y habilitar múltiples conexiones SQL Server en el pipeline sin romper transportes/contables.
 
 ### Descubrimientos
-- La conexión IMRP apunta a `imrp-mssql.lesa.ba` (FQDN, 192.168.120.48), puerto 1433, base `Motomel`, usuario `UserQuery`; credenciales en `conf/imrp.env` (permisos 600, NO versionado).
+- La conexión IMRP apunta a `imrp-mssql.lesa.ba` (FQDN, 192.168.120.48), puerto 1433, base `Motomel`; credenciales en `conf/imrp.env` (permisos 600, NO versionado).
 - Origen: 337 filas en `dbo.LINEAMODELOTIEMPO`; tras INNER JOIN con `dbo.MODELO` + `dbo.SECTORES` quedan 334 (3 sin match). Rango FECHA 2023-02-14 a 2026-10-29; 9 sectores y 164 modelos distintos.
 - El pipeline SQL Server era mono-conexión (siempre `conf/sqlserver.env`), incluido el validador → fue necesario parametrizar la conexión por query para que `main_validador.py imrp` no validara contra el SQL Server default.
 - Drift corregido en el diagrama: `SCHEDULE` real pasa de 46 a 47 entradas; `LOCK_MAP` de `etl_cli.py` no son 14 fuentes (ya eran más con auditoria/cifs/biciscargapedidos) y ahora suma `imrp`.
@@ -1608,3 +1608,171 @@ Aplicar en el diagrama las correcciones de drift reportadas por diagram-guard, s
 ### Archivos relevantes
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 4, 5, 8 y 9 corregidas por drift.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-30].
+
+---
+
+## [2026-10-30] Fixes de scheduler/validador/contables + revalidación completa
+
+### Objetivo
+Cerrar los problemas detectados en la primera validación completa (22 tableros con fuente PG,
+10 solo exportación, 753 columnas, 2 no validadas, 298 diffs): calidad DIARIA con PG en 0,
+contables con SQL Server roto, siomaa_full fallando por `mv_stock_base`, sap_full atrasado y
+3 jobs javi sin correr en su ventana 05-06. Aplicar fixes, revalidar y dejar la documentación
+(diagrama, tablero-contables, AGENTS y esta memoria) alineada. NO se editó código en esta tarea
+de documentación: se documentan los cambios ya aplicados en el worktree.
+
+### Descubrimientos
+- La query DIARIA de `calidad` no se cargaba por el barrido incremental (PG 0 filas); se resolvió
+  con un job full diario `calidad_full` (`main.py calidad sap`, 86400s/prio3) que comparte
+  `cron_calidad.log` con `calidad_inc` para reutilizar el watcher existente. La corrida cargó
+  675 filas y terminó exit 0 en 56s.
+- `sap_full` se atrasaba (corrió 19:21→20:04): se agregó `"max_delay": 7200` (deadline duro
+  intervalo + 2h) y una nueva precedencia de selección: window vencida → max_delay vencido →
+  overdue guard → prioridad. El tick budget no corta tareas urgentes.
+- Para tareas con ventana, sellar `last_run` al INICIO evita perder la ventana del día siguiente
+  si la corrida termina después de `window.end`; para el resto se sella al FIN para no relanzar
+  de inmediato si duró >= intervalo. Orden de ventanas `(priority, window.end, span)`: javi
+  (span 1h) gana a siomaa (span 6h) en empate end=06:00; simulación OK.
+- `main_validador.py` usaba `start_date = "20200101"` mientras el pipeline usa 2021-06-01
+  (`replace_sap_parameters`) → falsos diffs en queries sin DocDate (Intercompany, Valuación).
+  Ahora `fetch_sap_df` y `validate_sap` usan `"20210601"`.
+- `contables/config.json` tenía `sqlserver_queries` con la query rota "Stock Actual"
+  (`SELECT * FROM inventario...`, tabla `stock_actual` inexistente en VKM_PROD). Se eliminó:
+  contables queda con 4 fuentes (SAP, Sheets, Siomaa, DEPC) y 19 tablas declaradas
+  (14 SAP + 1 DEPC + 3 Siomaa + sincro_date); sin SQL Server ni stock_actual.
+- `siomaa_full_reload_runner.py` fallaba si faltaba `mv_stock_base`. Nueva
+  `refresh_existing_mvs()` consulta `pg_matviews`, refresca solo las MVs existentes y omite
+  `mv_stock_base` con WARN (no existe en tiers, sin cards de Metabase que la usen).
+- `logrotate.conf` no tuvo cambio neto: se creó y luego se quitó el bloque de
+  `cron_calidad_full.log` al compartir log; `cron_calidad_full.log` fue eliminado. No se agregó
+  un log nuevo (sigue habiendo 40 patrones).
+- Revalidación: primera pasada 298 diffs; tras fixes, `calidad` TODO COINCIDE (675 filas),
+  `contables` 185 columnas validadas / 0 no validadas / 14 diffs (antes 61), `imrp`,
+  `asignaciones` y `repuestos` TODO COINCIDE. Intercompany, Valuación y Gastos Fijos ya
+  coinciden exactamente (antes -32.9%, -10.9%, -1.67% por rango 2020 vs 2021-06).
+  Solo quedan 3 diffs de row count live-drift en contables (Auditoria de Stocks -0.017%,
+  Stock Valorizado +0.247%, PENDIENTES DE ENTREGA MOTOS -4.84%) y residuos live-drift en
+  ventas (22), transportes (13), vendedores (18), bicicletas (9), tiers (12), lys (5),
+  siomaa (7), esperables por fuente viva vs última carga.
+- `sap_full` corrió 19:21→20:04 exit 0 con datos frescos; la revalidación posterior mostró
+  que los diffs grandes de full-only bajaron.
+- `javi`: la lógica de ventana se probó con simulación (javi gana a siomaa/overdue); la
+  verificación real quedó pendiente para la ventana 2026-10-31 05:00-06:00.
+
+### Logrado
+- Diagrama actualizado: §1/§2.1 (SCHEDULE 48, job calidad_full, sap_full max_delay, nueva
+  selección/ventanas y sellado de last_run), §4 (LOCK_MAP 20 con `calidad`), §5
+  (`cron_calidad.log` compartido; sin `cron_calidad_full.log`; contables sin SQL Server),
+  §8 (scheduler, main_validador start_date 20210601, siomaa_full skip MV, contables limpio),
+  §9 (scheduler.py, etl_cli.py, main_validador.py, siomaa_full_reload_runner.py,
+  contables/config.json), §10 (calidad_full monitoreado por el watcher existente).
+- `docs/tablero-contables.md`: eliminada la sección SQL Server/Stock Actual; 4 fuentes y
+  19 tablas (14 SAP + 1 DEPC + 3 Siomaa + sincro_date); comandos/dependencias sin
+  `sqlserver`; nota de eliminación en Características.
+- `docs/AGENTS.md` §8.1: tabla de referencia actualizada con calidad_full, sap_full
+  max_delay, siomaa prio 3, carros/contables_depc 1800s y nota de SCHEDULE 48; §8.2 con
+  la nueva precedencia y sellado de last_run.
+- Se mantiene la redacción del usuario de IMRP (credencial usuario=contraseña) en MEMORIA y
+  diagrama; NO se reintrodujo el secreto.
+
+### Próximos pasos
+- Verificar `javi` en la ventana real 2026-10-31 05:00-06:00 (que los 3 jobs 05-06 corran).
+- Monitorear el siguiente `siomaa_full` semanal para confirmar que `refresh_existing_mvs()`
+  ya no falla y refresca solo MVs existentes.
+- OK humano para push a Gitea (código/config/docs del worktree; no se commitea sin aprobación).
+
+### Archivos relevantes
+- /srv/etl/scheduler.py — job `calidad_full` (86400s/prio3, log compartido); `sap_full`
+  max_delay 7200; nueva precedencia de selección y sellado de `last_run`; SCHEDULE 48.
+- /srv/etl/lib/etl_cli.py — LOCK_MAP suma `calidad` → `.locks/etl_calidad.lock` (20 entradas).
+- /srv/etl/main_validador.py — `fetch_sap_df`/`validate_sap` con start_date "20210601".
+- /srv/etl/tableros/contables/config.json — eliminado `sqlserver_queries`/`stock_actual`;
+  4 fuentes, 19 tablas declaradas.
+- /srv/etl/scripts/siomaa_full_reload_runner.py — `refresh_existing_mvs()` omite MVs faltantes.
+- /srv/etl/logrotate.conf — sin cambio neto; `cron_calidad_full.log` eliminado.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 4, 5, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/tablero-contables.md — sin SQL Server; 4 fuentes / 19 tablas.
+- /srv/etl/docs/AGENTS.md — §8.1/§8.2 actualizados.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-30].
+
+---
+
+## [2026-10-31] Baja del tablero finanzas + incremental DIARIA de calidad + cierre de validación global
+
+### Objetivo
+Documentar (sin tocar código) dos cambios aplicados el 2026-10-31: (1) eliminación total del tablero
+`finanzas` (job `finanzas_sheets`, config, doc, watchers y logrotate), dejando la DB PostgreSQL
+`finanzas` como huérfana sin borrar; y (2) el nuevo bloque incremental de la query DIARIA de
+`calidad`, que evita que `sap_full` la deje vacía de madrugada. Además, registrar el cierre de la
+validación global completa (31 tableros) y dejar diagrama/AGENTS coherentes con SCHEDULE 47 y
+32 watchers.
+
+### Descubrimientos
+- **Baja de finanzas**: se eliminó el job `finanzas_sheets` de `scheduler.py` (SCHEDULE 48→47;
+  el estado real quedó con 47 entradas y `.locks/scheduler_state.json` con 47), `tableros/finanzas/`
+  (`config.json`), `docs/tablero-finanzas.md`, `monitor/watchers/finanzas.py` y
+  `monitor/watchers/finanzas_sheets.py`, su import/registro en `monitor/watchers/__init__.py`, la
+  línea de `monitor/start_watchers.bat` (33→32 watchers) y el bloque logrotate de `cron_finanzas.log`.
+  La base PostgreSQL `finanzas` NO se borró: queda huérfana y el ETL ya no la usa. Los scripts
+  `scripts/diagnose_finanzas*.py` NO se tocaron (son diagnóstico, no el tablero).
+- **Calidad DIARIA**: la query "Transferencias de motos x serie al almacén 1 (DIARIA)" filtra
+  `DocDate = CURRENT_DATE`; `sap_full` corre de madrugada y la recargaba vacía (0 filas), mientras
+  `calidad_inc` la salteaba por no tener incremental. Se agregó
+  `incremental: {lookback_days: 2, date_column: "Fecha_Transferencia"}` a `tableros/calidad/config.json`.
+  Ahora `calidad_inc` (cada 1h) la refresca y `calidad_full` diario sigue existiendo.
+  Verificado: `main.py calidad sap incremental` cargó 139 filas (DEDUP 139) y
+  `main_validador.py calidad` ya no muestra el diff 100% de DIARIA.
+- **Validación global final** (log `/tmp/opencode/validador/final/all.log`): 31 tableros (finanzas ya
+  no existe), 692 columnas validadas, 1 no validada, 147 diferencias. La única no validada es
+  `auditoria` → query "Se creó un SN sin su ID FISCAL" sin datos en SAP (puede ser legítimo).
+  Sin errores estructurales: contables ya no tiene SQL Server roto; IMRP OK (334/334);
+  `siomaa_full` corrió completo (3.215.845 filas) y omitió `mv_stock_base` con WARN; calidad DIARIA
+  corregida. `sap_full` 19:21→20:04 exit 0; `siomaa_full` manual 00:10→00:40 exit 0; `calidad_full`
+  exit 0.
+- **Residuos live-drift** (fuente viva vs última carga, NO fallas del pipeline): ventas
+  (Qy Asignaciones -0.70%), transportes (Series x Depósito +0.69%, Asignaciones +0.60%,
+  Pendientes -0.70%), bicicletas (Pendientes UN Bicicletas +8.28% sobre 652), lys
+  (Asignaciones +1.37%), tiers (VINES -0.024%), auditoria (+0.60%), etc.
+- La redacción de seguridad de `UserQuery` se mantiene sin usuario en docs (no se reintrodujo el
+  secreto; sigue aplicando la regla de no exponer credenciales).
+
+### Logrado
+- `/srv/etl/docs/diagrama_de_entendimiento.md`:
+  - §1: NOTA actualizada a SCHEDULE 47 y baja de `finanzas_sheets`; 33→32 watchers.
+  - §2.1: lista de SCHEDULE 47 (sin `finanzas_sheets`, numeración 35-47 reajustada), bloque de
+    comandos sin `main.py finanzas sheets` y NOTA histórica con la baja y la DB huérfana.
+  - §5: sin `tableros/finanzas/config.json`, sin `cron_finanzas.log`, sin watcher `finanzas.py`;
+    watchers 33→32; logrotate 40→39 patrones (36 cron_*.log + 3 globs); `calidad/config.json`
+    actualizado con el incremental DIARIA (lookback 2, `Fecha_Transferencia`).
+  - §6: mapa de DBs PostgreSQL sin `finanzas` (reemplazada por `imrp`) + nota de DB huérfana.
+  - §7: nuevo bloque de `calidad DIARIA` explicando el fix incremental y la verificación de 139 filas.
+  - §8: `scheduler.py` con SCHEDULE 47 y nota de baja de `finanzas_sheets`.
+  - §9: `scheduler.py` con SCHEDULE 47; lista genérica de watchers sin "Finanzas";
+    `start_watchers.bat` con 32 watchers; NOTA final con 47 pipelines y baja de finanzas.
+  - §10: WATCHERS registra 32 (33→32 por baja de finanzas/finanzas_sheets); `start_watchers.bat`
+    arranca 32; `calidad_full` sigue monitoreado por el watcher existente.
+- `/srv/etl/docs/AGENTS.md`: arquitectura sin `DB: finanzas`; sección "Tableros Solo Google Sheets"
+  con redacción genérica (finanzas dado de baja); ejemplo de validación Sheets con `contables`
+  (ya no `main_validador.py finanzas`); §8.1 con SCHEDULE 47 (48→47 por baja de `finanzas_sheets`).
+- `/srv/etl/docs/MEMORIA.md`: esta entrada de baja + cierre de validación.
+
+### Próximos pasos
+- Decidir si se elimina físicamente la DB PostgreSQL `finanzas` (hoy huérfana) o se conserva como
+  respaldo; el ETL ya no la referencia.
+- Revisar `auditoria` → query "Se creó un SN sin su ID FISCAL" sin datos en SAP (confirmar si es
+  legítimo o si la query cambió de nombre/empresa).
+- Mantener los residuos live-drift como referencia esperable; no confundirlos con fallas del pipeline.
+- OK humano para commit/push a Gitea (`origin/master`); no se commitea sin aprobación.
+
+### Archivos relevantes
+- /srv/etl/scheduler.py — eliminado el job `finanzas_sheets`; SCHEDULE 47 (antes 48).
+- /srv/etl/tableros/finanzas/config.json — ELIMINADO junto con `tableros/finanzas/`.
+- /srv/etl/docs/tablero-finanzas.md — ELIMINADO.
+- /srv/etl/monitor/watchers/finanzas.py, /srv/etl/monitor/watchers/finanzas_sheets.py — ELIMINADOS;
+  `__init__.py` sin registro; `start_watchers.bat` con 32 watchers.
+- /srv/etl/logrotate.conf — eliminado el bloque de `cron_finanzas.log`.
+- /srv/etl/tableros/calidad/config.json — query DIARIA con
+  `incremental: {lookback_days: 2, date_column: "Fecha_Transferencia"}`.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 5, 6, 7, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/AGENTS.md — arquitectura, tableros solo Sheets, validación Sheets y §8.1 actualizados.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-31].

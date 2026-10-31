@@ -19,7 +19,6 @@ from .nuevos import (
     RepuestosWatcher, ComprasWatcher,
 )
 from .comex import ComexWatcher
-from .finanzas_sheets import FinanzasSheetsWatcher
 from .bicicletas import BicicletasWatcher
 from .lys import LysWatcher
 from .tiers import TiersWatcher
@@ -54,7 +53,6 @@ WATCHERS = {
     "biciscargapedidos": BicisCargaPedidosWatcher,
     "stockmotos": StockmotosWatcher,
     "javi": JaviWatcher,
-    "finanzas_sheets": FinanzasSheetsWatcher,
     "bicicletas": BicicletasWatcher,
     "lys": LysWatcher,
     "tiers": TiersWatcher,

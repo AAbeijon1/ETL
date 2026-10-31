@@ -170,6 +170,21 @@ def step1_patentamientos(engine_siomaa):
     return n
 
 
+def refresh_existing_mvs(engine_tiers):
+    """Refresca solo las MVs que existen; omite con WARN las que falten."""
+    with engine_tiers.connect() as c:
+        existing_mvs = {r[0] for r in c.execute(text(
+            "SELECT matviewname FROM pg_matviews WHERE schemaname = 'public'"
+        ))}
+    for mv in ['mv_patentamiento_fecha', 'mv_stock_base', 'mv_market_share_mensual']:
+        if mv not in existing_mvs:
+            log_info(f"  [WARN] MV {mv} no existe en tiers; se omite el REFRESH")
+            continue
+        with engine_tiers.begin() as c:
+            c.execute(text(f'REFRESH MATERIALIZED VIEW "{mv}"'))
+        log_info(f"  MV {mv} refrescada")
+
+
 def step2_tiers(engine_tiers, engine_siomaa):
     log_info("PASO 2/3: Rebuild tiers.patentamientos_tiers full...")
     transform_tiers = load_local_transformer('tiers')
@@ -185,10 +200,7 @@ def step2_tiers(engine_tiers, engine_siomaa):
                   method=psql_insert_copy, chunksize=5000)
     log_info(f"  patentamientos_tiers: {len(df)} filas")
     del df
-    for mv in ['mv_patentamiento_fecha', 'mv_stock_base', 'mv_market_share_mensual']:
-        with engine_tiers.begin() as c:
-            c.execute(text(f'REFRESH MATERIALIZED VIEW "{mv}"'))
-        log_info(f"  MV {mv} refrescada")
+    refresh_existing_mvs(engine_tiers)
 
 
 def step3_siomaavs(engine_siomaavs, engine_siomaa):

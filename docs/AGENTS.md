@@ -65,9 +65,9 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
       ▼                                                                                 ▼
  [ PostgreSQL ]                                                                [ main_validador.py ]
  ──────────────                                                                ─────────────────────
- 18 DBs (una por tablero)                                                      (Forense de Datos)
+ DBs (una por tablero con persistencia)                                       (Forense de Datos)
  DB: ventas                                                                    ├─▶ SUM(Origen)
- DB: finanzas                                                                  │       vs
+ DB: calidad                                                                   │       vs
  DB: contables                                     ◀───────────────────────────└─▶ SUM(Destino)
  DB: tiers, lys, ...                                                              (Error < 0.01%)
       │
@@ -119,7 +119,7 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
 ## 6. Tableros Especiales
 
 ### Tableros Solo Google Sheets
-Algunos tableros (ej: `finanzas`) solo tienen `google_sheets` en su config.json. Estos:
+Un tablero puede declarar solo `google_sheets` en su config.json (hoy no hay ninguno activo: `finanzas` se dio de baja el 2026-10-31). En ese caso:
 - No requieren conexión SAP ni Siomaa
 - No pasan por transformación global de CompanyDB
 - Se validan con `main_validador.py <tablero>` comparando Sheets vs PostgreSQL
@@ -132,10 +132,10 @@ Algunos tableros (ej: `finanzas`) solo tienen `google_sheets` en su config.json.
 ```
 
 ### Tableros Híbridos
-Tableros que combinan múltiples fuentes (ej: `contables` tiene `queries` + `sqlserver_queries`):
+Tableros que combinan múltiples fuentes (ej: `contables` tiene `queries` + `google_sheets` + `siomaa_queries` + `depc_queries`; **ya no** `sqlserver_queries` desde 2026-10-30):
 - Se procesan en orden: Google Sheets → Siomaa → DEPC → SQL Server → SQLite → SAP
 - Cada fuente actualiza su tabla correspondiente
-- Los triggers automáticos actualizan tableros dependientes (ej: al cargar `patentamientos` se dispara actualización de `siomaavs` y `tiers`)
+- Los dependientes Siomaa (`siomaavs`, `tiers`) se actualizan SOLO vía el filtro de fuente `main.py siomaa`; NO hay triggers automáticos (ver §10)
 
 ### Tableros Exportadores (SAP → Google Sheets)
 Tableros como `crediticios` no tienen `google_sheets` directo sino queries SAP que exportan a Google Sheets via `querygsheet_sap`:
@@ -159,7 +159,7 @@ python main_validador.py ventas  # Compara SAP vs PostgreSQL por empresa
 
 ### Validación Google Sheets  
 ```bash
-python main_validador.py finanzas  # Compara Sheets vs PostgreSQL
+python main_validador.py contables  # Incluye comparación Sheets vs PostgreSQL
 ```
 
 El validador:
@@ -174,24 +174,34 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 
 ### 8.1 Schedule de Pipelines
 
+> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **47 entradas**
+> (2026-10-31: 48→47 al eliminar `finanzas_sheets`); ante duda, el código manda.
+
 | Pipeline | Intervalo | Prioridad | Ventana | Log |
 |----------|-----------|-----------|---------|-----|
 | contables_inc | 300s (5 min) | 1 | 24/7 | `cron_inc.log` |
 | contables_gastosfijos | 3600s (1 hora) | 3 | 24/7 | `cron_contables_gastosfijos.log` |
 | contables_precios | 3600s (1 hora) | 3 | 24/7 | `cron_contables_precios.log` |
+| contables_tiposcambio | 3600s (1 hora) | 3 | 24/7 | `cron_contables_tiposcambio.log` |
+| calidad_inc | 3600s (1 hora) | 3 | 24/7 | `cron_calidad.log` |
+| calidad_full | 86400s (24 horas) | 3 | 24/7 | `cron_calidad.log` (compartido con calidad_inc) |
 | sheets | 1800s (30 min) | 2 | 24/7 | `cron_sheets.log` |
 | crediticios | 3600s (1 hora) | 3 | 24/7 | `cron_crediticios.log` |
 | transporteplanta | 3600s (1 hora) | 3 | 24/7 | `cron_transporteplanta.log` |
 | gestioncompras | 3600s (1 hora) | 3 | 24/7 | `cron_gestioncompras.log` |
-| sap_full | 28800s (8 horas) | 4 | 24/7 | `cron_sap.log` |
-| siomaa | 86400s (24 horas) | 5 | 00:00-06:00 | `cron_siomal.log` |
-| carros | 14400s (4 horas) | 3 | 24/7 | `cron_carros.log` |
-| contables_depc | 14400s (4 horas) | 3 | 24/7 | `cron_contables_depc.log` |
+| sap_full | 28800s (8 horas) | 4 | 24/7 | `cron_sap.log` (timeout 7200, max_delay 7200) |
+| siomaa | 86400s (24 horas) | 3 | 00:00-06:00 | `cron_siomal.log` |
+| carros | 1800s (30 min) | 3 | 24/7 | `cron_carros.log` |
+| contables_depc | 1800s (30 min) | 3 | 24/7 | `cron_contables_depc.log` |
 
 ### 8.2 Mecanismo
 - **Lock único**: `etl_scheduler.lock` evita ejecuciones concurrentes
 - **Estado persistente**: `scheduler_state.json` guarda timestamps de última ejecución
 - **Pipeline por tick**: Solo ejecuta el pipeline más prioritario que esté "dueño" y en ventana
+- **Prioridad absoluta (2026-10-30)**: primero tareas con `window` vencida, luego con `max_delay`
+  vencido, luego el overdue guard (ratio >= 2x) y recién después la prioridad numérica; el tick
+  budget no corta tareas urgentes.
+- **Sellado de `last_run`**: tareas con ventana se sellan al INICIO; sin ventana al FIN.
 - **Respiro**: 30s entre pipelines para evitar sobrecarga
 
 ## 9. Sistema de Monitoreo
