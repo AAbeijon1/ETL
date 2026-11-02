@@ -83,6 +83,10 @@
     {
       "query": "Tipos de cambio",
       "table_name": "tipos_de_cambio"
+    },
+    {
+      "query": "Balance Provisional",
+      "table_name": "balance_provisional"
     }
   ],
   "depc_queries": [

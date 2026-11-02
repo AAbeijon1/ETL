@@ -1790,3 +1790,55 @@ validación global completa (31 tableros) y dejar diagrama/AGENTS coherentes con
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 5, 6, 7, 8, 9 y 10 actualizadas.
 - /srv/etl/docs/AGENTS.md — arquitectura, tableros solo Sheets, validación Sheets y §8.1 actualizados.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-10-31].
+
+---
+
+## [2026-11-02] Query SAP "Balance Provisional" en contables (4 empresas) + job horario contables_balance
+
+### Objetivo
+Sumar al tablero `contables` la query SAP "Balance Provisional" (presente en las 4 empresas) con
+carga full a PostgreSQL y un job horario dedicado en el scheduler, dejando diagrama, docs del
+tablero y MEMORIA coherentes.
+
+### Descubrimientos
+- La query "Balance Provisional" existe en las 4 empresas (LESA/RUTA6/MELL/MMSA) con SQL idéntico;
+  parámetros `[%0]` (desde) y `[%1]` (hasta). Salida: una fila por cuenta con Número de Cuenta,
+  Nombre de Cuenta, Saldo Inicial, Débito Período, Crédito Período, Saldo Final (+ CompanyDB).
+- La salida NO tiene columna de fecha → no aplica incremental → full load (DROP + recarga cada corrida).
+- Se decidió con el usuario usar el período default del ETL en full (`[%0]`=2021-06-01, `[%1]`=hoy):
+  `Saldo Inicial` ≈ 0 y `Débito/Crédito Período` = acumulado 2021-06-01→hoy; `Saldo Final` = saldo a hoy.
+- Frecuencia elegida: cada 1 h con job dedicado `contables_balance` (no el incremental de 5 min).
+- Carga inicial y primer tick real: 2.673 filas (LESA 1047 / RUTA6 448 / MELL 453 / MMSA 725),
+  ~4s, exit 0; verificado que están las 4 CompanyDB.
+- Guardias aprobados: config-guardian, scheduler-auditor y code-guardian.
+- Nota operativa (scheduler-auditor): al ser full, la tabla se DROPea y recrea cada hora
+  (~4-7s de ventana sin tabla); tenerlo en cuenta para consumidores en Metabase.
+
+### Logrado
+- `tableros/contables/config.json`: agregada `{ "query": "Balance Provisional", "table_name": "balance_provisional" }`
+  al array `queries` (sin incremental). Contables pasa a 15 queries SAP (5 inc + 10 full).
+- `scheduler.py`: nuevo job `contables_balance` (interval 3600s, priority 3,
+  cmd `main.py contables sap "Balance Provisional"`, log `cron_contables_balance.log`),
+  insertado tras `contables_tiposcambio` → SCHEDULE 47→48.
+- Diagrama actualizado: §1 (NOTA SCHEDULE 48 + contables_balance), §2.1 (lista de 48 entradas
+  con `contables_balance` como 47 y `calidad_full` como 48, bloque de comandos y NOTA histórica),
+  §5 (contables 15 SAP / 20 tablas + cron_contables_balance.log + pendiente logrotate 41º),
+  §8 (bloque scheduler 48 + contables_balance), §9 (scheduler.py + contables/config.json +
+  NOTA final con 48 pipelines). No hubo drift adicional detectado.
+- `docs/AGENTS.md` §8.1: nota SCHEDULE 48 + fila `contables_balance | 3600s | 3 | 24/7 | cron_contables_balance.log`.
+- `docs/tablero-contables.md`: tabla SAP a 15 queries + fila Balance Provisional; características
+  a 20 tablas (15 SAP) / 10 full + bullet con detalles y nota operativa del DROP horario.
+
+### Próximos pasos
+- Agregar bloque de logrotate para `cron_contables_balance.log` (41º cron_*.log; mismo pendiente
+  que los logs recientes, requiere permisos sobre `/etc/logrotate.d/etl`).
+- Considerar el DROP/recarga horaria en cualquier consulta o card de Metabase sobre `balance_provisional`.
+- OK humano para commit/push a Gitea (`origin/master`); no se commitea sin aprobación.
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — + query "Balance Provisional" → tabla `balance_provisional` (full).
+- /srv/etl/scheduler.py — job `contables_balance` (3600s/prio3, full con filtro de query → cron_contables_balance.log); SCHEDULE 48.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 actualizado (SCHEDULE 48 + fila del job).
+- /srv/etl/docs/tablero-contables.md — queries SAP y características actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-02].

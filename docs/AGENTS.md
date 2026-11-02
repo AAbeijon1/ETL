@@ -174,8 +174,8 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 
 ### 8.1 Schedule de Pipelines
 
-> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **47 entradas**
-> (2026-10-31: 48→47 al eliminar `finanzas_sheets`); ante duda, el código manda.
+> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **48 entradas**
+> (2026-11-02: 47→48 al agregar `contables_balance`; 2026-10-31: 48→47 al eliminar `finanzas_sheets`); ante duda, el código manda.
 
 | Pipeline | Intervalo | Prioridad | Ventana | Log |
 |----------|-----------|-----------|---------|-----|
@@ -183,6 +183,7 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 | contables_gastosfijos | 3600s (1 hora) | 3 | 24/7 | `cron_contables_gastosfijos.log` |
 | contables_precios | 3600s (1 hora) | 3 | 24/7 | `cron_contables_precios.log` |
 | contables_tiposcambio | 3600s (1 hora) | 3 | 24/7 | `cron_contables_tiposcambio.log` |
+| contables_balance | 3600s (1 hora) | 3 | 24/7 | `cron_contables_balance.log` |
 | calidad_inc | 3600s (1 hora) | 3 | 24/7 | `cron_calidad.log` |
 | calidad_full | 86400s (24 horas) | 3 | 24/7 | `cron_calidad.log` (compartido con calidad_inc) |
 | sheets | 1800s (30 min) | 2 | 24/7 | `cron_sheets.log` |

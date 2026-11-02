@@ -62,8 +62,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 > (verificado en `lib/etl_cli.py`). El flag `use_checkpoint` aparece en los config.json de
 > algunos tableros pero **NO está implementado** (no hay lógica que lo lea).
 >
-> **NOTA (2026-09-30, actualizado 2026-10-31):** El ENTRY POINT 1 (cron → scheduler.py) ganó pipelines:
-> SCHEDULE = 47 entradas (2026-10-31: **eliminado `finanzas_sheets`** al dar de baja el tablero `finanzas`
+> **NOTA (2026-09-30, actualizado 2026-11-02):** El ENTRY POINT 1 (cron → scheduler.py) ganó pipelines:
+> SCHEDULE = 48 entradas (2026-11-02: + `contables_balance` — SAP full "Balance Provisional" →
+> `cron_contables_balance.log`; 47→48; ver Sección 2.1. 2026-10-31: **eliminado `finanzas_sheets`** al dar de baja el tablero `finanzas`
 > — 48→47; ver Sección 2.1. + `calidad_full` 2026-10-30 — `main.py calidad sap` FULL, 86400s/prio3,
 > log `cron_calidad.log` COMPARTIDO con `calidad_inc` para que el watcher existente lo monitoree; + `maestros` 2026-09-30 — SAP full 13 queries → `cron_maestros.log`,
 > insertado entre compras_inc y comex_inc; + `pendientes_entrega_motos_jt` 2026-09-28,
@@ -75,7 +76,9 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 > cambiando `carros` y `contables_depc` de 14400s a 1800s — drift corregido); +
 > `contables_precios` 2026-10-30 — SAP full "Lista de precios" (2 queries) →
 > `cron_contables_precios.log`; + `contables_tiposcambio` 2026-10-30 — SAP full
-> "Tipos de cambio" (solo LESA) → `cron_contables_tiposcambio.log`; + `imrp` 2026-10-30 —
+> "Tipos de cambio" (solo LESA) → `cron_contables_tiposcambio.log`; + `contables_balance`
+> 2026-11-02 — SAP full "Balance Provisional" (4 empresas, parámetros [%0]/[%1], salida
+> agregada por cuenta sin columna de fecha) → `cron_contables_balance.log`; + `imrp` 2026-10-30 —
 > SQL Server fuente IMRP (base Motomel, tabla `takt_time`) → `cron_imrp.log`, ver Sección 2.1).
 > **2026-10-31 (baja de tablero):** se eliminó el job `finanzas_sheets` de `scheduler.py`
 > (SCHEDULE 48→47, estado 47), `tableros/finanzas/`, `docs/tablero-finanzas.md`, los watchers
@@ -128,7 +131,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │           ├─▶ SÍ → carga timestamps de última ejecución por pipeline                        │
 │    │           └─▶ NO → inicializa todo a 0.0                                                    │
 │    │                                                                                             │
-│    │     ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 47 pipelines — ver NOTA al final del bloque):                                             │
+│    │     ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 48 pipelines — ver NOTA al final del bloque):                                             │
 │    │     ├── 1.  contables_inc       (300s,   prio=1, ventana=24/7)                             │
 │    │     ├── 2.  sheets              (1800s,  prio=2, ventana=24/7)                             │
 │    │     ├── 3.  contables_siomaa    (600s,   prio=2, ventana=24/7)                             │
@@ -175,7 +178,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     ├── 44. ventas_facturacion (3600s, prio=3, ventana=24/7)  ▲ 2026-10-27: NUEVO main.py ventas sap "INFORME DE FACTURACION" (full) → cron_ventas_facturacion.log; informe_de_facturacion_motos pasó de 8h a 1h │
 │    │     ├── 45. contables_precios (3600s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py contables sap "Lista de precios" (full, filtro query) → cron_contables_precios.log; carga lista_de_precios_01 (4 empresas) + lista_de_precios_veh (solo LESA) │
 │    │     ├── 46. contables_tiposcambio (3600s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py contables sap "Tipos de cambio" (full, filtro query, sin incremental) → cron_contables_tiposcambio.log; tabla tipos_de_cambio — pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY, desde ORTT), SOLO LESA (1.400 filas) │
-│    │     └── 47. calidad_full         (86400s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py calidad sap (FULL) → cron_calidad.log COMPARTIDO con calidad_inc (el watcher existente monitorea ambos); complementa el incremental horario (calidad_inc recorre solo queries con incremental) │
+│    │     ├── 47. contables_balance   (3600s, prio=3, ventana=24/7)  ▲ 2026-11-02: NUEVO main.py contables sap "Balance Provisional" (full, filtro query) → cron_contables_balance.log; 4 empresas (LESA/RUTA6/MELL/MMSA), params [%0]/[%1], salida agregada por cuenta SIN columna de fecha → full load (DROP + recarga); 2.673 filas │
+│    │     └── 48. calidad_full         (86400s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py calidad sap (FULL) → cron_calidad.log COMPARTIDO con calidad_inc (el watcher existente monitorea ambos); complementa el incremental horario (calidad_inc recorre solo queries con incremental) │
 │    │                                                                                             │
 │    │     ├─▶ ¿last == 0.0 O (now - last) >= intervalo?                                          │
 │    │     │     └─▶ SÍ → pipeline "due" (pendiente de ejecución)                                 │
@@ -218,6 +222,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    │     │  │ contables_gastosfijos → python main.py contables sap incremental "Gastos Fijos" → cron_contables_gastosfijos.log│   │
 │    │     │  │ contables_precios  → python main.py contables sap "Lista de precios" (full) → cron_contables_precios.log│   │
 │    │     │  │ contables_tiposcambio → python main.py contables sap "Tipos de cambio" (full) → cron_contables_tiposcambio.log│   │
+│    │     │  │ contables_balance → python main.py contables sap "Balance Provisional" (full) → cron_contables_balance.log│   │
 │    │     │  │ stockmotos          → python scripts/stockmotos_runner.py       → cron_stockmotos.log│   │
 │    │     │  │ asignaciones_magny  → python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log│   │
 │    │     │  │ gestion_ventas_repuestos → python scripts/gestion_ventas_repuestos_runner.py → cron_gestion_ventas_repuestos.log│   │
@@ -268,11 +273,14 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
 │  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
 │  El próximo tick (60s después) tomará el siguiente pipeline due.
-│  ⚠ ACTUALIZADO 2026-10-31: la lista de arriba refleja las 47 entradas reales de          │
-│  scheduler.py::SCHEDULE (2026-10-31: BAJA `finanzas_sheets` al eliminar el tablero         │
-│  finanzas → SCHEDULE 48→47, estado 47; se quitaron también tableros/finanzas/,             │
-│  docs/tablero-finanzas.md, watchers finanzas/finanzas_sheets y el logrotate de             │
-│  cron_finanzas.log; la DB PostgreSQL finanzas quedó huérfana, NO se borró).                 │
+│  ⚠ ACTUALIZADO 2026-11-02: la lista de arriba refleja las 48 entradas reales de          │
+│  scheduler.py::SCHEDULE (2026-11-02: NUEVO `contables_balance` — main.py contables sap    │
+│  "Balance Provisional" FULL, 3600s/prio3 → cron_contables_balance.log; 4 empresas         │
+│  LESA/RUTA6/MELL/MMSA, params [%0]/[%1], salida agregada por cuenta SIN columna de fecha  │
+│  → full load DROP + recarga, 2.673 filas). 2026-10-31: BAJA `finanzas_sheets` al            │
+│  eliminar el tablero finanzas → SCHEDULE 48→47, estado 47; se quitaron también             │
+│  tableros/finanzas/, docs/tablero-finanzas.md, watchers finanzas/finanzas_sheets y el      │
+│  logrotate de cron_finanzas.log; la DB PostgreSQL finanzas quedó huérfana, NO se borró).   │
 │  Historial: + contables_siomaa, stockmotos, asignaciones_magny,                             │
 │  bicicletas_inc, lys_inc, tiers_inc, vinnes_inc, siomaavs_inc, 4 javi_cifs,│
 │  transportes_sqlserver, transportes_sqlite, contables_depc (2026-08-13), comex_inc          │
@@ -1626,7 +1634,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                                                                                                │
 │  ├── tableros/                                     ← Configuración de cada dashboard              │
 │  │   ├── ventas/config.json + transformer.py       ← 7 queries SAP, incremental parcial          │
-│  │   ├── contables/config.json + transformer.py      ← 14 SAP (5 inc — Gastos Fijos run_separate — + 9 full) + Google Sheets + 1 DEPC (Pedidos) + 3 Siomaa (ofertas/ofertasMagny/ofertasConsolidado) + sincro_date = 19 tablas. ▲ 2026-10-30: se ELIMINÓ `sqlserver_queries` (query rota "Stock Actual" sobre `inventario`/tabla `stock_actual` inexistente en VKM_PROD) → contables ya NO tiene fuente SQL Server ni tabla stock_actual. 4 fuentes: SAP, Sheets, Siomaa, DEPC │
+│  │   ├── contables/config.json + transformer.py      ← 15 SAP (5 inc — Gastos Fijos run_separate — + 10 full) + Google Sheets + 1 DEPC (Pedidos) + 3 Siomaa (ofertas/ofertasMagny/ofertasConsolidado) + sincro_date = 20 tablas. ▲ 2026-10-30: se ELIMINÓ `sqlserver_queries` (query rota "Stock Actual" sobre `inventario`/tabla `stock_actual` inexistente en VKM_PROD) → contables ya NO tiene fuente SQL Server ni tabla stock_actual. 4 fuentes: SAP, Sheets, Siomaa, DEPC │
 │  │   │                                              NUEVO 2026-10-19: query full "Reporte para Valuación de Inventario_Historia de │
 │  │   │                                              Movimientos" → reporte_para_valuacion_de_inventario_historia_de_movimientos │
 │  │   │                                              (16 cols TEXT, 191.814 filas, Fecha Cont 2021-06-01→2026-10-16,               │
@@ -1644,6 +1652,17 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │   │                                              BRL/DIR/JPY, desde ORTT; 1.400 filas, CompanyDB=LESA). Job horario propio     │
 │  │   │                                              contables_tiposcambio (1h, full, filtro query "Tipos de cambio") →           │
 │  │   │                                              cron_contables_tiposcambio.log.                                              │
+│  │   │                                              NUEVO 2026-11-02: query FULL "Balance Provisional" →                       │
+│  │   │                                              balance_provisional (4 empresas LESA/RUTA6/MELL/MMSA, SQL idéntico;          │
+│  │   │                                              params [%0]=desde / [%1]=hasta → default full 2021-06-01→hoy; salida      │
+│  │   │                                              una fila por cuenta: Número de Cuenta, Nombre de Cuenta, Saldo Inicial,   │
+│  │   │                                              Débito Período, Crédito Período, Saldo Final + CompanyDB; SIN columna de   │
+│  │   │                                              fecha → NO aplica incremental → full load DROP + recarga). Job horario     │
+│  │   │                                              propio contables_balance (1h, full, filtro query "Balance Provisional") →  │
+│  │   │                                              cron_contables_balance.log. Carga inicial: 2.673 filas (LESA 1047,         │
+│  │   │                                              RUTA6 448, MELL 453, MMSA 725), ~4s. ⚠ Al ser full, la tabla se DROPea y   │
+│  │   │                                              recrea cada hora (~4-7s de ventana sin tabla) — tenerlo en cuenta para    │
+│  │   │                                              consumidores en Metabase.                                                  │
 │  │   ├── transportes/config.json                   ← 8 SAP (2 inc) + 1 SQL Server + 9 SQLite + 5 exports gsheet (migrado legacy motomel 2026-08-03)           │
 │  │   ├── crediticios/config.json                   ← 2 exportaciones SAP → Google Sheets           │
 │  │   ├── transporteplanta/config.json               ← 1 query SAP + export                          │
@@ -1767,6 +1786,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  ├── cron_contables_gastosfijos.log                ← Log de contables_gastosfijos (SAP incremental "Gastos Fijos", 2026-10-08)│
 │  ├── cron_contables_precios.log                    ← Log de contables_precios (SAP full "Lista de precios" — 2 queries, 2026-10-30)│
 │  ├── cron_contables_tiposcambio.log                ← Log de contables_tiposcambio (SAP full "Tipos de cambio" — solo LESA, 2026-10-30)│
+│  ├── cron_contables_balance.log                    ← Log de contables_balance (SAP full "Balance Provisional" — 4 empresas, 2026-11-02)│
 │  ├── cron_siomal.log                               ← Log de Siomaa full (ventana 00-06)          │
 │  ├── cron_siomaa.log                               ← Log de contables_siomaa                      │
 │  ├── cron_stockmotos.log                           ← Log de stockmotos (runner)                   │
@@ -1802,6 +1822,8 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │    ⚠ (2026-10-30) cron_contables_precios.log NUEVO (39º cron_*.log): falta agregar su bloque   │
 │  │    a logrotate.conf (pendiente; mismo patrón que los anteriores).                              │
 │  │    ⚠ (2026-10-30) cron_contables_tiposcambio.log NUEVO (40º cron_*.log): falta agregar su      │
+│  │    bloque a logrotate.conf (pendiente; mismo patrón que los anteriores).                       │
+│  │    ⚠ (2026-11-02) cron_contables_balance.log NUEVO (41º cron_*.log): falta agregar su          │
 │  │    bloque a logrotate.conf (pendiente; mismo patrón que los anteriores).                       │
 │  │    ⚠ (2026-10-27) cron_ventas_pendientes.log y cron_ventas_facturacion.log EXISTEN y NO         │
 │  │    tienen bloque en logrotate.conf (pendiente).                                                 │
@@ -2128,8 +2150,12 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  │                   ⚠ 2026-10-30: refresh_existing_mvs() consulta pg_matviews y refresca SOLO  │
 │  │                   las MVs existentes; omite mv_stock_base con WARN (no existe en tiers y no  │
 │  │                   hay cards de Metabase que la usen) → el job semanal ya NO falla por la MV.│
-│  ├─▶ (2026-10-31) SCHEDULE = 47 pipelines (era 48; se eliminó finanzas_sheets al dar de     │
-│  │                   baja el tablero finanzas): + calidad_full (main.py calidad sap FULL,          │
+│  ├─▶ (2026-11-02) SCHEDULE = 48 pipelines (era 47; se agregó contables_balance):             │
+│  │                   + contables_balance (main.py contables sap "Balance Provisional" FULL,   │
+│  │                   3600s/prio3 → cron_contables_balance.log; 4 empresas, params [%0]/[%1],  │
+│  │                   salida agregada por cuenta SIN columna de fecha → full DROP + recarga;   │
+│  │                   2.673 filas). (2026-10-31) SCHEDULE era 47 (se eliminó finanzas_sheets   │
+│  │                   al dar de baja el tablero finanzas): + calidad_full (main.py calidad sap FULL,          │
 │  │                   86400s/prio3 → cron_calidad.log COMPARTIDO con calidad_inc; el watcher    │
 │  │                   de calidad monitorea ambos jobs) y + imrp (main.py imrp sqlserver FULL REPLACE,       │
 │  │                   3600s/prio3 → cron_imrp.log; fuente SQL Server IMRP — conexión "imrp" a  │
@@ -2572,7 +2598,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │                              (2026-10-27) FALSO POSITIVO carros: validate_depc() usa DEFAULT_      │
 │                              BASE_URL (solo LESA) mientras PG tiene LESA+MAGNY → DIF reportado no  │
 │                              es real; pendiente iterar dq["companies"] (ver Sección 8).            │
-│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 47 pipelines (2026-10-31: - finanzas_sheets por baja del tablero finanzas — 48→47, estado 47, DB finanzas huérfana sin borrar; 2026-10-30: + calidad_full main.py calidad sap FULL 86400s/prio3 → cron_calidad.log COMPARTIDO con calidad_inc — un solo watcher; + imrp main.py imrp sqlserver FULL REPLACE 3600s/prio3 → cron_imrp.log — fuente SQL Server IMRP, tabla takt_time, sin incremental, insertado tras transportes_sqlite; + contables_precios main.py contables sap "Lista de precios" FULL 3600s/prio3 → cron_contables_precios.log — 2 queries de listas de precios sin incremental; + contables_tiposcambio main.py contables sap "Tipos de cambio" FULL 3600s/prio3 → cron_contables_tiposcambio.log — query pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY), SOLO LESA, sin incremental; 2026-10-27: + ventas_pendientes main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" full 3600s/prio3 → cron_ventas_pendientes.log; + ventas_facturacion main.py ventas sap "INFORME DE FACTURACION" full 3600s/prio3 → cron_ventas_facturacion.log — pedido de Agustín: tablas Metabase 8h→1h y Pedidos_Detalle cada 30 min (⚠ el "carros_inc" documentado NO existe en el código: carros/contables_depc pasaron de 14400s a 1800s — drift corregido 2026-10-30); 2026-10-08: + pendientes_repuestos NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV" 3600s/prio3 → cron_pendientes_repuestos.log; NO confundir con repuestos_inc SAP→PG; + auditoria 86400s→3600s / prio4→3, 18 queries SAP full → cron_auditoria.log; + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos; 2026-10-30: sap_full max_delay=7200 (deadline duro); selección window vencida → max_delay vencido → overdue guard → prioridad; tick budget no corta urgencias; last_run al INICIO para tareas con ventana y al FIN para el resto; orden (priority, window.end, span))          │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 48 pipelines (2026-11-02: + contables_balance main.py contables sap "Balance Provisional" FULL 3600s/prio3 → cron_contables_balance.log — 4 empresas, params [%0]/[%1], salida agregada por cuenta SIN columna de fecha → full DROP + recarga, 2.673 filas; 2026-10-31: - finanzas_sheets por baja del tablero finanzas — 48→47, estado 47, DB finanzas huérfana sin borrar; 2026-10-30: + calidad_full main.py calidad sap FULL 86400s/prio3 → cron_calidad.log COMPARTIDO con calidad_inc — un solo watcher; + imrp main.py imrp sqlserver FULL REPLACE 3600s/prio3 → cron_imrp.log — fuente SQL Server IMRP, tabla takt_time, sin incremental, insertado tras transportes_sqlite; + contables_precios main.py contables sap "Lista de precios" FULL 3600s/prio3 → cron_contables_precios.log — 2 queries de listas de precios sin incremental; + contables_tiposcambio main.py contables sap "Tipos de cambio" FULL 3600s/prio3 → cron_contables_tiposcambio.log — query pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY), SOLO LESA, sin incremental; 2026-10-27: + ventas_pendientes main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" full 3600s/prio3 → cron_ventas_pendientes.log; + ventas_facturacion main.py ventas sap "INFORME DE FACTURACION" full 3600s/prio3 → cron_ventas_facturacion.log — pedido de Agustín: tablas Metabase 8h→1h y Pedidos_Detalle cada 30 min (⚠ el "carros_inc" documentado NO existe en el código: carros/contables_depc pasaron de 14400s a 1800s — drift corregido 2026-10-30); 2026-10-08: + pendientes_repuestos NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV" 3600s/prio3 → cron_pendientes_repuestos.log; NO confundir con repuestos_inc SAP→PG; + auditoria 86400s→3600s / prio4→3, 18 queries SAP full → cron_auditoria.log; + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos; 2026-10-30: sap_full max_delay=7200 (deadline duro); selección window vencida → max_delay vencido → overdue guard → prioridad; tick budget no corta urgencias; last_run al INICIO para tareas con ventana y al FIN para el resto; orden (priority, window.end, span))          │
 │                                                                                                   │
 │  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 20 entradas incl. biciscargapedidos, cifs, auditoria, imrp, carros, contables, transportes y calidad), check_lock PID-vivo, filtro de fuentes incluye sqlite; soporte de filtro de query en modo incremental (args[3], 2026-10-08); (2026-10-30) LOCK_MAP['imrp'] = .locks/etl_imrp.lock; LOCK_MAP['calidad'] = .locks/etl_calidad.lock (compartido por calidad_inc y calidad_full)            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
@@ -2783,10 +2809,20 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │    cron_contables_tiposcambio.log; se saltea en contables_inc (sin incremental). ⚠ DATA QUALITY │
 │    DEL ORIGEN (verificado en SAP, NO es del pipeline): ORTT tiene RateDate max = 2202-11-03 y    │
 │    una fila 2026-11-23 (futura).                                                                │                                  
+│  ⚠ contables/config.json (2026-11-02): + query FULL "Balance Provisional" (sin incremental) →  │
+│    balance_provisional — SQL idéntico en las 4 empresas (LESA/RUTA6/MELL/MMSA), parámetros     │
+│    [%0]=desde y [%1]=hasta → con el default del ETL en full: 2021-06-01→hoy. Salida: una fila   │
+│    por cuenta con Número de Cuenta, Nombre de Cuenta, Saldo Inicial, Débito Período, Crédito    │
+│    Período, Saldo Final + CompanyDB; NO tiene columna de fecha → no aplica incremental →        │
+│    full load (DROP + recarga). Carga inicial 2.673 filas (LESA 1047 / RUTA6 448 / MELL 453 /    │
+│    MMSA 725), ~4s, exit 0. Se sincroniza por el job horario contables_balance (1h, full, filtro │
+│    query "Balance Provisional") → cron_contables_balance.log; se saltea en contables_inc (sin  │
+│    incremental). ⚠ OPERATIVO: al ser full, la tabla se DROPea y recrea cada hora (~4-7s de      │
+│    ventana sin tabla); considerarlo para consumidores en Metabase.                              │
 │  ⚠ contables/config.json (2026-10-30, LIMPIEZA): se ELIMINÓ el bloque `sqlserver_queries` con la │
 │    query rota "Stock Actual" (`SELECT * FROM inventario...` → tabla `stock_actual` inexistente en│
-│    VKM_PROD). Contables queda con 4 fuentes (SAP, Sheets, Siomaa, DEPC) y 19 tablas declaradas  │
-│    (14 SAP + 1 DEPC + 3 Siomaa + sincro_date); ya NO hay fuente SQL Server ni tabla stock_actual.│
+│    VKM_PROD). Contables queda con 4 fuentes (SAP, Sheets, Siomaa, DEPC) y 20 tablas declaradas  │
+│    (15 SAP + 1 DEPC + 3 Siomaa + sincro_date); ya NO hay fuente SQL Server ni tabla stock_actual.│
 │  ⚠ gestioncompras (2026-08-18/2026-08-31/2026-09-10): querygsheet_sap ×2 → DATOS_METABASE.      │
 │     DATOS_METABASE con 2 pestañas: "Promedio días Circuito Compras" (7678 filas; 7.894 en        │
 │     2026-09-10) y "... - SOLPED" (76 filas; 66 en 2026-09-10) — sheet intacto; JSON              │
@@ -2919,7 +2955,7 @@ El sistema tiene 3 entry points posibles. Cada uno detecta el "motor" de ejecuci
 │  scripts/*.py                      ← Diagnóstico, migración, tests, mantenimiento y runners; stockmotos_runner.py y asignaciones_magny_runner.py: check_lock PID-vivo (PID vivo → bloquear SIEMPRE); gestion_ventas_repuestos_runner.py (CIERRE 2026-09-15): multi-empresa IDÉNTICO a asignaciones_magny (CompanyDB=empresa real) PERO conserva el fix de expiración por antigüedad age > 15 min (replica lib/etl_cli.py; nota: el comentario en asignaciones_magny_runner.py:40-44 que dice "sin expiración por edad" quedó DESACTUALIZADO — ver Sección 4); pendientes_entrega_motos_jt_runner.py (2026-09-28): clon 1:1 de gestion_ventas_repuestos_runner.py (CompanyDB real, LOCK_EXPIRATION_MINUTES=15, expiración por edad, lock propio .locks/etl_pendientes_entrega_motos_jt.lock); pendientes_repuestos_runner.py (2026-10-08): clon del patrón gestion_ventas_repuestos (CompanyDB real, LOCK_EXPIRATION_MINUTES=15, expiración por edad, lock propio .locks/etl_pendientes_repuestos.lock; query "Pendientes Repuestos - OV+OFV" existe 3/4, MELL [SKIP], destino Shared Drive "Repuestos"); siomaa_full_reload_runner.py (2026-10-01; fix 2026-10-30): runner semanal de full reload de la cadena Siomaa (3 pasos: patentamientos → patentamientos_tiers+3 MVs → PATENTAMIENTOS_VINNES_ENRIQUECIDA+enrich+exports; lock propio .locks/etl_siomaa_full.lock 240 min; difiere siomaa/siomaavs_inc/tiers_inc en scheduler_state.json (keeper thread 60s + restore finally); guards de 0 filas aborts; NUEVA refresh_existing_mvs() consulta pg_matviews y refresca SOLO MVs existentes, omite mv_stock_base con WARN (no existe en tiers, sin cards Metabase) → el job ya no falla por la MV faltante; ver Secciones 2.1, 3.3 y 8)       │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
-│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 47 (2026-10-31: - finanzas_sheets por baja del tablero finanzas, DB finanzas huérfana; 2026-10-30: + calidad_full; + imrp; + contables_precios; + contables_tiposcambio; 2026-10-27: + ventas_pendientes; + ventas_facturacion (⚠ carros_inc NO existe — drift corregido, carros/contables_depc a 1800s); 2026-10-08: + pendientes_repuestos; + auditoria (+18 queries); + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 48 (2026-11-02: + contables_balance — "Balance Provisional" full 3600s/prio3 → cron_contables_balance.log; 2026-10-31: - finanzas_sheets por baja del tablero finanzas, DB finanzas huérfana; 2026-10-30: + calidad_full; + imrp; + contables_precios; + contables_tiposcambio; 2026-10-27: + ventas_pendientes; + ventas_facturacion (⚠ carros_inc NO existe — drift corregido, carros/contables_depc a 1800s); 2026-10-08: + pendientes_repuestos; + auditoria (+18 queries); + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
 │  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
 │                                                                                                   │
