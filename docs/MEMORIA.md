@@ -1722,18 +1722,28 @@ validación global completa (31 tableros) y dejar diagrama/AGENTS coherentes con
   Ahora `calidad_inc` (cada 1h) la refresca y `calidad_full` diario sigue existiendo.
   Verificado: `main.py calidad sap incremental` cargó 139 filas (DEDUP 139) y
   `main_validador.py calidad` ya no muestra el diff 100% de DIARIA.
-- **Validación global final** (log `/tmp/opencode/validador/final/all.log`): 31 tableros (finanzas ya
-  no existe), 692 columnas validadas, 1 no validada, 147 diferencias. La única no validada es
-  `auditoria` → query "Se creó un SN sin su ID FISCAL" sin datos en SAP (puede ser legítimo).
-  Sin errores estructurales: contables ya no tiene SQL Server roto; IMRP OK (334/334);
-  `siomaa_full` corrió completo (3.215.845 filas) y omitió `mv_stock_base` con WARN; calidad DIARIA
-  corregida. `sap_full` 19:21→20:04 exit 0; `siomaa_full` manual 00:10→00:40 exit 0; `calidad_full`
-  exit 0.
-- **Residuos live-drift** (fuente viva vs última carga, NO fallas del pipeline): ventas
-  (Qy Asignaciones -0.70%), transportes (Series x Depósito +0.69%, Asignaciones +0.60%,
-  Pendientes -0.70%), bicicletas (Pendientes UN Bicicletas +8.28% sobre 652), lys
-  (Asignaciones +1.37%), tiers (VINES -0.024%), auditoria (+0.60%), etc.
-- La redacción de seguridad de `UserQuery` se mantiene sin usuario en docs (no se reintrodujo el
+- **Validación global — primera corrida** (log `/tmp/opencode/validador/final/all.log`): previa al
+  refresco de datos, reportó 31 tableros (finanzas ya no existe), 692 columnas validadas, 1 no
+  validada y **147 diferencias**. Ese conteo quedó **superado** por la validación final posterior.
+- **Validación final posterior (reemplaza el conteo de 147)** — `main_validador.py` re-ejecutado
+  (16:26→~17:50) tras refrescar datos: 31 tableros → **25 con fuente PostgreSQL validada + 6 solo
+  exportación (sin tabla PG)**; **692 columnas validadas, 1 no validada, 11 diferencias**.
+  - Única no validada: `auditoria` → query "Se creó un SN sin su ID FISCAL" sin datos en SAP
+    (posiblemente legítimo).
+  - Las **11 diferencias están todas en `bicicletas`**: 11 columnas con DIF y 2 row count
+    (58.437 vs 58.432, -5, -0.009%; y 623 vs 618, -5, -0.803%).
+  - `vendedores`: row count -2 (-0.001%) sin columnas DIF.
+  - Todo el resto coincide: ventas, transportes, vendedores (columnas), contables, calidad
+    (DIARIA 139/139), tiers, lys, siomaa, repuestos, comex, maestros, asignaciones, compras,
+    carros, imrp (334/334), etc. Finanzas ya no existe / no se valida.
+  - Sin errores estructurales: contables ya no tiene SQL Server roto; `siomaa_full` corrió completo
+    (3.215.845 filas) y omitió `mv_stock_base` con WARN; calidad DIARIA corregida. `sap_full`
+    19:21→20:04 exit 0; `siomaa_full` manual 00:10→00:40 exit 0; `calidad_full` exit 0.
+- **Residuos live-drift** (fuente viva vs última carga, NO fallas del pipeline): las 11 columnas DIF
+  de `bicicletas` más los row count de `bicicletas` (-5 / -5) y `vendedores` (-2). Son diferencias
+  live-drift, no fallas de pipeline.
+- **Estado Git**: los fixes ya están en Gitea, commit `aeb92e4`, `master` sincronizado.
+- La redacción de seguridad de la conexión SAP se mantiene sin usuario en docs (no se reintrodujo el
   secreto; sigue aplicando la regla de no exponer credenciales).
 
 ### Logrado
@@ -1754,14 +1764,18 @@ validación global completa (31 tableros) y dejar diagrama/AGENTS coherentes con
 - `/srv/etl/docs/AGENTS.md`: arquitectura sin `DB: finanzas`; sección "Tableros Solo Google Sheets"
   con redacción genérica (finanzas dado de baja); ejemplo de validación Sheets con `contables`
   (ya no `main_validador.py finanzas`); §8.1 con SCHEDULE 47 (48→47 por baja de `finanzas_sheets`).
-- `/srv/etl/docs/MEMORIA.md`: esta entrada de baja + cierre de validación.
+- `/srv/etl/docs/MEMORIA.md`: esta entrada de baja + cierre de validación; corregida con la
+  validación final posterior (11 diferencias / 1 no validada, reemplaza el conteo previo de 147).
+- `/srv/etl/docs/diagrama_de_entendimiento.md`: revisado; no menciona el conteo 147 ni la validación
+  global (solo validaciones puntuales), por lo que no requirió cambios por este resultado.
 
 ### Próximos pasos
 - Decidir si se elimina físicamente la DB PostgreSQL `finanzas` (hoy huérfana) o se conserva como
   respaldo; el ETL ya no la referencia.
 - Revisar `auditoria` → query "Se creó un SN sin su ID FISCAL" sin datos en SAP (confirmar si es
   legítimo o si la query cambió de nombre/empresa).
-- Mantener los residuos live-drift como referencia esperable; no confundirlos con fallas del pipeline.
+- Mantener como referencia esperable los residuos live-drift finales (11 columnas DIF de `bicicletas`
+  y row count de `bicicletas`/`vendedores`); no confundirlos con fallas del pipeline.
 - OK humano para commit/push a Gitea (`origin/master`); no se commitea sin aprobación.
 
 ### Archivos relevantes
