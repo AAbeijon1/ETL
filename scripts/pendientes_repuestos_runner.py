@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Runner independiente para tablero pendientes_repuestos.
-Exporta "Pendientes Repuestos - OV+OFV" desde SAP (4 empresas) a Google Drive como JSON.
+Exporta "Pendientes Repuestos - OV+OFV+REM" desde SAP (3 empresas) a Google Drive como JSON.
+MELL EXCLUIDA por decisión de negocio (Javi Truck): MELL no tiene repuestos, aunque la
+query existe en su Query Manager. No se consulta MELL en absoluto.
 Misma metodologia que gestion_ventas_repuestos: CompanyDB por empresa en cada chunk.
 Lock propio: no interfiere con otros pipelines.
 """
@@ -21,7 +23,7 @@ LOCK_DIR = BASE_DIR / ".locks"
 LOCK_FILE = LOCK_DIR / "etl_pendientes_repuestos.lock"
 LOCK_EXPIRATION_MINUTES = 15
 CONFIG_FILE = BASE_DIR / "tableros" / "pendientes_repuestos" / "config.json"
-EMPRESAS = ["LESA", "RUTA6", "MELL", "MMSA"]
+EMPRESAS = ["LESA", "RUTA6", "MMSA"]
 
 
 from lib.etl_logger import (
