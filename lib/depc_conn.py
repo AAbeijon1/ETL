@@ -11,12 +11,14 @@ logger = logging.getLogger(__name__)
 
 load_dotenv('conf/depc.env')
 
-from sqlalchemy import text
+from sqlalchemy import text, inspect
 
 MAX_LIMIT = 1000
 
 DETALLE_FILTRADO_TABLE = "Detalle_Pedidos_Filtrados"
 EXCLUDE_MODELOS = ("FLETE", "FLETES", "BAULERA", "VARIOS")
+STG_SUFFIX = "__stg"
+OLD_SUFFIX = "__old"
 
 
 def get_date_ranges(start_date_str, end_date_str, days_per_block=30):
@@ -126,6 +128,51 @@ def rebuild_detalle_filtrado(engine, view_name):
     log_info(f"[OK] Tabla {DETALLE_FILTRADO_TABLE} reconstruida desde {view_name} (solo motos)")
 
 
+def build_pedidos_view_sql(table_name, include_companydb):
+    """SQL para la vista de-nidada de pedidos sobre la tabla base."""
+    companydb_select = '\n            p."COMPANYDB",  ' if include_companydb else ''
+    return f'''
+        CREATE OR REPLACE VIEW "{table_name}_Detalle" AS
+        SELECT
+            p."ID" as pedido_id,
+            p."CLIENTE",
+            p."ESTADO",
+            p."VENDEDOR",
+            p."FECHA",
+            p."TOTAL",
+            p."CANTIDAD_UNIDADES",
+            p."AREA",{companydb_select}
+            json_array_elements(p."DETALLES"::json)->>'producto' as producto,
+            json_array_elements(p."DETALLES"::json)->>'nombre_modelo' as modelo,
+            json_array_elements(p."DETALLES"::json)->>'codigo_sap' as codigo_sap,
+            (json_array_elements(p."DETALLES"::json)->>'cantidad')::int as cantidad,
+            (json_array_elements(p."DETALLES"::json)->>'subtotal')::numeric as subtotal
+        FROM "{table_name}" p
+        '''
+
+
+def atomic_swap_depc(engine, table_name, include_companydb):
+    """Promueve la tabla staging a la vigente en UNA transaccion atómica.
+
+    Los lectores ven el estado viejo completo o el nuevo completo; la tabla y su
+    vista nunca faltan a mitad de carga. Maneja el first-run (sin tabla vigente).
+    """
+    old_name = f"{table_name}{OLD_SUFFIX}"
+    stg_name = f"{table_name}{STG_SUFFIX}"
+    insp = inspect(engine)
+    live_exists = table_name in insp.get_table_names()
+    with engine.begin() as conn:
+        conn.execute(text(f'DROP TABLE IF EXISTS "{old_name}" CASCADE'))
+        conn.execute(text(f'DROP VIEW IF EXISTS "{table_name}_Detalle" CASCADE'))
+        if live_exists:
+            conn.execute(text(f'ALTER TABLE "{table_name}" RENAME TO "{old_name}"'))
+        conn.execute(text(f'ALTER TABLE "{stg_name}" RENAME TO "{table_name}"'))
+        conn.execute(text(build_pedidos_view_sql(table_name, include_companydb)))
+        if live_exists:
+            conn.execute(text(f'DROP TABLE "{old_name}" CASCADE'))
+    log_info(f"[OK] Swap atómico: {stg_name} -> {table_name} (vista {table_name}_Detalle recreada)")
+
+
 def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_date=None,
                         estado=None, transform_func=None, base_url=None, api_key='',
                         companydb=None, reset=True, include_companydb=False):
@@ -136,14 +183,23 @@ def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_da
 
     is_initial_load = (start_date == "2026-01-01")
     api_key_final = api_key or os.getenv('DEPC_API_KEY', '')
+    # Full loads van a una staging y al final el orquestador hace swap atómico;
+    # así la tabla vigente y su vista nunca faltan a mitad de carga. Incremental
+    # escribe directo sobre la vigente (el caller hizo el DELETE de ventana).
+    target = f"{table_name}{STG_SUFFIX}" if is_initial_load else table_name
 
-    log_info(f"[API DEPC] Descargando {'total' if is_initial_load else 'incremental'} desde {start_date}...")
+    log_info(f"[API DEPC] Descargando {'total (staging)' if is_initial_load else 'incremental'} desde {start_date}...")
 
     date_ranges = list(get_date_ranges(start_date, end_date))
     log_info(f"[API DEPC] Bloques a procesar: {len(date_ranges)}")
 
     total_records = 0
+    failed_blocks = 0
     first_batch = True
+
+    if is_initial_load and reset:
+        with engine.begin() as conn:
+            conn.execute(text(f'DROP TABLE IF EXISTS "{target}" CASCADE'))
 
     for f_desde, f_hasta in date_ranges:
         page = 1
@@ -155,6 +211,7 @@ def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_da
                                       base_url=base_url, api_key=api_key_final, page=page)
 
             if not result.get('success') or not result.get('data'):
+                failed_blocks += 1
                 if result.get('status'):
                     log_batch_err("DEPC", f_desde, f"Status {result['status']}")
                 elif result.get('error'):
@@ -185,25 +242,20 @@ def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_da
             if transform_func:
                 df_batch = transform_func(df_batch)
 
-            mode = 'replace' if (is_initial_load and first_batch and reset) else 'append'
-
-            if mode == 'replace':
-                with engine.begin() as conn:
-                    conn.execute(text(f'DROP VIEW IF EXISTS "{table_name}_Detalle" CASCADE'))
-                    conn.execute(text(f'DROP TABLE IF EXISTS "{table_name}" CASCADE'))
+            mode = 'replace' if (is_initial_load and reset and first_batch) else 'append'
 
             try:
                 with engine.begin() as conn:
                     df_batch.to_sql(
-                        table_name,
+                        target,
                         con=conn,
-                        if_exists='append' if mode == 'append' else 'fail',
+                        if_exists='fail' if mode == 'replace' else 'append',
                         index=False,
                         method=psql_method,
                         chunksize=5000
                     )
             except Exception as e:
-                logger.error(f"[ERROR] Fallo carga transaccional para {table_name}: {e}")
+                logger.error(f"[ERROR] Fallo carga transaccional para {target}: {e}")
                 raise
 
             log_batch("DEPC", f_desde, f_hasta, len(pedidos))
@@ -217,32 +269,5 @@ def fetch_and_save_depc(engine, table_name, psql_method, start_date=None, end_da
                 break
             page += 1
 
-    if is_initial_load and reset and total_records > 0:
-        companydb_select = '\n            p."COMPANYDB",  ' if include_companydb else ''
-        view_sql = f'''
-        CREATE OR REPLACE VIEW "{table_name}_Detalle" AS
-        SELECT 
-            p."ID" as pedido_id,
-            p."CLIENTE",
-            p."ESTADO",
-            p."VENDEDOR",
-            p."FECHA",
-            p."TOTAL",
-            p."CANTIDAD_UNIDADES",
-            p."AREA",{companydb_select}
-            json_array_elements(p."DETALLES"::json)->>'producto' as producto,
-            json_array_elements(p."DETALLES"::json)->>'nombre_modelo' as modelo,
-            json_array_elements(p."DETALLES"::json)->>'codigo_sap' as codigo_sap,
-            (json_array_elements(p."DETALLES"::json)->>'cantidad')::int as cantidad,
-            (json_array_elements(p."DETALLES"::json)->>'subtotal')::numeric as subtotal
-        FROM "{table_name}" p
-        '''
-        with engine.begin() as conn:
-            conn.execute(text(view_sql))
-        log_info(f"[OK] View {table_name}_Detalle creada ({total_records} filas)")
-
-    if total_records > 0:
-        rebuild_detalle_filtrado(engine, f"{table_name}_Detalle")
-
     log_source_total("DEPC", total_records)
-    return total_records
+    return total_records, failed_blocks

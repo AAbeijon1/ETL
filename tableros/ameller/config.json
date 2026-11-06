@@ -1,0 +1,9 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "Historia de Cta. Cte.",
+      "table_name": "historia_de_cta_cte"
+    }
+  ]
+}

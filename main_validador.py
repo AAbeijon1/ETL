@@ -320,35 +320,54 @@ def fetch_sheets_df(doc_id, hoja_name):
     return df
 
 
-def fetch_depc_pedidos(start_date_str, end_date_str, estado=None):
-    """Descarga pedidos de DEPC por bloques de 30 días, paginando todas las páginas."""
+def fetch_depc_pedidos(start_date_str, end_date_str, estado=None, companies=None):
+    """Descarga pedidos de DEPC por bloques de 30 días, paginando todas las páginas.
+
+    Si `companies` se pasa (lista con companydb/base_url/api_key_env) itera TODAS
+    las empresas (el pipeline carga multi-empresa; validar solo una generaba un
+    falso positivo). Cada registro se etiqueta con _companydb para el DataFrame.
+    """
     from lib.depc_conn import get_date_ranges, fetch_depc_batch, MAX_LIMIT
+    if not companies:
+        companies = [{}]  # empresa por defecto
     pedidos = []
-    for f_desde, f_hasta in get_date_ranges(start_date_str, end_date_str):
-        page = 1
-        while True:
-            result = fetch_depc_batch(f_desde, f_hasta, estado=estado, limit=MAX_LIMIT, page=page)
-            if not result.get('success') or not result.get('data'):
-                if result.get('status'):
-                    print(f"    [WARN] Bloque {f_desde}->{f_hasta} status {result['status']} page {page}")
-                elif result.get('error'):
-                    print(f"    [WARN] Bloque {f_desde}->{f_hasta} error: {result['error']}")
-                break
-            data = result['data']
-            batch_pedidos = data.get('data', [])
-            if not batch_pedidos:
-                break
-            pedidos.extend(batch_pedidos)
-            total = data.get('recordsFiltered') or data.get('recordsTotal') or len(batch_pedidos)
-            if len(pedidos) >= total:
-                break
-            page += 1
+    for comp in companies:
+        companydb = comp.get("companydb")
+        base_url = comp.get("base_url")
+        api_key = os.getenv(comp.get("api_key_env", ""), "") if comp.get("api_key_env") else ''
+        for f_desde, f_hasta in get_date_ranges(start_date_str, end_date_str):
+            page = 1
+            while True:
+                result = fetch_depc_batch(f_desde, f_hasta, estado=estado, limit=MAX_LIMIT,
+                                          page=page, base_url=base_url, api_key=api_key)
+                if not result.get('success') or not result.get('data'):
+                    if result.get('status'):
+                        print(f"    [WARN] Bloque {f_desde}->{f_hasta} status {result['status']} page {page}")
+                    elif result.get('error'):
+                        print(f"    [WARN] Bloque {f_desde}->{f_hasta} error: {result['error']}")
+                    break
+                data = result['data']
+                batch_pedidos = data.get('data', [])
+                if not batch_pedidos:
+                    break
+                if companydb:
+                    for p in batch_pedidos:
+                        p["_companydb"] = companydb
+                pedidos.extend(batch_pedidos)
+                total = data.get('recordsFiltered') or data.get('recordsTotal') or len(batch_pedidos)
+                if len(pedidos) >= total:
+                    break
+                page += 1
     return pedidos
 
 
 def depc_rows_to_df(pedidos):
     from lib.depc_conn import normalize_pedido
-    df = pd.DataFrame([normalize_pedido(p) for p in pedidos])
+    norm = [normalize_pedido(p) for p in pedidos]
+    df = pd.DataFrame(norm)
+    # normalize_pedido descarta el key extra; reconstruir la columna de empresa
+    if pedidos and "_companydb" in pedidos[0]:
+        df["COMPANYDB"] = [p.get("_companydb") for p in pedidos]
     if df is not None and not df.empty:
         df.columns = [c.upper() for c in df.columns]
     return df
@@ -544,18 +563,22 @@ def validate_depc(tablero_name, engine, depc_queries, query_filter):
 
         estado = dq.get("estado") if isinstance(dq, dict) and "estado" in dq else None
         lookback_days = 1
+        companies = dq.get("companies") if isinstance(dq, dict) else None
         if isinstance(dq, dict) and "incremental" in dq:
             lookback_days = dq["incremental"].get("lookback_days", 1)
 
-        # Validar rango completo (full) en bloques de 30 días (igual que el pipeline)
+        # Validar rango completo (full) en bloques de 30 días (igual que el
+        # pipeline, que carga hasta HOY). Iterar TODAS las empresas del config
+        # (el pipeline es multi-empresa; validar solo la por defecto daba un
+        # falso positivo de "PG tiene filas de más").
         start_date_full = "2026-01-01"
-        end_date_full = (date.today() - timedelta(days=1)).strftime('%Y-%m-%d')
+        end_date_full = date.today().strftime('%Y-%m-%d')
 
-        pedidos_full = fetch_depc_pedidos(start_date_full, end_date_full, estado)
+        pedidos_full = fetch_depc_pedidos(start_date_full, end_date_full, estado, companies)
         if not pedidos_full:
             print(f"    [WARN] API no responde para full, probando con rango reducido...")
             start_date_full = (date.today() - timedelta(days=30)).strftime('%Y-%m-%d')
-            pedidos_full = fetch_depc_pedidos(start_date_full, end_date_full, estado)
+            pedidos_full = fetch_depc_pedidos(start_date_full, end_date_full, estado, companies)
         if not pedidos_full:
             print(f"    [ERROR] No se pudo obtener datos de API")
             total_not_validated += 1
@@ -591,6 +614,20 @@ def validate_depc(tablero_name, engine, depc_queries, query_filter):
         else:
             print(f"      ROW COUNT: {pg_row}")
 
+        # Conteo por empresa (multi-empresa): detecta desbalance entre tenants
+        if "COMPANYDB" in df_api_full.columns and pg_column_exists(engine, table_name, "COMPANYDB"):
+            where_sql = f" WHERE {range_where}" if range_where else ""
+            with engine.connect() as c:
+                pg_by = {r[0]: r[1] for r in c.execute(
+                    text(f'SELECT "COMPANYDB", COUNT(*) FROM "{table_name}"{where_sql} GROUP BY "COMPANYDB"'))}
+            for comp, n in df_api_full.groupby("COMPANYDB").size().items():
+                pgn = pg_by.get(comp, 0)
+                if n != pgn:
+                    print(f"      ROW COUNT DIF {comp}: API:{n} vs PG:{pgn}")
+                    total_diffs += 1
+                else:
+                    print(f"      ROW COUNT {comp}: {n}")
+
         # Comparar SUM por columna numérica en el mismo rango
         classification = classify_columns(df_api_full)
         for col in classification['numeric']:
@@ -603,10 +640,10 @@ def validate_depc(tablero_name, engine, depc_queries, query_filter):
         for col in classification['dates']:
             print(f"      {col}: SKIP (date)")
 
-        # Rango incremental (info)
+        # Rango incremental (info): el pipeline incremental cubre hasta HOY
         start_date = (date.today() - timedelta(days=lookback_days)).strftime('%Y-%m-%d')
-        end_date = (date.today() - timedelta(days=1)).strftime('%Y-%m-%d')
-        pedidos_inc = fetch_depc_pedidos(start_date, end_date, estado)
+        end_date = date.today().strftime('%Y-%m-%d')
+        pedidos_inc = fetch_depc_pedidos(start_date, end_date, estado, companies)
         if pedidos_inc:
             df_api_inc = depc_rows_to_df(pedidos_inc)
             print(f"\n    INCREMENTAL ({start_date}):")

@@ -91,6 +91,20 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_asignaciones_magny.log"),
     },
     {
+        "name": "control_stock",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "control_stock", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_control_stock.log"),
+    },
+    {
+        "name": "ameller",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "ameller", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_ameller.log"),
+    },
+    {
         "name": "gestion_ventas_repuestos",
         "interval": 3600,
         "priority": 3,

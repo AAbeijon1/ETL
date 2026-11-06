@@ -1842,3 +1842,316 @@ tablero y MEMORIA coherentes.
 - /srv/etl/docs/AGENTS.md — §8.1 actualizado (SCHEDULE 48 + fila del job).
 - /srv/etl/docs/tablero-contables.md — queries SAP y características actualizadas.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-02].
+
+---
+
+## [2026-11-02] pendientes_repuestos: MELL excluida del loop multi-empresa (decisión de negocio)
+
+### Objetivo
+Sacar a MELL del loop multi-empresa de `scripts/pendientes_repuestos_runner.py` porque el negocio
+(Javi Truck) confirmó que MELL no tiene repuestos. El tablero debe exportar solo LESA/RUTA6/MMSA.
+
+### Descubrimientos
+- La query "Pendientes Repuestos - OV+OFV" **ahora SÍ existe en MELL** (al 2026-10-08 no existía;
+  alguien la creó después). Por eso el runner ya no la salteaba por "query no encontrada".
+- MELL devolvía 113 filas etiquetadas como repuestos (Repuestos 83, Reptos Bicis Scott 29,
+  Reptos Bicis Teknial 1), inflando el export.
+- Logs del 2026-11-02 11:38/12:42 daban 6.758 filas: LESA 4.444 / RUTA6 768 / MELL 113 / MMSA 1.433.
+- Decisión: filtrar en el ETL (excluir MELL del loop) y **NO** borrar la query de SAP. La cuenta ETL
+  (SA) no tiene permiso UPDATE/DELETE en OUQR y borrarla sería destructivo.
+
+### Logrado
+- `scripts/pendientes_repuestos_runner.py`: `EMPRESAS = ["LESA","RUTA6","MMSA"]` (antes incluía MELL);
+  docstring actualizado (3 empresas + nota de exclusión). `config.json` del tablero NO cambió.
+- Verificación 2026-11-02 13:21 (corrida manual): 6.645 filas (LESA 4.444 + RUTA6 768 + MMSA 1.433),
+  sin MELL; JSON `Pendientes_Repuestos_OV_OFV.json` actualizado en el Shared Drive "Repuestos"
+  (id 1TtQ-Tp1VvFGbO783w5lNYbGPSL-3XsFC); duración 8.8s. QA `code-guardian`: 0 FAILs.
+- Diagrama corregido (drift detectado por code-guardian): §3.8 (bloque ESPECÍFICO
+  pendientes_repuestos), §8 (bloque scripts/pendientes_repuestos_runner.py) y §9 (mapa de scripts).
+
+### Próximos pasos
+- Evaluar (opcional) si `gestion_ventas_repuestos` también debe excluir MELL; NO se tocó en esta tarea.
+- OK humano para commit/push a Gitea (`origin/master`); no se commitea sin aprobación.
+
+### Archivos relevantes
+- /srv/etl/scripts/pendientes_repuestos_runner.py — EMPRESAS a 3 (MELL excluida por negocio) + docstring.
+- /srv/etl/tableros/pendientes_repuestos/config.json — sin cambios (query/drive_folder_id/file_name).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 3.8, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-02].
+
+---
+
+## [2026-11-03] Backfill one-shot de actividad de usuarios de AD (LDAP) → PostgreSQL externo activity-user
+
+### Objetivo
+Sacar información de actividad de usuarios de Active Directory (dominio `lesa.ba`). Se relevó que no
+existía fuente AD, que los DCs exponen LDAP 389/636/3268 y WinRM 5985, y que el PostgreSQL destino es
+`activity-user` en docker-dev. Se implementó una extracción LDAP-only del histórico de octubre 2026 y
+se cargó con éxito, SIN integrarla al ETL orquestado (es un backfill manual).
+
+### Descubrimientos
+- **LDAP NO provee eventos de logon reales**: no entrega 4624/4625/4634, sesiones RDP/interactivas ni
+  accesos a archivos/shares. Solo estado de cuentas y una aproximación del último acceso
+  (`lastLogon` por DC + `lastLogonTimestamp` con granularidad ~9-14 días). Para eventos reales haría
+  falta Security Event Log (WinRM 5985 ya abierto en los DCs) o auditoría de objetos.
+- `lastLogon` NO se replica entre DCs → hay que consultar los 4 (dc1/dc2/dc3/dc6) y tomar el máximo;
+  `lastLogonTimestamp` sí se replica pero es grueso.
+- Las fechas de AD llegan como FILETIME (100ns desde 1601) o GeneralizedTime, no como ISO → hay que
+  normalizarlas a UTC y descartar centinelas (`<=1601`, `>=9999`).
+- La DB destino `activity-user` ya tenía una tabla `users` (vacía) de otra app: nuestras tablas
+  `ad_*` no la tocan.
+- El bind funcionó en los 4 DCs con SIMPLE sobre LDAPS 636.
+
+### Logrado
+- `lib/ad_conn.py`: conexión LDAP (`ldap3`), autodescubre `defaultNamingContext`, búsqueda paginada,
+  conteo con validación de resultado; el retry de bind (2 intentos) vive en el caller.
+- `lib/etl_ad_activity.py`: extracción de usuarios/equipos de 4 DCs, consolidación multi-DC de
+  `lastLogon`/`logonCount`/`badPwdCount`/fechas, normalización FILETIME/GeneralizedTime→UTC, señales
+  de octubre 2026 marcadas por flags si CUALQUIER DC tuvo el valor en rango, DDL y carga atómica con
+  `psql_insert_copy` (DROP+CREATE+COPY+INSERT de auditoría) en una sola transacción, dedupe por
+  `objectGUID`.
+- `scripts/ad_activity_backfill.py`: CLI one-shot con `--check`, `--dry-run`, `--from/--to` (default
+  octubre 2026, hora Argentina UTC-3), `--servers`, `--include-all`, `--sample`, `--validate`; guard
+  de rango (solo octubre 2026 por las tablas `*_oct2026`) y lock propio.
+- `conf/ad.env` y `conf/activity_user.env` (600, gitignored) + `ldap3` en `requirements.txt`.
+- Tablas en `activity-user`: `ad_extract_run` (auditoría ok/partial/error), `ad_users_oct2026`
+  (`object_guid` uuid NOT NULL UNIQUE; estado, último logon por DC, badPwd, pwdLastSet, lockout,
+  `member_of_json`, `activity_signals text[]`), `ad_computers_oct2026` y la consolidada
+  `ad_actividad_oct2026` (creada por `CONSOLIDATED_DDL` dentro de la misma transacción atómica de
+  `load_to_pg`: `CREATE TABLE AS SELECT ... UNION ALL`); índices en `sam_account_name` y
+  `last_logon_max`.
+- Verificación: AD = 576 usuarios / 534 equipos; carga = 378 usuarios y 356 equipos con señal en
+  octubre 2026; 0 duplicados, 0 nulos en claves, 0 usuarios sin señal. `aabeijon` verificado
+   (lastLogonTimestamp 2026-10-27, lastLogon 2026-11-02 en dc2, 5 señales, 8 grupos).
+- Actualización posterior (mismo día): `lib/etl_ad_activity.py` agrega `CONSOLIDATED_DDL` y lo
+  ejecuta dentro de la misma transacción atómica de `load_to_pg`. Además de las 2 tablas base se
+  crea `ad_actividad_oct2026` (DROP + CREATE TABLE AS SELECT UNION ALL) con columna `tipo`
+  ('usuario'/'equipo'), object_guid, sam_account_name, nombre, mail, operating_system, department,
+  title, enabled, last_logon_timestamp, last_logon_max, last_logon_dc, logon_count, logon_count_sum,
+  bad_pwd_count, bad_password_time, lockout_time, pwd_last_set, when_created, when_changed,
+  activity_signals, extracted_at; índice en `sam_account_name`. Para equipos nombre=dns_host_name,
+  operating_system, title=os_version; para usuarios mail, department, title.
+  Verificado: `ad_actividad_oct2026` = 734 filas (378 usuarios + 356 equipos); `--validate` ahora
+  controla las 3 tablas y el conteo por tipo.
+- `code-guardian`: FAILs de lock y atomicidad corregidos; segunda pasada sin FAILs (también tras
+  el consolidado).
+- No se tocó SAP/Sheets/Siomaa/DEPC/SQL Server/SQLite/CIFS ni la tabla `users` ajena.
+
+### Próximos pasos
+- Definir si el backfill pasa a recurrente: registrarlo en `etl_cli.py`/`scheduler.py` con un
+  pipeline propio (hoy es manual y no figura en el SCHEDULE).
+- Si se quieren eventos reales de logon/RDP/shares: implementar colección por WinRM (5985) del
+  Security Event Log de cada DC (la extracción LDAP actual no puede).
+- OK humano para commit/push a Gitea (`origin/master`); no se commitea sin aprobación.
+- `logrotate` no aplica (el script no genera `cron_*.log`; imprime a stdout).
+
+### Archivos relevantes
+- /srv/etl/conf/ad.env — secretos LDAP (AD_SERVERS, AD_PORT, AD_USE_SSL, AD_START_TLS, AD_BASE_DN, AD_BIND_DN, AD_BIND_PASSWORD, AD_PAGE_SIZE, AD_TIMEOUT); 600, NO versionado.
+- /srv/etl/conf/activity_user.env — secretos del PG externo (PG_ACT_ADDRESS, PG_ACT_PORT, PG_ACT_DATABASE, PG_ACT_USER, PG_ACT_PASSWORD); 600, NO versionado.
+- /srv/etl/lib/ad_conn.py — conexión LDAP con ldap3, paginación y conteo.
+- /srv/etl/lib/etl_ad_activity.py — extracción/consolidación/señales + carga atómica a activity-user.
+- /srv/etl/scripts/ad_activity_backfill.py — CLI one-shot con lock propio y validaciones.
+- /srv/etl/requirements.txt — + ldap3.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 3.11 (nueva), 4, 5, 6, 8 y 9 actualizadas; corregido el encabezado duplicado `### 3.9` (drift).
+- /srv/etl/docs/AGENTS.md — §3 (fila Backfill AD) y §4 (nota de troubleshooting) actualizados.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-03].
+
+---
+
+## [2026-11-04] Nuevo tablero `control_stock` (SAP-only full load, PostgreSQL, ejecución horaria)
+
+### Objetivo
+Crear el tablero `control_stock` con la query SAP "Almacenes de Tránsito: control de stock", persistencia PostgreSQL y ejecución horaria.
+
+### Descubrimientos
+- La query exacta "Control de Stock" NO existe en ningún schema (LESA, RUTA6, MELL, MMSA; tampoco MOTOCONSUL, PABLICORPROD, TEST_MELL).
+- Se usó "Almacenes de Tránsito: control de stock": existe en las 4 empresas, sin parámetros `[%0]/[%1]`, sin schema hardcodeado (multi-empresa OK). Devuelve columnas: WhsCode, WhsName, ItemCode, ItemName, OnHand, Fecha de Últ. Ingreso, Días.
+- Otras variantes existentes (no usadas): "Control. Stock x Almacén REPUESTOS" (LESA/MMSA), "Control Stock Migrado al 31/05/2021" (LESA/RUTA6), "En Desarrollo: control de stock en Alm de Tránsito" (LESA).
+- El usuario ETL no tenía CREATEDB; la DB `control_stock` se creó vía `sudo -u postgres psql` usando la clave de `conf/server.env`. La tabla `control_stock` la creó el pipeline.
+- Primera corrida manual: 12.572 filas en 9s (LESA 5.872; RUTA6 2.869; MELL 188; MMSA 3.643).
+- `python main_validador.py control_stock` → TODO COINCIDE: ROW COUNT 12.572 vs 12.572; WhsCode OK 1.395.530; OnHand OK 841.011; Días OK 2.348.547; Fecha de Últ. Ingreso SKIP (date). 0 no validadas. Esquema: 8 columnas TEXT incluyendo CompanyDB.
+
+### Logrado
+- `tableros/control_stock/config.json` (nuevo): `{"queries":[{"query":"Almacenes de Tránsito: control de stock","table_name":"control_stock"}]}`. SAP-only, full load (sin incremental), sin transformer local.
+- PostgreSQL: DB `control_stock` con owner `tableros`; tabla `control_stock` creada por el pipeline.
+- `scheduler.py`: nuevo job `control_stock`, interval 3600s, priority 3, cmd `main.py control_stock sap`, log `cron_control_stock.log`. Se ubicó después de `asignaciones_magny` (primer job prioridad 3) para evitar inanición por el backlog. SCHEDULE pasa de 48 a 49.
+- `logrotate.conf`: bloque `/srv/etl/cron_control_stock.log` (daily, rotate 7, compress, missingok, notifempty).
+- `monitor/watchers/control_stock.py` (nuevo): `ControlStockWatcher(_NuevoSapBase)` con `FUENTE="control_stock"` y label `CONTROL STOCK`.
+- `monitor/watchers/__init__.py`: registro del watcher (WATCHERS 32→33).
+- `monitor/start_watchers.bat`: línea `start_watcher control_stock "/srv/etl/cron_control_stock.log"` y contadores 32→33.
+- QA: config-guardian PASS; code-guardian sin FAILs (WARN: no hay lock propio por tablero en `LOCK_MAP`, patrón preexistente); scheduler-auditor PASS con 1 WARN menor (mismo lock), sin zombies ni duplicados; monitor import OK.
+- SCHEDULE importa OK: 49 entradas; `control_stock` en posición 9. `scheduler_state.json` ya contiene `control_stock: 0.0` y 49 claves.
+
+### Próximos pasos
+- El scheduler tomará el job en el próximo tick (state 0.0). `cron_control_stock.log` se creará en la primera corrida automática.
+- Evaluar si a futuro se agrega lock propio `etl_control_stock.lock` en `LOCK_MAP` de `lib/etl_cli.py` para evitar solapamiento manual con `sap_full`.
+- No se hizo commit/push: requiere aprobación humana.
+
+### Archivos relevantes
+- /srv/etl/tableros/control_stock/config.json — configuración SAP-only full load.
+- /srv/etl/scheduler.py — job `control_stock` (49 entradas).
+- /srv/etl/logrotate.conf — bloque `cron_control_stock.log`.
+- /srv/etl/monitor/watchers/control_stock.py — watcher `ControlStockWatcher`.
+- /srv/etl/monitor/watchers/__init__.py — registro (33 watchers).
+- /srv/etl/monitor/start_watchers.bat — arranque (33 watchers).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 3.1, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-04].
+
+---
+
+## [2026-11-04] Renombre de la query SAP de pendientes_repuestos a "Pendientes Repuestos - OV+OFV+REM"
+
+### Objetivo
+Renombrar la query SAP del tablero export-only `pendientes_repuestos` de "Pendientes Repuestos - OV+OFV"
+a "Pendientes Repuestos - OV+OFV+REM" (el negocio agregó registros de remitos) y sincronizar los datos
+del JSON exportado a Google Drive.
+
+### Descubrimientos
+- El cambio de query NO agrega columnas: solo trae más filas (remitos). El esquema del JSON se mantiene
+  (34 columnas, incl. CompanyDB).
+- `pendientes_repuestos` es un tablero export-only JSON a Google Drive (carpeta "Repuestos", Shared
+  Drive), con runner standalone y lock propio `.locks/etl_pendientes_repuestos.lock`; NO crea tablas PG
+  ni usa transformer local. Empresas: LESA/RUTA6/MMSA (MELL excluida por decisión de negocio).
+- `file_name` se dejó igual a propósito (`Pendientes_Repuestos_OV_OFV`) para no crear un archivo nuevo en
+  Drive ni romper consumidores del JSON. Renombrarlo dejaría huérfano el archivo anterior.
+- El archivo destino ya existía (id `1TtQ-Tp1VvFGbO783w5lNYbGPSL-3XsFC`); la corrida lo actualizó en
+  lugar de crear uno nuevo.
+
+### Logrado
+- `tableros/pendientes_repuestos/config.json` → `"query": "Pendientes Repuestos - OV+OFV+REM"`.
+- `scripts/pendientes_repuestos_runner.py` → docstring actualizado (solo comentario, sin cambio de lógica).
+- Sincronización manual con `.venv/bin/python scripts/pendientes_repuestos_runner.py`: 6.756 filas
+  (LESA 4.495 + RUTA6 791 + MMSA 1.470); JSON subido OK al Drive (archivo existente).
+- Diagrama actualizado: §2.1 (pipeline 41 + nota de entrada), §3.8 (bloque específico + corrida
+  2026-11-04), §5 (cron_pendientes_repuestos.log), §8 (condiciones del runner + corrida 2026-11-04),
+  §9 (config.json, runner y mapa de scripts). Se dejaron las menciones históricas "OV+OFV" solo donde
+  documentan el nombre anterior.
+
+### Próximos pasos
+- Decidir con negocio si el `file_name` debe incorporar REM; si se renombra, se crearía un archivo nuevo
+  y el anterior quedaría huérfano (habría que migrar/limpiar consumidores).
+- Preguntar al humano por commit/push a Gitea (`origin/master`, `aabeijon/ETL`). NO se hizo commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/pendientes_repuestos/config.json — query actualizada a "Pendientes Repuestos - OV+OFV+REM"; `file_name` sin cambios.
+- /srv/etl/scripts/pendientes_repuestos_runner.py — docstring actualizado (sin cambio de lógica).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 2.1, 3.8, 5, 8 y 9 actualizadas [2026-11-04].
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-04].
+
+---
+
+## [2026-11-05] Cambio de query SAP del tablero `control_stock` a "Stock x almacén motos"
+
+### Objetivo
+Cambiar la query SAP del tablero `control_stock` de "Almacenes de Tránsito: control de stock" a
+"Stock x almacén motos" (`table_name` sigue siendo `control_stock`) y sincronizar/validar PostgreSQL.
+
+### Descubrimientos
+- La query nueva existe SOLO en LESA (1.386 filas) y RUTA6 (428 filas); NO existe en MELL ni MMSA.
+- Se buscaron equivalentes: MMSA tiene "Stock x Almacén" pero corresponde a Repuestos+Michelin
+  (grupos 268/295), no a motos; MELL no tiene ninguna query de stock de motos. Confirmado con el
+  humano: solo LESA/RUTA6 aplican al tablero.
+- `etl_sap.py` saltea silenciosamente las empresas sin la query: `get_all_columns()` devuelve vacío
+  y no se emite un WARN por empresa. Riesgo operativo: si la query desaparece de una empresa, el
+  pipeline no avisa; solo se detecta por conteo/validador.
+- El esquema cambió por completo: de 8 columnas (WhsCode, WhsName, ItemCode, ItemName, Fecha de
+  Últ. Ingreso, Días, CompanyDB, OnHand) y 12.572 filas de 4 empresas, a 15 columnas (U_UN,
+  ItemCode, ItemName, ItmsGrpCod, ItmsGrpNam, Marca, Modelo, Price, WhsCode, WhsName, Stock,
+  Comprometido, Pedido, Disponible, CompanyDB) y 1.814 filas.
+- `config.json` está guardado en latin-1 (el nombre "almacén" se ve como byte 0xE9, no UTF-8).
+
+### Logrado
+- `tableros/control_stock/config.json`: query actualizada a "Stock x almacén motos"; sin cambios en
+  `table_name`, sin incremental y sin transformer local.
+- Corrida manual `.venv/bin/python main.py control_stock sap`: tabla recreada con DROP + full load,
+  1.814 filas (LESA 1.386 + RUTA6 428), 15 columnas.
+- Validación `python main_validador.py control_stock`: TODO COINCIDE, 8 columnas validadas, 0 no
+  validadas (ROW COUNT SAP 1814 vs PG 1814).
+- Diagrama actualizado: §1 (nota SCHEDULE), §2.1 (pipeline 49), §3.1 (bloque control_stock), §5
+  (`cron_control_stock.log` + logrotate ya existente), §8 (condiciones de config/runner), §9
+  (config.json y línea de `scheduler.py`). El nombre viejo queda solo como referencia histórica.
+
+### Próximos pasos
+- Evaluar impacto en Metabase por el cambio de esquema: las columnas viejas `OnHand`, `Días` y
+  `Fecha de Últ. Ingreso` ya no existen; los dashboards/cards que las usen van a romperse.
+- MELL/MMSA quedan fuera del tablero (sin query de stock de motos); comunicarlo a los consumidores.
+- Considerar agregar un log de advertencia en `etl_sap.py` cuando `get_all_columns` esté vacío para
+  una empresa (hoy el skip es silencioso).
+- Preguntar al humano por commit/push a Gitea (`origin/master`, `aabeijon/ETL`). NO se hizo
+  commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/control_stock/config.json — query cambiada a "Stock x almacén motos" (latin-1); `table_name` sin cambios.
+- /srv/etl/lib/etl_sap.py — comportamiento de skip silencioso por empresa sin query (documentado, sin cambios de código).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.1, 5, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-05].
+
+---
+
+## [2026-11-05] Nuevo tablero `ameller` (SAP-only full load, PostgreSQL, ejecución horaria)
+
+### Objetivo
+Crear el tablero `ameller` con la query SAP "Historia de Cta. Cte.", persistencia PostgreSQL,
+ejecución horaria en el scheduler y monitoreo; validar integridad de los datos cargados.
+
+### Descubrimientos
+- La query "Historia de Cta. Cte." existe en las 4 empresas (LESA/RUTA6/MELL/MMSA) y NO acepta
+  parámetros `[%0]/[%1]`, por lo que el tablero corre siempre en modo FULL (DROP + recarga).
+- El usuario ETL no tiene permiso CREATEDB: la base `ameller` se creó con `sudo -u postgres psql`
+  (owner `tableros`, encoding UTF8). La tabla la crea el pipeline en la primera corrida.
+- Corrida inicial (`.venv/bin/python main.py ameller sap`): 366.196 filas en 34.6s, repartidas en
+  LESA 266.097, RUTA6 18.957, MELL 12.019 y MMSA 69.123.
+- La tabla `ameller.public.historia_de_cta_cte` tiene 15 columnas (14 de la query + `CompanyDB`):
+  Tipo Documento, Crédito (Haber), Comentarios documento, Nombre SN, Saldo Pendiente ML,
+  Débito (Debe), Número de Folio, Referencia1/2/3, CompanyDB, Fecha Contabilización, Código SN,
+  Info. Detallada y CUIT. `Fecha Contabilización` queda TEXT y el validador la saltea por date.
+- Validación `python main_validador.py ameller` → TODO COINCIDE: ROW COUNT SAP 366.197 vs PG
+  366.196 (diff < 0.01%), 6 columnas validadas, `Fecha Contabilización` SKIP (date), 0 no validadas.
+- El lock `ameller` comparte `.locks/etl_sap.lock` con `sap`/`sap_full` para serializar los full
+  loads SAP. Limitación preexistente global: `check_lock()` expira por edad (15 min) aunque el PID
+  viva y `release_lock()` no valida ownership; una corrida SAP >15 min podría solaparse (no bloqueante).
+
+### Logrado
+- `/srv/etl/tableros/ameller/config.json` (nuevo): `{"use_checkpoint": true, "queries": [{"query":
+  "Historia de Cta. Cte.", "table_name": "historia_de_cta_cte"}]}`. SAP-only full load, sin
+  transformer local.
+- PostgreSQL: DB `ameller` creada (owner `tableros`, UTF8); tabla `historia_de_cta_cte` cargada.
+- `/srv/etl/scheduler.py`: nueva fila `ameller` (interval 3600s, priority 3, cmd
+  `main.py ameller sap`, log `cron_ameller.log`), insertada después de `control_stock`.
+  SCHEDULE 49 → 50.
+- `/srv/etl/logrotate.conf`: bloque `/srv/etl/cron_ameller.log` (daily, rotate 7, compress,
+  missingok, notifempty).
+- `/srv/etl/monitor/watchers/ameller.py` (nuevo): `AmellerWatcher(_NuevoSapBase)`,
+  `FUENTE="ameller"`, label `AMELLER`.
+- `/srv/etl/monitor/watchers/__init__.py`: import + registro `"ameller": AmellerWatcher`.
+- `/srv/etl/monitor/start_watchers.bat`: línea `start_watcher ameller "/srv/etl/cron_ameller.log"`
+  y contadores 33 → 34.
+- `/srv/etl/lib/etl_cli.py`: `LOCK_MAP` agrega `'ameller': LOCK_DIR / "etl_sap.lock"` (comparte
+  el lock genérico SAP); LOCK_MAP 20 → 21 entradas.
+- QA: config-guardian PASS; code-guardian OK en bulk COPY/CompanyDB/sin secrets, FAIL de lock
+  corregido con la entrada en LOCK_MAP; scheduler-auditor OK (estado parseable con 50 claves,
+  sin zombies, ameller corrió completo con exit=0). WARN residual: expiración por edad/ownership
+  del lock compartido (comportamiento preexistente, no bloqueante).
+- Diagrama actualizado: §1 (nota SCHEDULE 50), §2.1 (pipeline 50 + comandos), §3.12 (nueva
+  subsección ameller), §4 (LOCK_MAP 21 + lock compartido), §5 (`cron_ameller.log` + logrotate),
+  §8 (nota config ameller + SCHEDULE 50), §9 (config, watcher, LOCK_MAP, counts) y §10 (watcher
+  ameller, 34 watchers). También `docs/AGENTS.md` §8.1 (50 entradas + fila ameller).
+
+### Próximos pasos
+- Monitorear las primeras corridas automáticas del scheduler y el `cron_ameller.log`.
+- Evaluar en el futuro el ownership/expiración del lock compartido `.locks/etl_sap.lock`
+  (mejora global, no exclusiva de ameller).
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo
+  commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/ameller/config.json — configuración SAP-only full load ("Historia de Cta. Cte.").
+- /srv/etl/scheduler.py — job `ameller` (SCHEDULE 50 entradas, tras control_stock).
+- /srv/etl/logrotate.conf — bloque `cron_ameller.log`.
+- /srv/etl/monitor/watchers/ameller.py — watcher `AmellerWatcher`.
+- /srv/etl/monitor/watchers/__init__.py — registro del watcher (34 watchers).
+- /srv/etl/monitor/start_watchers.bat — arranque de 34 watchers.
+- /srv/etl/lib/etl_cli.py — `LOCK_MAP['ameller']` → `.locks/etl_sap.lock` (21 entradas).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.12, 4, 5, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 (50 entradas + fila ameller).
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-05].

@@ -38,6 +38,7 @@ LOCK_MAP = {
     'cifs': LOCK_DIR / "etl_cifs.lock",
     'transportes': LOCK_DIR / "etl_transportes.lock",
     'auditoria': LOCK_DIR / "etl_auditoria.lock",
+    'ameller': LOCK_DIR / "etl_sap.lock",
 }
 
 

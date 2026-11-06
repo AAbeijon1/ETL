@@ -25,6 +25,8 @@ from .tiers import TiersWatcher
 from .vinnes import VinnesWatcher
 from .siomaavs import SiomaavsWatcher
 from .maestros import MaestrosWatcher
+from .control_stock import ControlStockWatcher
+from .ameller import AmellerWatcher
 
 WATCHERS = {
     "sap": SapWatcher,
@@ -59,6 +61,8 @@ WATCHERS = {
     "vinnes": VinnesWatcher,
     "siomaavs": SiomaavsWatcher,
     "maestros": MaestrosWatcher,
+    "control_stock": ControlStockWatcher,
+    "ameller": AmellerWatcher,
 }
 
 PIPELINES = {}

@@ -100,6 +100,7 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
 | **Pipeline DEPC** | `lib/etl_depc.py` | Extracción de API de pedidos (Motomel). |
 | **Pipeline SQL Server** | `lib/etl_sqlserver.py` | Extracción de base SQL Server remana. |
 | **Pipeline SQLite** | `lib/etl_sqlite.py` | Extracción de bases SQLite locales. |
+| **Backfill AD (one-shot)** | `lib/etl_ad_activity.py` + `lib/ad_conn.py` | Extracción LDAP de usuarios/equipos de AD → PostgreSQL externo `activity-user`. Manual (`scripts/ad_activity_backfill.py`), NO está en `etl_cli.py` ni en el scheduler. |
 | **PostgreSQL** | `lib/etl_pg.py` | Implementación de `COPY FROM STDIN` y limpieza de tablas. |
 | **Validación** | `main_validador.py` | Auditoría de integridad SAP/Sheets vs Postgres. |
 | **Conexión SAP** | `lib/sap_conn.py` | Low-level `hdbcli` y reemplazo de parámetros `[%0]`. |
@@ -110,6 +111,7 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
 *   **Diferencia de datos**: Usar `python main_validador.py <tablero>` para ver en qué columna y empresa está la discrepancia.
 *   **Locks trabados**: Si un proceso falla críticamente, el lock en `/srv/etl/.locks/` podría persistir. El sistema lo limpia tras 15 min, o puede hacerse manual.
 *   **Queries SAP no encontradas**: Verificar `lib/consultar_queries_empresas.py` para ver si la query existe en el Query Manager de las 4 empresas.
+*   **Backfill AD (manual)**: `scripts/ad_activity_backfill.py` imprime a stdout (no escribe `cron_*.log`), usa el lock `.locks/etl_ad_activity.lock` y carga en el PostgreSQL externo `activity-user` (config en `conf/ad.env` y `conf/activity_user.env`). No se valida con `main_validador.py`.
 
 ## 5. Cómo agregar una nueva fuente
 1.  Crear `lib/etl_<nueva_fuente>.py`.
@@ -174,8 +176,8 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 
 ### 8.1 Schedule de Pipelines
 
-> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **48 entradas**
-> (2026-11-02: 47→48 al agregar `contables_balance`; 2026-10-31: 48→47 al eliminar `finanzas_sheets`); ante duda, el código manda.
+> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **50 entradas**
+> (2026-11-05: 49→50 al agregar `ameller`; 2026-11-04: 48→49 al agregar `control_stock`; 2026-11-02: 47→48 al agregar `contables_balance`; 2026-10-31: 48→47 al eliminar `finanzas_sheets`); ante duda, el código manda.
 
 | Pipeline | Intervalo | Prioridad | Ventana | Log |
 |----------|-----------|-----------|---------|-----|
@@ -194,6 +196,8 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 | siomaa | 86400s (24 horas) | 3 | 00:00-06:00 | `cron_siomal.log` |
 | carros | 1800s (30 min) | 3 | 24/7 | `cron_carros.log` |
 | contables_depc | 1800s (30 min) | 3 | 24/7 | `cron_contables_depc.log` |
+| control_stock | 3600s (1 hora) | 3 | 24/7 | `cron_control_stock.log` |
+| ameller | 3600s (1 hora) | 3 | 24/7 | `cron_ameller.log` |
 
 ### 8.2 Mecanismo
 - **Lock único**: `etl_scheduler.lock` evita ejecuciones concurrentes
