@@ -1,0 +1,20 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "query": "PENDIENTES DE ENTREGA",
+      "table_name": "PENDIENTES_DE_ENTREGA"
+    },
+
+    {
+      "query": "Stock x Almacén Motos",
+      "table_name": "Stock_x_Almacen_Motos"
+    },
+
+    {
+      "query": "Qy Asignaciones (OV + Ofertas)",
+      "table_name": "qy_asignaciones_ov_ofertas"
+    }
+
+  ]
+}
