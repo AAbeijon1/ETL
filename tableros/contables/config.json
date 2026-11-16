@@ -87,6 +87,14 @@
     {
       "query": "Balance Provisional",
       "table_name": "balance_provisional"
+    },
+    {
+      "query": "Aging de clientes LG",
+      "table_name": "aging_clientes"
+    },
+    {
+      "query": "Aging de proveedores LG",
+      "table_name": "aging_proveedores"
     }
   ],
   "depc_queries": [
