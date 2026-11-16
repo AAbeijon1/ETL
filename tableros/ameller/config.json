@@ -4,6 +4,10 @@
     {
       "query": "Historia de Cta. Cte.",
       "table_name": "historia_de_cta_cte"
+    },
+    {
+      "query": "Ingreso de cheques",
+      "table_name": "ingreso_de_cheques"
     }
   ]
 }
