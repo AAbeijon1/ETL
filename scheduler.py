@@ -126,6 +126,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_pendientes_repuestos.log"),
     },
     {
+        "name": "asignaciones_repuestos",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "asignaciones_repuestos_runner.py")],
+        "log": os.path.join(BASE_DIR, "cron_asignaciones_repuestos.log"),
+    },
+    {
         "name": "pendientes_entrega_motos_jt",
         "interval": 3600,
         "priority": 3,
