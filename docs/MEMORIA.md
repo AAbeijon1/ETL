@@ -2155,3 +2155,178 @@ ejecución horaria en el scheduler y monitoreo; validar integridad de los datos 
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.12, 4, 5, 8, 9 y 10 actualizadas.
 - /srv/etl/docs/AGENTS.md — §8.1 (50 entradas + fila ameller).
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-05].
+
+---
+
+## [2026-11-11] Aging Clientes / Proveedores en contables (2 queries full + job horario contables_aging)
+
+### Objetivo
+Incorporar al tablero `contables` las queries "Aging de clientes LG" y "Aging de proveedores LG"
+(pedido de Giselle) para alimentar el dashboard de negocio "Aging Clientes / Proveedores", con
+persistencia PostgreSQL y actualización horaria full en el scheduler.
+
+### Descubrimientos
+- Ambas queries existen en las 4 empresas (LESA/RUTA6/MELL/MMSA), sin parámetros `[%0]`/`[%1]`.
+  `Días de Mora`/`Rango de Mora` se calculan contra `CURRENT_DATE` → la salida es un snapshot a hoy
+  → NO aplica incremental: full load DROP + recarga.
+- Carga inicial `aging_clientes`: 11.231 filas (LESA 6.900 / RUTA6 997 / MELL 611 / MMSA 2.723).
+  Columnas: Código Cliente, Nombre Cliente, Cuenta Asociada, Descripción Cuenta, Clase Documento,
+  Nro Documento, Fecha Contabilización, Importe Vencido, Días de Mora, Rango de Mora, Año (+CompanyDB).
+- Carga inicial `aging_proveedores`: 6.469 filas (LESA 4.612 / RUTA6 736 / MELL 173 / MMSA 948),
+  columnas análogas + `Importe ME`.
+- Primer tick real del job: 17:34:01 → 17:34:17 (14s, exit 0); ~17s total.
+- ⚠ Drift de conteo detectado: el `SCHEDULE` real de `scheduler.py` tenía 51 entradas antes de este
+  cambio (la documentación decía 50 porque la lista omitía `asignaciones_repuestos`). Con
+  `contables_aging` pasa a **52** entradas. Se corrigió el conteo y la lista en el diagrama.
+- Nota operativa: al ser full, ambas tablas se DROPean y recrean cada hora (ventana breve sin tabla
+  para consumidores en Metabase), mismo régimen que balance/precios/tipos de cambio.
+
+### Logrado
+- `/srv/etl/tableros/contables/config.json`: +2 queries full al array `queries`:
+  `{"query": "Aging de clientes LG", "table_name": "aging_clientes"}` y
+  `{"query": "Aging de proveedores LG", "table_name": "aging_proveedores"}`.
+- `/srv/etl/scheduler.py`: nuevo job `contables_aging` (interval 3600s, priority 3, cmd
+  `main.py contables sap "Aging"`, log `cron_contables_aging.log`), insertado tras
+  `contables_balance`. El filtro "Aging" corre las 2 queries en una sola pasada full. SCHEDULE 51→52.
+- Datos cargados y verificados en PostgreSQL (`contables.aging_clientes`, `contables.aging_proveedores`).
+- Guardias aprobados: config-guardian, scheduler-auditor y code-guardian.
+- Documentación actualizada: `docs/diagrama_de_entendimiento.md` §1 (52 entradas), §2.1 (lista,
+  comandos y nota; drift 51→52), §5 (`cron_contables_aging.log` + pendiente logrotate), §7 (52
+  pipelines), §8 (notas config contables aging), §9 (contables 17 SAP / 22 tablas; scheduler 52);
+  `docs/tablero-contables.md` (17 SAP / 22 tablas + aging); `docs/AGENTS.md` §8.1 (52 entradas +
+  fila `contables_aging`).
+
+### Próximos pasos
+- Agregar el bloque de logrotate para `cron_contables_aging.log` (pendiente, requiere permisos).
+- Monitorear las primeras corridas horarias y confirmar la ventana sin tabla en Metabase.
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo
+  commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — +2 queries full `aging_clientes` y `aging_proveedores`.
+- /srv/etl/scheduler.py — job `contables_aging` (3600s/prio3, `main.py contables sap "Aging"` →
+  `cron_contables_aging.log`); SCHEDULE 52 entradas.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 5, 7, 8 y 9 actualizadas.
+- /srv/etl/docs/tablero-contables.md — tabla SAP 17 queries y características (22 tablas).
+- /srv/etl/docs/AGENTS.md — §8.1 con 52 entradas y fila `contables_aging`.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-11].
+
+---
+
+## [2026-11-11] Nuevo tablero export-only JSON asignaciones_repuestos (SAP → Drive "Repuestos")
+
+### Objetivo
+Sumar un tercer JSON de repuestos a la carpeta Drive "Repuestos" (`1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y`, Shared Drive), con datos de MMSA, LESA y RUTA6, mediante un tablero export-only SAP → JSON (sin PostgreSQL).
+
+### Descubrimientos
+- La query `"Qy Asignaciones (OV + Ofertas) -  REPUESTOS"` existe en LESA y MMSA con DOBLE espacio antes de `REPUESTOS`; la copia de RUTA6 la tiene con UN solo espacio. MELL NO tiene la query en su Query Manager → se excluye del loop (no es decisión de negocio, es ausencia real).
+- Los tableros que ya exportaban a esa carpeta eran `gestion_ventas_repuestos` y `pendientes_repuestos`; este es el tercero.
+- El patrón correcto es el de `scripts/pendientes_repuestos_runner.py`: `CompanyDB` por chunk + `transform_global`, lock propio y `upload_json_to_drive()`.
+
+### Logrado
+- `/srv/etl/tableros/asignaciones_repuestos/config.json` (nuevo): `query` / `drive_folder_id` / `file_name` (`Qy_Asignaciones_OV_Ofertas_REPUESTOS` → `Qy_Asignaciones_OV_Ofertas_REPUESTOS.json`). Sin `table_name`, sin PostgreSQL, sin transformer local.
+- `/srv/etl/scripts/asignaciones_repuestos_runner.py` (nuevo): clon de `pendientes_repuestos_runner.py`; `EMPRESAS = LESA/RUTA6/MMSA`; lock propio `.locks/etl_asignaciones_repuestos.lock` (pid|timestamp, 15 min), NO usa `etl_sap.lock`; `get_query_variants()` normaliza espacios y prueba variantes del QName para tolerar el doble espacio de LESA/MMSA y el simple de RUTA6.
+- `/srv/etl/scheduler.py`: entrada `asignaciones_repuestos` (interval 3600s, priority 3, `scripts/asignaciones_repuestos_runner.py`, log `cron_asignaciones_repuestos.log`) insertada tras `pendientes_repuestos`. SCHEDULE pasó a 52 entradas (el código real ya tenía 51: 50 documentadas + `asignaciones_repuestos`; `contables_aging` llevó el total a 52).
+- `/srv/etl/logrotate.conf`: bloque `/srv/etl/cron_asignaciones_repuestos.log` (daily, rotate 7, compress, missingok, notifempty).
+- Corrida manual y primera corrida del scheduler OK: LESA 5.372 + RUTA6 807 + MMSA 1.713 = 7.892 filas; JSON creado en el Drive (ID nuevo), exit=0, ~8-9s. `scheduler_state.json` ya tiene la clave `asignaciones_repuestos`.
+- QA: config-guardian PASS; code-guardian OK (sin FAIL en reglas de oro); scheduler-auditor OK, sin zombies ni locks trabados (FAIL preexistente: varios pipelines sin entrada en `LOCK_MAP`).
+- Documentación actualizada: `docs/diagrama_de_entendimiento.md` §1 (nota SCHEDULE 52), §2.1 (pipeline 41 + comando + nota), §3.8 (runner + bloque específico), §4 (lock propio + expiración por edad), §5 (`cron_asignaciones_repuestos.log`, `.locks/etl_asignaciones_repuestos.lock`, logrotate), §8 (condiciones del runner + SCHEDULE 52), §9 (config, runner, scheduler, logrotate), §10 (sin watcher); `docs/AGENTS.md` §8.1 (52 entradas + fila `asignaciones_repuestos`).
+
+### Próximos pasos
+- Evaluar mejoras sugeridas por code-guardian: `exit != 0` cuando falle una empresa, no subir el JSON si falta una empresa, y verificar la subida real a Drive.
+- Decidir si se agrega un watcher de monitoreo (`monitor-config`); hoy el runner NO tiene watcher (igual que gestion_ventas_repuestos/pendientes_repuestos).
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/asignaciones_repuestos/config.json — config export-only (query / drive_folder_id / file_name; sin table_name).
+- /srv/etl/scripts/asignaciones_repuestos_runner.py — runner export-only SAP → JSON (LESA/RUTA6/MMSA, lock propio, variantes de QName).
+- /srv/etl/scheduler.py — job `asignaciones_repuestos` (3600s/prio3) tras `pendientes_repuestos`; SCHEDULE 52.
+- /srv/etl/logrotate.conf — bloque `cron_asignaciones_repuestos.log`.
+- /srv/etl/.locks/etl_asignaciones_repuestos.lock — lock del runner (runtime, no versionado).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.8, 4, 5, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 (52 entradas + fila `asignaciones_repuestos`).
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-11].
+
+---
+
+## [2026-11-12] gestioncompras: 3ª query exportadora "Entrada de mercadería + Pedido+ Solped" + fix URL-encode de rangos en gsheet_write.py
+
+### Objetivo
+Agregar una 3ª query exportadora al tablero `gestioncompras` (SAP → Google Sheets/JSON) y corregir el bug que impedía escribir pestañas cuyo nombre contiene "+" (Google devolvía 400 "Unable to parse range").
+
+### Descubrimientos
+- La query "Entrada de mercadería + Pedido+ Solped" ya existía en OUQR en las 4 empresas y devuelve datos: LESA 39.197 / RUTA6 2.569 / MMSA 4.418 / MELL 727 = 46.911 filas, 8 columnas + `CompanyDB`.
+- `json_combined: false` en una query hace que `save_json` suba un JSON INDIVIDUAL (`json_file_name`) en vez de acumularse en el combinado. Por eso la 3ª query genera `Entrada_de_mercaderia_Pedido_Solped.json` separado, mientras `DATOS_METABASE.json` sigue conteniendo SOLO las 2 queries originales.
+- Causa del 400: el nombre de la solapa contiene "+"; al armar el path del PUT sin codificar, Google interpretaba "+" como espacio y no encontraba el rango. Fix: `quote(chunk_range, safe='')` sobre el rango completo.
+- El fix aplica a todos los call sites de `upload_dataframe_to_gsheet` (`etl_sap` querygsheet_sap, `etl_sqlserver`, `etl_siomal`). Los que no pasan `tab` o usan "Datos" no cambian de comportamiento; solo ":" pasa a `%3A`, que Google decodifica igual.
+- Hallazgo: "Promedio días Circuito Compras" tiene datos en las 4 empresas; "Promedio días Circuito Compras - SOLPED" está replicada en las 4 (OUQR) pero MELL devuelve 0 filas porque no tiene OPRQ que cumpla `CreateDate>=20250101`, `CANCELED='N'`, `DocStatus<>'C'`. El pipeline la alcanza y loguea "MELL... sin datos".
+
+### Logrado
+- `/srv/etl/tableros/gestioncompras/config.json`: 3ª entrada en `queries` → `querygsheet_sap` "Entrada de mercadería + Pedido+ Solped", `gsheet` 1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7, `file_name` DATOS_METABASE, `tab` homónimo, `save_json: true`, `json_file_name` Entrada_de_mercaderia_Pedido_Solped, `json_combined: false`. El tablero pasa a 3 querygsheet_sap (job scheduler 3600s/prio3).
+- `/srv/etl/lib/gsheet_write.py`: `from urllib.parse import quote`; en `_write_dataframe_to_sheet` el PUT usa `f"{base_url}/values/{quote(chunk_range, safe='')}"`. Soporta nombres de solapa con "+", espacios, acentos, #, ?, /, %, apóstrofes.
+- Verificación real `python main.py gestioncompras`: 3 solapas actualizadas; JSON separado con 46.911 registros y COMPANYDB LESA/RUTA6/MELL/MMSA; `DATOS_METABASE.json` con 8.765 registros (solo las 2 queries originales). Sin creación de tablas PostgreSQL (export-only).
+- QA: config-guardian PASS y code-guardian PASS.
+
+### Próximos pasos
+- Monitorear la próxima corrida automática del scheduler `gestioncompras` (3600s, prio 3) y el `cron_gestioncompras.log`.
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/gestioncompras/config.json — 3 queries querygsheet_sap; la 3ª con tab propio, JSON separado y `json_combined: false`.
+- /srv/etl/lib/gsheet_write.py — `quote(chunk_range, safe='')` en el PUT de `_write_dataframe_to_sheet` (URL-encode del rango; 2026-11-12).
+- /srv/etl/docs/diagrama_de_entendimiento.md — §2 (entrada 27 del SCHEDULE), §3.1 (upload/JSON + bloque 2026-11-12), §5 (`gsheet_write.py` y `cron_gestioncompras.log`), §8 (rama querygsheet_sap) y §9 (`lib/gsheet_write.py` y bloque gestioncompras) actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-12].
+
+---
+
+## [2026-11-16] Segunda query en ameller: Ingreso de cheques (solo LESA)
+
+### Objetivo
+Agregar al tablero `ameller` una segunda query SAP full load, "Ingreso de cheques", con persistencia
+PostgreSQL y validación de integridad, sin tocar scheduler ni código (el job existente ya ejecuta
+`main.py ameller sap`).
+
+### Descubrimientos
+- La query "Ingreso de cheques" SOLO existe en LESA (verificado en OUQR): RUTA6, MELL y MMSA NO la
+  tienen. `etl_sap.py` las omite sin error (`get_query_from_manager` devuelve `None` → `continue`),
+  por eso la tabla queda únicamente con `CompanyDB='LESA'`. Es un multi-empresa asimétrico
+  esperado/soportado (mismo patrón que `control_stock`).
+- SQL de la query: `SELECT CheckDate, CheckNum, CheckSum FROM OCHH WHERE RcptDate BETWEEN [%0] AND
+  [%1]`. En full load los parámetros se reemplazan por `20210601` → hoy.
+- Corrida `.venv/bin/python main.py ameller sap` OK: `historia_de_cta_cte` 367.776 filas
+  (LESA 267.210 · RUTA6 19.173 · MELL 12.075 · MMSA 69.318) e `ingreso_de_cheques` 81.024 filas
+  (solo LESA). Duración total 47s (37.9s + 6.0s), algo mayor por el lock compartido `etl_sap.lock`.
+- Tabla nueva `ameller.public.ingreso_de_cheques` con 4 columnas: `CheckNum` (text), `CheckDate`
+  (text `YYYY-MM-DD`), `CheckSum` (text) y `CompanyDB`.
+- Validación `python main_validador.py ameller`: TODO COINCIDE — Historia de Cta. Cte. ROW COUNT
+  367.776 = 367.776, 6 columnas OK, `Fecha Contabilización` SKIP; Ingreso de cheques ROW COUNT
+  81.024 = 81.024, `CheckNum` OK, `CheckSum` OK, `CheckDate` SKIP (date). 8 columnas validadas,
+  0 no validadas.
+- Sin cambios en `scheduler.py` (el job `ameller` 3600s/prio3 ya corre `main.py ameller sap` y ahora
+  procesa ambas queries), ni en `lib/`, ni en monitoreo.
+- QA: config-guardian PASS (JSON válido, claves permitidas, tablas únicas, sin incremental,
+  `use_checkpoint` booleano). Observaciones: multi-empresa asimétrico esperado; `use_checkpoint`
+  inerte para SAP; las tablas se dropean+recrean por query; sin transformer local.
+
+### Logrado
+- `/srv/etl/tableros/ameller/config.json`: segunda entrada en `queries` →
+  `{"query": "Ingreso de cheques", "table_name": "ingreso_de_cheques"}`. Config final:
+  `{"use_checkpoint": true, "queries": [{"query": "Historia de Cta. Cte.", "table_name":
+  "historia_de_cta_cte"}, {"query": "Ingreso de cheques", "table_name": "ingreso_de_cheques"}]}`.
+- Datos cargados y verificados en PostgreSQL: `ameller.historia_de_cta_cte` (367.776 filas) y
+  `ameller.ingreso_de_cheques` (81.024 filas, solo LESA).
+- Documentación actualizada: `docs/diagrama_de_entendimiento.md` §1 (descripción del pipeline 52),
+  §3.12 (2 queries, tabla `ingreso_de_cheques`, skip de RUTA6/MELL/MMSA, filas y validación),
+  §8 (nota del config con las 2 queries) y §9 (`tableros/ameller/config.json` con 2 queries y
+  tabla `ingreso_de_cheques`).
+
+### Próximos pasos
+- Monitorear la próxima corrida automática del job `ameller` (3600s/prio3) y el `cron_ameller.log`
+  para confirmar que ambas queries se procesan en el mismo run.
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo
+  commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/ameller/config.json — 2 queries SAP full: "Historia de Cta. Cte." → `historia_de_cta_cte` e "Ingreso de cheques" → `ingreso_de_cheques` (solo LESA).
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 3.12, 8 y 9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-16].
