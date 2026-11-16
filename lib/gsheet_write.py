@@ -2,6 +2,7 @@ import json
 import time
 import pandas as pd
 import requests
+from urllib.parse import quote
 from lib.gsheet_conn import get_access_token
 from lib.etl_logger import log_info
 
@@ -247,7 +248,7 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
                 data_end = start + len(chunk)
                 chunk_range = f"{sheet_ref}A{data_start}:{range_end_col}{data_end}"
 
-            url = f"{base_url}/values/{chunk_range}"
+            url = f"{base_url}/values/{quote(chunk_range, safe='')}"
             body = {"values": chunk, "majorDimension": "ROWS"}
             resp = requests.put(url, headers=headers, params=params, json=body)
 

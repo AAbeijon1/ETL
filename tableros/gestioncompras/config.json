@@ -2,6 +2,7 @@
   "use_checkpoint": true,
   "queries": [
     {"querygsheet_sap": "Promedio días Circuito Compras", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "tab": "Promedio días Circuito Compras", "save_json": true, "json_combined": true, "json_file_name": "DATOS_METABASE"},
-    {"querygsheet_sap": "Promedio días Circuito Compras - SOLPED", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "json_file_name": "DATOS_METABASE", "tab": "Promedio días Circuito Compras - SOLPED", "save_json": true, "json_combined": true}
+    {"querygsheet_sap": "Promedio días Circuito Compras - SOLPED", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "json_file_name": "DATOS_METABASE", "tab": "Promedio días Circuito Compras - SOLPED", "save_json": true, "json_combined": true},
+    {"querygsheet_sap": "Entrada de mercadería + Pedido+ Solped", "gsheet": "1PrwL_ujWn8wSYO1AG4_UbBvFTOjehk-7", "file_name": "DATOS_METABASE", "tab": "Entrada de mercadería + Pedido+ Solped", "save_json": true, "json_file_name": "Entrada_de_mercaderia_Pedido_Solped", "json_combined": false}
   ]
 }
