@@ -2330,3 +2330,68 @@ PostgreSQL y validación de integridad, sin tocar scheduler ni código (el job e
 - /srv/etl/tableros/ameller/config.json — 2 queries SAP full: "Historia de Cta. Cte." → `historia_de_cta_cte` e "Ingreso de cheques" → `ingreso_de_cheques` (solo LESA).
 - /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 3.12, 8 y 9 actualizadas.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-16].
+
+---
+
+## [2026-11-17] Tablero `calidad`: baja de la query DIARIA y nuevo job horario `calidad_series`
+
+### Objetivo
+Investigar por qué el tablero `calidad` "no está actualizado", corregir la carga (query redundante con
+`CURRENT_DATE` hardcodeado) y garantizar frescura horaria de las tablas de Series sin tocar la tabla
+grande de transferencias.
+
+### Descubrimientos
+- PG estaba sincronizado con SAP salvo por tres puntos: (a) 76 filas de transferencias por lag horario
+  normal; (b) las 2 tablas de Series con el snapshot de las 05:06 (hasta 24 h de atraso, porque son
+  full-load y solo corrían en `calidad_full` diario); y (c) la tabla
+  `Transferencias_de_motos_x_serie_al_almacen_1_Diaria`, que perdía el día anterior.
+- La query DIARIA era 100% redundante con "(test)": verificado en PG, 0 filas de la DIARIA ausentes en
+  la tabla test.
+- La query DIARIA en SAP OUQR tiene `DocDate = CURRENT_DATE` HARDCODEADO (sin `[%0]`/`[%1]`): con el
+  bloque incremental `{lookback_days: 2, date_column: "Fecha_Transferencia"}` el DELETE borraba 2 días
+  y la query solo reinsertaba hoy → se perdía el día anterior; el full diario (~05:05) la dejaba vacía.
+  Lección: una query sin parámetros `[%0]/[%1]` no puede ser incremental.
+- Las 2 tablas de Series (retenidas y en proceso / todos los almacenes) no tienen incremental ni
+  `[%0]/[%1]`; recargarlas cuesta ~9 s, por lo que un job horario con filtro de query "Series" es
+  barato y no toca las 597k filas de transferencias.
+
+### Logrado
+- `/srv/etl/tableros/calidad/config.json`: eliminada la entrada DIARIA. Config final con **4 entradas
+  (3 SAP + `sincro_date`) y 1 sola incremental**:
+  - "Transferencias de motos x serie al almacén 1 (test)" → `Transferencias_de_motos_x_serie_al_almacen_1`
+    con `incremental {lookback_days: 2, date_column: "Fecha_Transferencia"}` (única incremental)
+  - "Series retenidas y en proceso planta (test calidad)" → `Series_retenidas_y_en_proceso_planta` (full)
+  - "Series todos los almacenes - calidad" → `Series_todos_los_almacenes_calidad` (full)
+  - "sincro_date" → `sincro_date`
+- La tabla huérfana `Transferencias_de_motos_x_serie_al_almacen_1_Diaria` fue eliminada por
+  `sync_database_tables` al correr `main.py calidad sap incremental` (log "[LIMPIEZA] Eliminando tabla
+  obsoleta"). DB `calidad` con 4 tablas y 0 vistas.
+- `/srv/etl/scheduler.py`: nuevo job `calidad_series` (SCHEDULE 52→53), insertado tras `calidad_full`:
+  `interval 3600`, `priority 3`, `cmd main.py calidad sap Series`, `log cron_calidad.log`. Comparte lock
+  `etl_calidad.lock` con `calidad_inc`/`calidad_full`; el watcher existente de calidad ya monitorea ese
+  log (NO se creó watcher nuevo).
+- Verificación `main_validador.py calidad` (09:13): **TODO COINCIDE** — Transferencias test SAP 597.076
+  vs PG 597.068 (sumas OK, <0.01%), Series retenidas 2.514 = 2.514, Series todos almacenes
+  8.954 = 8.954. 6 columnas validadas, 0 no validadas.
+- QA: config-guardian PASS 6/6; scheduler-auditor OK sin FAIL; code-guardian PASS.
+- Diagrama actualizado: §1 (nota SCHEDULE 53), §2.1 (job 51 `calidad_series`, renumeración 52/53 y nota
+  de las 53 entradas), §3.1 (bloque del tablero calidad con el config final y motivo de la baja), §5
+  (log y lock compartidos por los 3 jobs de calidad), §7 (bloque DIARIA → baja 2026-11-17), §8 (nota del
+  config de 4 entradas + SCHEDULE 53), §9 (`calidad/config.json`, `scheduler.py`, `etl_cli.py` y lock) y
+  §10 (watcher de calidad cubre los 3 jobs). `docs/AGENTS.md` §8.1: 53 entradas + fila `calidad_series`.
+
+### Próximos pasos
+- Monitorear la primera corrida automática de `calidad_series` en `cron_scheduler.log`/`cron_calidad.log`.
+- Observación menor: `sincro_date` se reescribe en cada corrida (también la horaria de series), y
+  `calidad_full` + `calidad_series` coinciden 1 vez/día (doble recarga de Series, ~9 s).
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo
+  commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/calidad/config.json — 4 entradas (3 SAP + `sincro_date`), 1 incremental; sin la DIARIA.
+- /srv/etl/scheduler.py — nuevo job `calidad_series` (3600s/prio3, `main.py calidad sap Series` → `cron_calidad.log`); SCHEDULE 52→53.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.1, 5, 7, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1: SCHEDULE 53 y fila `calidad_series`.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-17].
+
+---

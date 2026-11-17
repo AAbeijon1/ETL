@@ -210,6 +210,13 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_calidad.log"),
     },
     {
+        "name": "calidad_series",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "calidad", "sap", "Series"],
+        "log": os.path.join(BASE_DIR, "cron_calidad.log"),
+    },
+    {
         "name": "vendedores_inc",
         "interval": 3600,
         "priority": 3,
