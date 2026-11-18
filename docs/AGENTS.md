@@ -177,7 +177,7 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 ### 8.1 Schedule de Pipelines
 
 > Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **53 entradas**.
-> Historial: 2026-11-17 `calidad_series` (SAP full "Series" 3600s/prio3 → `cron_calidad.log`) 52→53; 2026-11-11 se documentó `asignaciones_repuestos` (runner export-only JSON 3600s/prio3 → `cron_asignaciones_repuestos.log`); la lista/nota decía 50 pero el código real ya tenía 51 entradas (faltaba `asignaciones_repuestos`) y `contables_aging` llevó el total a 52. 2026-11-05: `contables_aging` (SAP full "Aging" 3600s/prio3 → `cron_contables_aging.log`) 51→52 y `ameller` 49→50; 2026-11-04: `control_stock` 48→49; 2026-11-02: `contables_balance` 47→48; 2026-10-31: baja de `finanzas_sheets` 48→47. Ante duda, el código manda.
+> Historial: 2026-11-18 `calidad_series` 3600s/prio3 → **1800s (30 min)/prio2 + `timeout: 900`** (jobs prio3 46→45) para bajar la divergencia del dashboard Metabase 532 (lee la DB `calidad`) con el tablero hermano `series_retenidas_y_en_proceso` (DB 246, misma query); 2026-11-17 `calidad_series` (SAP full "Series" 3600s/prio3 → `cron_calidad.log`) 52→53; 2026-11-11 se documentó `asignaciones_repuestos` (runner export-only JSON 3600s/prio3 → `cron_asignaciones_repuestos.log`); la lista/nota decía 50 pero el código real ya tenía 51 entradas (faltaba `asignaciones_repuestos`) y `contables_aging` llevó el total a 52. 2026-11-05: `contables_aging` (SAP full "Aging" 3600s/prio3 → `cron_contables_aging.log`) 51→52 y `ameller` 49→50; 2026-11-04: `control_stock` 48→49; 2026-11-02: `contables_balance` 47→48; 2026-10-31: baja de `finanzas_sheets` 48→47. Ante duda, el código manda.
 
 | Pipeline | Intervalo | Prioridad | Ventana | Log |
 |----------|-----------|-----------|---------|-----|
@@ -190,7 +190,7 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 | asignaciones_repuestos | 3600s (1 hora) | 3 | 24/7 | `cron_asignaciones_repuestos.log` (runner export-only JSON, LESA/RUTA6/MMSA) |
 | calidad_inc | 3600s (1 hora) | 3 | 24/7 | `cron_calidad.log` |
 | calidad_full | 86400s (24 horas) | 3 | 24/7 | `cron_calidad.log` (compartido con calidad_inc) |
-| calidad_series | 3600s (1 hora) | 3 | 24/7 | `cron_calidad.log` (compartido con calidad_inc/calidad_full; full de las 2 tablas de Series) |
+| calidad_series | 1800s (30 min) | 2 | 24/7 | `cron_calidad.log` (compartido con calidad_inc/calidad_full; full atómico de las 2 tablas de Series, timeout 900) |
 | sheets | 1800s (30 min) | 2 | 24/7 | `cron_sheets.log` |
 | crediticios | 3600s (1 hora) | 3 | 24/7 | `cron_crediticios.log` |
 | transporteplanta | 3600s (1 hora) | 3 | 24/7 | `cron_transporteplanta.log` |

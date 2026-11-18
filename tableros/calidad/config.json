@@ -11,11 +11,13 @@
     },
     {
       "query": "Series retenidas y en proceso planta (test calidad)",
-      "table_name": "Series_retenidas_y_en_proceso_planta"
+      "table_name": "Series_retenidas_y_en_proceso_planta",
+      "atomic_refresh": true
     },
     {
       "query": "Series todos los almacenes - calidad",
-      "table_name": "Series_todos_los_almacenes_calidad"
+      "table_name": "Series_todos_los_almacenes_calidad",
+      "atomic_refresh": true
     },
     {
       "query": "sincro_date",

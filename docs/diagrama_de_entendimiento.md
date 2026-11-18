@@ -78,12 +78,17 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 > (verificado en `lib/etl_cli.py`). El flag `use_checkpoint` aparece en los config.json de
 > algunos tableros pero **NO está implementado** (no hay lógica que lo lea).
 >
-> **NOTA (2026-09-30, actualizado 2026-11-17):** El ENTRY POINT 1 (cron → scheduler.py) ganó pipelines:
+> **NOTA (2026-09-30, actualizado 2026-11-18):** El ENTRY POINT 1 (cron → scheduler.py) ganó pipelines:
 > SCHEDULE = 53 entradas (2026-11-17: + `calidad_series` — `main.py calidad sap "Series"` FULL de las
-> 2 tablas de Series de calidad, 3600s/prio3 → `cron_calidad.log` COMPARTIDO con `calidad_inc`/`calidad_full`
+> 2 tablas de Series de calidad → `cron_calidad.log` COMPARTIDO con `calidad_inc`/`calidad_full`
 > (lock `etl_calidad.lock`, sin watcher nuevo); insertado tras `calidad_full`; 52→53. Motivo: las tablas
 > de Series eran full-load y solo se refrescaban 1 vez/día (~05:05) → hasta 24 h de atraso; el filtro
-> "Series" no toca la tabla de transferencias. 2026-11-05: + `contables_aging` — SAP full "Aging" (2 queries "Aging de clientes LG"/"Aging de proveedores LG", 4 empresas) → `cron_contables_aging.log`; 51→52. ⚠ El conteo real previo era 51: la nota histórica decía 50 porque omitía `asignaciones_repuestos`. 2026-11-05: + `ameller` — SAP full "Historia de Cta. Cte." (4 empresas) → `cron_ameller.log`; 49→50; ver Sección 2.1. 2026-11-04: + `control_stock` — SAP full "Stock x almacén motos" (2026-11-05; antes "Almacenes de Tránsito: control de stock") → `cron_control_stock.log`; 48→49. 2026-11-02: + `contables_balance` — SAP full "Balance Provisional" →
+> "Series" no toca la tabla de transferencias. **2026-11-18: `calidad_series` pasó de 3600s/prio3 a
+> 1800s (30 min)/prio2 + `"timeout": 900`** (jobs prio3 46→45): el dashboard Metabase 532 "Series
+> retenidas y en proceso planta" lee la DB `calidad` y divergía hasta ~68 min del tablero hermano
+> `series_retenidas_y_en_proceso` (DB 246), que corre la MISMA query en otro job; con 30 min la
+> divergencia baja (cadencia efectiva ~35-45 min por saturación del scheduler). Verificado en producción:
+> 09:18:01 el scheduler ejecutó `calidad_series (cada 1800s)` OK. 2026-11-05: + `contables_aging` — SAP full "Aging" (2 queries "Aging de clientes LG"/"Aging de proveedores LG", 4 empresas) → `cron_contables_aging.log`; 51→52. ⚠ El conteo real previo era 51: la nota histórica decía 50 porque omitía `asignaciones_repuestos`. 2026-11-05: + `ameller` — SAP full "Historia de Cta. Cte." (4 empresas) → `cron_ameller.log`; 49→50; ver Sección 2.1. 2026-11-04: + `control_stock` — SAP full "Stock x almacén motos" (2026-11-05; antes "Almacenes de Tránsito: control de stock") → `cron_control_stock.log`; 48→49. 2026-11-02: + `contables_balance` — SAP full "Balance Provisional" →
 > `cron_contables_balance.log`; 47→48; ver Sección 2.1. 2026-10-31: **eliminado `finanzas_sheets`** al dar de baja el tablero `finanzas`
 > — 48→47; ver Sección 2.1. + `calidad_full` 2026-10-30 — `main.py calidad sap` FULL, 86400s/prio3,
 > log `cron_calidad.log` COMPARTIDO con `calidad_inc` para que el watcher existente lo monitoree; + `maestros` 2026-09-30 — SAP full 13 queries → `cron_maestros.log`,
@@ -215,7 +220,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     ├── 48. contables_balance   (3600s, prio=3, ventana=24/7)  ▲ 2026-11-02: NUEVO main.py contables sap "Balance Provisional" (full, filtro query) → cron_contables_balance.log; 4 empresas (LESA/RUTA6/MELL/MMSA), params [%0]/[%1], salida agregada por cuenta SIN columna de fecha → full load (DROP + recarga); 2.673 filas │
 │    │     ├── 49. contables_aging     (3600s, prio=3, ventana=24/7)  ▲ 2026-11-05: NUEVO main.py contables sap "Aging" (full, filtro query) → cron_contables_aging.log; corre 2 queries: "Aging de clientes LG" → aging_clientes (4 empresas, 11.231 filas: LESA 6.900 / RUTA6 997 / MELL 611 / MMSA 2.723) y "Aging de proveedores LG" → aging_proveedores (4 empresas, 6.469 filas: LESA 4.612 / RUTA6 736 / MELL 173 / MMSA 948); sin params [%0]/[%1], Días/Rango de Mora contra CURRENT_DATE → snapshot a hoy → full load DROP + recarga; insertado tras contables_balance │
 │    │     ├── 50. calidad_full         (86400s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py calidad sap (FULL) → cron_calidad.log COMPARTIDO con calidad_inc (el watcher existente monitorea ambos); complementa el incremental horario (calidad_inc recorre solo queries con incremental) │
-│    │     ├── 51. calidad_series       (3600s, prio=3, ventana=24/7)  ▲ 2026-11-17: NUEVO main.py calidad sap "Series" → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full; refresca cada hora SOLO las 2 tablas full de Series (Series_retenidas_y_en_proceso_planta + Series_todos_los_almacenes_calidad, ~9 s); NO toca la tabla de transferencias (597k filas); antes esperaban hasta 24 h (calidad_full diario ~05:05) │
+│    │     ├── 51. calidad_series       (1800s, prio=2, ventana=24/7, timeout=900)  ▲ 2026-11-17: NUEVO main.py calidad sap "Series" → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full; refresca SOLO las 2 tablas full de Series (Series_retenidas_y_en_proceso_planta + Series_todos_los_almacenes_calidad, ~9 s) con refresh ATÓMICO (staging + swap); NO toca la tabla de transferencias (597k filas). 2026-11-18: 3600s/prio3 → 1800s/prio2/timeout900 porque el dashboard 532 (DB calidad) divergía hasta ~68 min del tablero hermano series_retenidas_y_en_proceso (DB 246, misma query); jobs prio3 46→45 │
 │    │     ├── 52. control_stock       (3600s, prio=3, ventana=24/7)  ▲ 2026-11-04: NUEVO main.py control_stock sap (SAP-only full load) → cron_control_stock.log; 2026-11-05: query cambiada a "Stock x almacén motos" (antes "Almacenes de Tránsito: control de stock"), existe SOLO en LESA (1.386) y RUTA6 (428); MELL/MMSA NO la tienen → skip silencioso; sin parámetros [%0]/[%1], sin schema hardcodeado; tabla control_stock; 1.814 filas, 15 columnas; sin incremental, sin transformer local.│
 │    │     └── 53. ameller             (3600s, prio=3, ventana=24/7)  ▲ 2026-11-05: NUEVO main.py ameller sap (SAP-only full load) → cron_ameller.log; query "Historia de Cta. Cte." en 4 empresas (LESA/RUTA6/MELL/MMSA), sin parámetros [%0]/[%1], sin schema hardcodeado; tabla historia_de_cta_cte (367.776 filas, 15 columnas incl. CompanyDB); 2026-11-16: + query "Ingreso de cheques" (solo LESA, RUTA6/MELL/MMSA skip silencioso; 81.024 filas, 4 columnas) → tabla ingreso_de_cheques; sin incremental, sin transformer local; insertado tras control_stock.│
 │    │                                                                                             │
@@ -316,10 +321,13 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
 │  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
 │  El próximo tick (60s después) tomará el siguiente pipeline due.
-│  ⚠ ACTUALIZADO 2026-11-17: la lista de arriba refleja las 53 entradas reales de          │
+│  ⚠ ACTUALIZADO 2026-11-18: la lista de arriba refleja las 53 entradas reales de          │
 │  scheduler.py::SCHEDULE (2026-11-17: NUEVO `calidad_series` — main.py calidad sap "Series" │
-│  FULL de las 2 tablas de Series, 3600s/prio3 → cron_calidad.log COMPARTIDO con            │
-│  calidad_inc/calidad_full (lock etl_calidad.lock); insertado tras calidad_full; 52→53).    │
+│  FULL de las 2 tablas de Series, → cron_calidad.log COMPARTIDO con            │
+│  calidad_inc/calidad_full (lock etl_calidad.lock); insertado tras calidad_full; 52→53.    │
+│  ⚠ 2026-11-18: `calidad_series` pasó de 3600s/prio3 a 1800s (30 min)/prio2 + timeout 900  │
+│  (jobs prio3 46→45) para reducir la divergencia del dashboard 532; cadencia efectiva       │
+│  ~35-45 min por saturación del scheduler).                                                │
 │  (2026-11-05: NUEVO `contables_aging` — main.py contables sap       │
 │  "Aging" FULL, 3600s/prio3 → cron_contables_aging.log; 2 queries "Aging de clientes LG"    │
 │  → aging_clientes (4 empresas, 11.231 filas) y "Aging de proveedores LG" →                 │
@@ -665,8 +673,13 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │   │           │     │           │  ⚠ RIESGO: tabla vacía visible antes de cargar datos│     │
 │    │   │           │     │           └─────────────────────────────────────────────────────┘     │
 │    │   │           │     └─▶ ¿MODO FULL?                                                         │
-│    │   │           │           ├─▶ ¿Tabla existe? → DROP TABLE IF EXISTS CASCADE                │
-│    │   │           │           └─▶ CREATE TABLE vacía (fuera de transacción)                     │
+│    │   │           │           ├─▶ ¿atomic_refresh? (2026-11-18; por-query o config, def. false)│
+│    │   │           │           │     ├── load_table = "<table_name[:58]>__stg" (clamp 58 chars)  │
+│    │   │           │           │     ├── to_sql(staging, if_exists='replace') vacía              │
+│    │   │           │           │     └── la tabla FINAL sigue visible (NO hay DROP previo)       │
+│    │   │           │           └─▶ ¿NO? (full tradicional)                                      │
+│    │   │           │                 ├─▶ ¿Tabla existe? → DROP TABLE IF EXISTS CASCADE          │
+│    │   │           │                 └─▶ CREATE TABLE vacía (fuera de transacción)               │
 │    │   │           │                                                                             │
 │    │   │           ├─▶ INICIAR TRANSACCIÓN (with engine.begin() as connection):                 │
 │    │   │           │     │                                                                       │
@@ -715,11 +728,19 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │   │           │           │     ├─▶ reindex(columns=all_cols) → alinea columnas            │
 │    │   │           │           │     └─▶ to_sql(if_exists='append', method=psql_insert_copy)    │
 │    │   │           │           │           └─▶ psql_insert_copy = COPY FROM STDIN (CSV via IO)  │
+│    │   │           │           │           ⚠ FULL+atomic: el append va a load_table = staging     │
 │    │   │           │           ├─▶ sleep(0.5) entre empresas                                    │
 │    │   │           │           └─▶ empresa_rows[empresa] = total_filas                          │
 │    │   │           │                                                                             │
 │    │   │           └─▶ FIN TRANSACCIÓN (commit automático al salir de with)                     │
 │    │   │                 ¿Excepción? → ROLLBACK automático + raise                               │
+│    │   │                 ⚠ FULL+atomic (2026-11-18): si falla la carga → DROP staging + re-raise │
+│    │   │                 ⚠ FULL+atomic → SWAP ATÓMICO (UNA transacción, sin ventana sin tabla):  │
+│    │   │                   ¿has_data O la tabla final NO existe?                                  │
+│    │   │                     SÍ → DROP TABLE IF EXISTS "<final>" CASCADE; DROP TYPE IF EXISTS    │
+│    │   │                          "<final>" CASCADE; ALTER TABLE "<stg>" RENAME TO "<final>"     │
+│    │   │                     NO (guard 0 filas) → DROP "<stg>" y CONSERVA el último snapshot     │
+│    │   │                          bueno de la tabla final                                        │
 │    │   │                                                                                         │
 │    │   ├─▶ sleep(1.5) entre queries                                                              │
     │    │   └─▶ gc.collect() → limpia memoria                                                         │
@@ -807,10 +828,17 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 ║   • "sincro_date" → sincro_date                                                                ║
 ║  Las 2 tablas de Series son full sin incremental y antes solo se refrescaban 1 vez/día         ║
 ║  (calidad_full, 86400s) → hasta 24 h de atraso (causa del reporte "no está actualizado").      ║
-║  Desde 2026-11-17 el job horario `calidad_series` (main.py calidad sap "Series", 3600s/prio3 → ║
-║  cron_calidad.log) las recarga cada hora (~9 s); el filtro de query "Series" dropea/recarga    ║
-║  SOLO esas 2 tablas y NO toca la tabla de transferencias (597k filas). `sincro_date` se        ║
-║  reescribe en cada corrida (también la horaria de series). Ver Secc. 2.1, 7, 8 y AGENTS §8.1.  ║
+║  Desde 2026-11-17 el job `calidad_series` (main.py calidad sap "Series") las recarga aparte    ║
+║  (~9 s) y NO toca la tabla de transferencias (597k filas); desde 2026-11-18 corre cada        ║
+║  1800s (30 min), prio2, timeout 900 → cron_calidad.log (antes 3600s/prio3). `sincro_date` se  ║
+║  reescribe en cada corrida.                                                                     ║
+║  ▲ (2026-11-18) REFRESH ATÓMICO: las 2 queries de Series llevan "atomic_refresh": true        ║
+║  (ver Secc. 7): el full crea `<table_name[:58]>__stg`, carga ahí con COPY y al final hace en    ║
+║  UNA transacción DROP final CASCADE + DROP TYPE final + ALTER stg RENAME TO final → la tabla   ║
+║  nunca queda ausente/vacía para Metabase (el dashboard 532 la lee en vivo). Guard de 0 filas:  ║
+║  si la corrida no trae datos y la final existe, dropea la staging y conserva el snapshot       ║
+║  anterior; si falla la carga, limpia la staging y re-lanza. Incremental y full sin el flag     ║
+║  quedan iguales. Ver Secc. 2.1, 7, 8 y AGENTS §8.1.                                            ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 
 ### 3.2 Pipeline Google Sheets → process_sheets_tablero() en lib/etl_sheets.py
@@ -2037,7 +2065,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   ├── asignaciones/config.json + transformer.py ← 1 query SAP                                │
 │  │   ├── unificacion/config.json + transformer.py  ← 1 query SAP                                │
 │  │   ├── series_retenidas_y_en_proceso/config.json ← 1 query SAP                                │
-│  │   ├── calidad/config.json                       ← 4 entradas (3 SAP + sincro_date), 1 incremental │
+│  │   ├── calidad/config.json                       ← 4 entradas (3 SAP + sincro_date), 1 incremental, 2 atomic │
 │  │   │                                              (2026-11-17: BAJA la DIARIA — era redundante   │
 │  │   │                                              con "(test)" y su query OUQR tiene             │
 │  │   │                                              DocDate=CURRENT_DATE hardcodeado, sin           │
@@ -2056,8 +2084,11 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   │                                              filas: LESA 7.086 filtra U_RUBRO='017'; RUTA6   │
 │  │   │                                              2.923 SIN filtro rubro → asimetría SAP;         │
 │  │   │                                              MELL/MMSA sin query → [SKIP]). Las 2 tablas de  │
-│  │   │                                              Series se refrescan cada 1 h con el job         │
-│  │   │                                              calidad_series (antes solo 1 vez/día).          │
+│  │   │                                              Series llevan "atomic_refresh": true (2026-11-   │
+│  │   │                                              18: staging __stg + swap atómico, ver Secc. 7)   │
+│  │   │                                              y se refrescan cada 30 min con el job           │
+│  │   │                                              calidad_series (1800s/prio2/timeout900 desde     │
+│  │   │                                              2026-11-18; antes 1 h; antes 1 vez/día).        │
 │  │   ├── compras/config.json + transformer.py      ← 1 query SAP                                │
 │  │   ├── comex/config.json + transformer.py        ← 4 SAP queries (NUEVO 2026-09-01,          │
 │  │   │                                              ampliado 2026-09-30 + "Despachos de         │
@@ -2175,7 +2206,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ├── cron_asignaciones_repuestos.log               ← Log de asignaciones_repuestos (runner export-only JSON "Qy Asignaciones (OV + Ofertas) -  REPUESTOS", LESA/RUTA6/MMSA; 2026-11-11) │
 │  ├── cron_pendientes_entrega_motos_jt.log          ← Log de pendientes_entrega_motos_jt (runner export-only JSON, 2026-09-28) │
 │  ├── cron_ventas.log, cron_transportes.log, cron_transportes_sqlserver.log, cron_transportes_sqlite.log, cron_vendedores.log, cron_unificacion.log, │
-│  ├── cron_calidad.log                              ← Log COMPARTIDO por calidad_inc (incremental 1h), calidad_full (full diario, 2026-10-30) y calidad_series (full horario de las 2 tablas de Series, 2026-11-17); el watcher de calidad monitorea este único archivo. NO existe cron_calidad_full.log │
+│  ├── cron_calidad.log                              ← Log COMPARTIDO por calidad_inc (incremental 1h), calidad_full (full diario, 2026-10-30) y calidad_series (full de las 2 tablas de Series cada 30 min desde 2026-11-18, antes 1h, 2026-11-17); el watcher de calidad monitorea este único archivo. NO existe cron_calidad_full.log │
 │  ├── cron_series.log, cron_repuestos.log, cron_compras.log, cron_bicicletas.log, cron_lys.log,          │
 │  ├── cron_tiers.log, cron_vinnes.log, cron_siomaavs.log, cron_javi.log (4 marcas)   │
 │  ├── cron_comex.log                               ← Log de comex_inc (SAP incremental, 2026-09-01)     │
@@ -2428,6 +2459,29 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
+│  │  MODO FULL + atomic_refresh (2026-11-18; flag booleano por-query o a nivel config,       │    │
+│  │  default false)                                                                            │    │
+│  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐  │    │
+│  │  │  ⚠ NO aplica al incremental (se ignora) ni al full sin el flag (sigue DROP+CREATE)   │  │    │
+│  │  │  1. staging = "<table_name[:58]>__stg"  (clamp: límite 63 chars de Postgres)         │  │    │
+│  │  │  2. CREATE staging vacía con to_sql(replace) → la tabla FINAL sigue visible          │  │    │
+│  │  │  3. BEGIN TRANSACTION                                                                │  │    │
+│  │  │  4.   Por cada empresa: fetch SAP en chunks y COPY append a la STAGING               │  │    │
+│  │  │  5. COMMIT                                                                           │  │    │
+│  │  │  6. SWAP ATÓMICO en UNA transacción:                                                 │  │    │
+│  │  │       DROP TABLE IF EXISTS "<final>" CASCADE                                         │  │    │
+│  │  │       DROP TYPE IF EXISTS "<final>" CASCADE                                          │  │    │
+│  │  │       ALTER TABLE "<stg>" RENAME TO "<final>"                                        │  │    │
+│  │  │                                                                                       │  │    │
+│  │  │  Resultado: tabla completa nueva sin ventana de tabla ausente/vacía (Metabase lee     │  │    │
+│  │  │  el snapshot viejo hasta el rename). Guard de 0 filas: si no hubo datos Y la final    │  │    │
+│  │  │  ya existe → DROP de la staging y se CONSERVA el último snapshot bueno. Si falla la   │  │    │
+│  │  │  carga → DROP de la staging y re-raise (la final queda intacta).                      │  │    │
+│  │  │  Detalle: lib/etl_sap.py::process_sap_tablero; ver Secc. 3.1 y 8.                     │  │    │
+│  │  └─────────────────────────────────────────────────────────────────────────────────────┘  │    │
+│  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
+│                                                                                                   │
+│  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
 │  │  MODO INCREMENTAL (python main.py <tablero> sap incremental)                               │    │
 │  │  ┌─────────────────────────────────────────────────────────────────────────────────────┐  │    │
 │  │  │  1. ¿Tabla existe? → SÍ: la preserva (append)                                        │  │    │
@@ -2539,7 +2593,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 
 > **NUEVO 2026-11-04 / ACTUALIZADO 2026-11-05 — `tableros/control_stock/config.json`:** SAP-only full load. `queries`: `[{"query": "Stock x almacén motos", "table_name": "control_stock"}]` (JSON en latin-1; 2026-11-05 reemplaza a "Almacenes de Tránsito: control de stock"). Sin `incremental` (siempre full), sin `transformer.py` local. El pipeline corre con `python main.py control_stock sap`; la tabla se recrea con DROP + recarga en cada corrida. PostgreSQL DB `control_stock` creada con owner `tableros`. La query nueva solo existe en LESA/RUTA6: `etl_sap.py` saltea MELL/MMSA sin aviso porque `get_all_columns` devuelve vacío (riesgo: un cambio de disponibilidad de la query se detecta solo por el conteo/validador, no por un WARN).
 
-> **BAJA + NUEVO JOB 2026-11-17 — `tableros/calidad/config.json`:** el config quedó con **4 entradas** (3 SAP + `sincro_date`) y **una sola incremental**. Se eliminó la query "Transferencias de motos x serie al almacén 1 (DIARIA)" (tabla `Transferencias_de_motos_x_serie_al_almacen_1_Diaria`): era 100% redundante con "(test)" (verificado en PG: 0 filas de la DIARIA ausentes en la tabla test) y su query OUQR tiene `DocDate = CURRENT_DATE` hardcodeado (sin `[%0]`/`[%1]`), así que el incremental con `lookback_days: 2` borraba 2 días y solo reinsertaba hoy → perdía el día anterior (y el full diario la dejaba casi vacía). Entradas finales: `[{"query": "Transferencias de motos x serie al almacén 1 (test)", "table_name": "Transferencias_de_motos_x_serie_al_almacen_1", "incremental": {"lookback_days": 2, "date_column": "Fecha_Transferencia"}}, {"query": "Series retenidas y en proceso planta (test calidad)", "table_name": "Series_retenidas_y_en_proceso_planta"}, {"query": "Series todos los almacenes - calidad", "table_name": "Series_todos_los_almacenes_calidad"}, {"query": "sincro_date", "table_name": "sincro_date"}]`. La tabla huérfana la eliminó `sync_database_tables` al correr `main.py calidad sap incremental` (log "[LIMPIEZA] Eliminando tabla obsoleta"); la DB `calidad` quedó con 4 tablas y 0 vistas. Job nuevo `calidad_series` (3600s/prio3, `main.py calidad sap "Series"` → `cron_calidad.log`, lock `etl_calidad.lock`, sin watcher nuevo): refresca cada hora SOLO las 2 tablas full de Series para que no esperen 24 h. Validador 2026-11-17: TODO COINCIDE (transferencias SAP 597.076 vs PG 597.068, <0.01%; Series retenidas 2.514 = 2.514; Series todos almacenes 8.954 = 8.954).
+> **BAJA + NUEVO JOB 2026-11-17 — `tableros/calidad/config.json`:** el config quedó con **4 entradas** (3 SAP + `sincro_date`) y **una sola incremental**. Se eliminó la query "Transferencias de motos x serie al almacén 1 (DIARIA)" (tabla `Transferencias_de_motos_x_serie_al_almacen_1_Diaria`): era 100% redundante con "(test)" (verificado en PG: 0 filas de la DIARIA ausentes en la tabla test) y su query OUQR tiene `DocDate = CURRENT_DATE` hardcodeado (sin `[%0]`/`[%1]`), así que el incremental con `lookback_days: 2` borraba 2 días y solo reinsertaba hoy → perdía el día anterior (y el full diario la dejaba casi vacía). Entradas finales: `[{"query": "Transferencias de motos x serie al almacén 1 (test)", "table_name": "Transferencias_de_motos_x_serie_al_almacen_1", "incremental": {"lookback_days": 2, "date_column": "Fecha_Transferencia"}}, {"query": "Series retenidas y en proceso planta (test calidad)", "table_name": "Series_retenidas_y_en_proceso_planta"}, {"query": "Series todos los almacenes - calidad", "table_name": "Series_todos_los_almacenes_calidad"}, {"query": "sincro_date", "table_name": "sincro_date"}]`. La tabla huérfana la eliminó `sync_database_tables` al correr `main.py calidad sap incremental` (log "[LIMPIEZA] Eliminando tabla obsoleta"); la DB `calidad` quedó con 4 tablas y 0 vistas. Job nuevo `calidad_series` (`main.py calidad sap "Series"` → `cron_calidad.log`, lock `etl_calidad.lock`, sin watcher nuevo): refresca SOLO las 2 tablas full de Series para que no esperen 24 h; desde 2026-11-18 corre cada 1800s (30 min), prio 2, **timeout 900** (antes 3600s/prio3) para bajar la divergencia del dashboard 532 (cadencia efectiva ~35-45 min por saturación del scheduler). Validador 2026-11-17: TODO COINCIDE (transferencias SAP 597.076 vs PG 597.068, <0.01%; Series retenidas 2.514 = 2.514; Series todos almacenes 8.954 = 8.954).
+
+> **ACTUALIZADO 2026-11-18 — `tableros/calidad/config.json` + refresh atómico:** las 2 queries de Series llevan ahora `"atomic_refresh": true` (las 4 entradas siguen siendo 3 SAP + `sincro_date`; 1 sola incremental —Transferencias— y 2 con refresh atómico): `{"query": "Series retenidas y en proceso planta (test calidad)", "table_name": "Series_retenidas_y_en_proceso_planta", "atomic_refresh": true}` y `{"query": "Series todos los almacenes - calidad", "table_name": "Series_todos_los_almacenes_calidad", "atomic_refresh": true}`. El flag lo implementa `lib/etl_sap.py::process_sap_tablero` (por-query o `config.atomic_refresh`, default false) SOLO en modo FULL: crea `<table_name[:58]>__stg` con `to_sql(replace)`, carga los chunks con `psql_insert_copy`, y al final hace en UNA transacción `DROP TABLE IF EXISTS final CASCADE; DROP TYPE IF EXISTS final CASCADE; ALTER TABLE stg RENAME TO final`. Guard de 0 filas: si no hubo datos y la final existe, dropea la staging y conserva el último snapshot bueno; si falla la carga, limpia la staging y re-lanza. Incremental y full sin el flag no cambian. Verificación 2026-11-18: `main.py calidad sap "Series"` (manual 09:13 y automático 09:18) logueó `[ATOMIC] Cargando en staging...` → `[ATOMIC] Swap completado...`; DB `calidad` con 4 tablas, 0 `__stg` y 0 tipos huérfanos; `main_validador.py calidad "Series"`: **TODO COINCIDE** (Series retenidas 2.532 = 2.532; Series todos 9.065 = 9.065; 4 columnas validadas, 0 no validadas).
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -2565,8 +2621,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │                   ⚠ 2026-10-30: refresh_existing_mvs() consulta pg_matviews y refresca SOLO  │
 │  │                   las MVs existentes; omite mv_stock_base con WARN (no existe en tiers y no  │
 │  │                   hay cards de Metabase que la usen) → el job semanal ya NO falla por la MV.│
-│  ├─▶ SCHEDULE real = 53 pipelines (actualizado 2026-11-17): 2026-11-17 + calidad_series            │
-│  │                   (main.py calidad sap "Series" FULL de las 2 tablas de Series, 3600s/prio3   │
+│  ├─▶ SCHEDULE real = 53 pipelines (actualizado 2026-11-18): 2026-11-17 + calidad_series            │
+│  │                   (main.py calidad sap "Series" FULL de las 2 tablas de Series, 1800s/prio2   │
+│  │                   + timeout 900 desde 2026-11-18; antes 3600s/prio3; jobs prio3 46→45)       │
 │  │                   → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full; insertado tras  │
 │  │                   calidad_full; 52→53). La lista/nota histórica decía 50                        │
 │  │                   porque omitía asignaciones_repuestos (3600s/prio3, runner export-only JSON   │
@@ -2638,6 +2695,13 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │                   ¿incremental SIN query_filter Y incremental.run_separate? → SKIP            │
 │  │                   "programada por separado (run_separate)" (2026-10-08: Gastos Fijos de       │
 │  │                   contables; con query_filter seteado NO se salta)                           │
+│  ├─▶ atomic_refresh (2026-11-18): ¿q.get("atomic_refresh") O config.get("atomic_refresh")?    │
+│  │                   SÍ + FULL → load_table = "<table_name[:58]>__stg"; to_sql(replace) vacía;  │
+│  │                   los chunks van a la staging con COPY; al final swap atómico en UNA         │
+│  │                   transacción (DROP final CASCADE + DROP TYPE final CASCADE + ALTER stg      │
+│  │                   RENAME TO final) → sin ventana de tabla ausente; guard 0 filas (si no     │
+│  │                   hubo datos y la final existe → DROP stg y conserva el snapshot);          │
+│  │                   excepción → DROP stg + re-raise. Incremental y FULL sin flag: sin cambios.│
 │  │                   ¿dedup_col? → ¿Chunk con datos? → ¿Error?                                  │
     │  │                   ¿Columnas duplicadas en chunk? → dedup antes de reindex (fix 2026-08-10:   │
     │  │                   'DiscPrcnt' duplicada en RUTA6 abortaba el reindex; etl_sap.py:285, mismo │
@@ -3134,7 +3198,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                              (2026-10-27) FALSO POSITIVO carros: validate_depc() usa DEFAULT_      │
 │                              BASE_URL (solo LESA) mientras PG tiene LESA+MAGNY → DIF reportado no  │
 │                              es real; pendiente iterar dq["companies"] (ver Sección 8).            │
-│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 53 pipelines (2026-11-17: + calidad_series main.py calidad sap "Series" FULL 3600s/prio3 → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full — refresca cada 1h solo las 2 tablas de Series, no toca transferencias; insertado tras calidad_full; 2026-11-05: + contables_aging main.py contables sap "Aging" FULL 3600s/prio3 → cron_contables_aging.log — 2 queries "Aging de clientes LG"/"Aging de proveedores LG" en 4 empresas (11.231 / 6.469 filas), snapshot a hoy, sin params → full DROP + recarga, insertado tras contables_balance; ⚠ conteo previo real 51 (doc decía 50: faltaba asignaciones_repuestos); + ameller main.py ameller sap FULL 3600s/prio3 → cron_ameller.log — SAP-only, query "Historia de Cta. Cte." en 4 empresas, sin params [%0]/[%1], 366.196 filas / 15 columnas; insertado tras control_stock; 2026-11-04: + control_stock main.py control_stock sap FULL 3600s/prio3 → cron_control_stock.log — SAP-only, query "Stock x almacén motos" (2026-11-05, ex "Almacenes de Tránsito: control de stock"), SOLO LESA/RUTA6 (MELL/MMSA sin la query → skip silencioso), sin params [%0]/[%1], 1.814 filas / 15 columnas; 2026-11-02: + contables_balance main.py contables sap "Balance Provisional" FULL 3600s/prio3 → cron_contables_balance.log — 4 empresas, params [%0]/[%1], salida agregada por cuenta SIN columna de fecha → full DROP + recarga, 2.673 filas; 2026-10-31: - finanzas_sheets por baja del tablero finanzas — 48→47, estado 47, DB finanzas huérfana sin borrar; 2026-10-30: + calidad_full main.py calidad sap FULL 86400s/prio3 → cron_calidad.log COMPARTIDO con calidad_inc — un solo watcher; + imrp main.py imrp sqlserver FULL REPLACE 3600s/prio3 → cron_imrp.log — fuente SQL Server IMRP, tabla takt_time, sin incremental, insertado tras transportes_sqlite; + contables_precios main.py contables sap "Lista de precios" FULL 3600s/prio3 → cron_contables_precios.log — 2 queries de listas de precios sin incremental; + contables_tiposcambio main.py contables sap "Tipos de cambio" FULL 3600s/prio3 → cron_contables_tiposcambio.log — query pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY), SOLO LESA, sin incremental; 2026-10-27: + ventas_pendientes main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" full 3600s/prio3 → cron_ventas_pendientes.log; + ventas_facturacion main.py ventas sap "INFORME DE FACTURACION" full 3600s/prio3 → cron_ventas_facturacion.log — pedido de Agustín: tablas Metabase 8h→1h y Pedidos_Detalle cada 30 min (⚠ el "carros_inc" documentado NO existe en el código: carros/contables_depc pasaron de 14400s a 1800s — drift corregido 2026-10-30); 2026-10-08: + pendientes_repuestos NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV+REM" (query renombrada 2026-11-04; antes "OV+OFV") 3600s/prio3 → cron_pendientes_repuestos.log; NO confundir con repuestos_inc SAP→PG; + auditoria 86400s→3600s / prio4→3, 18 queries SAP full → cron_auditoria.log; + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos; 2026-10-30: sap_full max_delay=7200 (deadline duro); selección window vencida → max_delay vencido → overdue guard → prioridad; tick budget no corta urgencias; last_run al INICIO para tareas con ventana y al FIN para el resto; orden (priority, window.end, span))          │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 53 pipelines (2026-11-17: + calidad_series main.py calidad sap "Series" FULL 1800s/prio2/timeout900 (desde 2026-11-18; antes 3600s/prio3) → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full — refresca cada 30 min solo las 2 tablas de Series, no toca transferencias; insertado tras calidad_full; 2026-11-05: + contables_aging main.py contables sap "Aging" FULL 3600s/prio3 → cron_contables_aging.log — 2 queries "Aging de clientes LG"/"Aging de proveedores LG" en 4 empresas (11.231 / 6.469 filas), snapshot a hoy, sin params → full DROP + recarga, insertado tras contables_balance; ⚠ conteo previo real 51 (doc decía 50: faltaba asignaciones_repuestos); + ameller main.py ameller sap FULL 3600s/prio3 → cron_ameller.log — SAP-only, query "Historia de Cta. Cte." en 4 empresas, sin params [%0]/[%1], 366.196 filas / 15 columnas; insertado tras control_stock; 2026-11-04: + control_stock main.py control_stock sap FULL 3600s/prio3 → cron_control_stock.log — SAP-only, query "Stock x almacén motos" (2026-11-05, ex "Almacenes de Tránsito: control de stock"), SOLO LESA/RUTA6 (MELL/MMSA sin la query → skip silencioso), sin params [%0]/[%1], 1.814 filas / 15 columnas; 2026-11-02: + contables_balance main.py contables sap "Balance Provisional" FULL 3600s/prio3 → cron_contables_balance.log — 4 empresas, params [%0]/[%1], salida agregada por cuenta SIN columna de fecha → full DROP + recarga, 2.673 filas; 2026-10-31: - finanzas_sheets por baja del tablero finanzas — 48→47, estado 47, DB finanzas huérfana sin borrar; 2026-10-30: + calidad_full main.py calidad sap FULL 86400s/prio3 → cron_calidad.log COMPARTIDO con calidad_inc — un solo watcher; + imrp main.py imrp sqlserver FULL REPLACE 3600s/prio3 → cron_imrp.log — fuente SQL Server IMRP, tabla takt_time, sin incremental, insertado tras transportes_sqlite; + contables_precios main.py contables sap "Lista de precios" FULL 3600s/prio3 → cron_contables_precios.log — 2 queries de listas de precios sin incremental; + contables_tiposcambio main.py contables sap "Tipos de cambio" FULL 3600s/prio3 → cron_contables_tiposcambio.log — query pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY), SOLO LESA, sin incremental; 2026-10-27: + ventas_pendientes main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" full 3600s/prio3 → cron_ventas_pendientes.log; + ventas_facturacion main.py ventas sap "INFORME DE FACTURACION" full 3600s/prio3 → cron_ventas_facturacion.log — pedido de Agustín: tablas Metabase 8h→1h y Pedidos_Detalle cada 30 min (⚠ el "carros_inc" documentado NO existe en el código: carros/contables_depc pasaron de 14400s a 1800s — drift corregido 2026-10-30); 2026-10-08: + pendientes_repuestos NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV+REM" (query renombrada 2026-11-04; antes "OV+OFV") 3600s/prio3 → cron_pendientes_repuestos.log; NO confundir con repuestos_inc SAP→PG; + auditoria 86400s→3600s / prio4→3, 18 queries SAP full → cron_auditoria.log; + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos; 2026-10-30: sap_full max_delay=7200 (deadline duro); selección window vencida → max_delay vencido → overdue guard → prioridad; tick budget no corta urgencias; last_run al INICIO para tareas con ventana y al FIN para el resto; orden (priority, window.end, span))          │
 │                                                                                                   │
 │  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 21 entradas incl. biciscargapedidos, cifs, auditoria, imrp, carros, contables, transportes, calidad y ameller), check_lock PID-vivo, filtro de fuentes incluye sqlite; soporte de filtro de query en modo incremental (args[3], 2026-10-08); (2026-10-30) LOCK_MAP['imrp'] = .locks/etl_imrp.lock; LOCK_MAP['calidad'] = .locks/etl_calidad.lock (compartido por calidad_inc, calidad_full y calidad_series); (2026-11-05) LOCK_MAP['ameller'] = .locks/etl_sap.lock (compartido con sap/sap_full)            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
@@ -3154,7 +3218,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                              [%3]→"999999" (rangos de cuentas; FIX 2026-10-06: [%2] era        │
 │                              "100000" y excluía cuentas punteadas tipo 1.1.01.x → Gastos       │
 │                              Fijos de contables no traía cuentas iniciadas en "1")             │
-│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); en modo incremental SIN query_filter una query con incremental.run_separate se salta con log "programada por separado (run_separate)" (2026-10-08); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); CSV EXPORT a Drive (2026-10-08): csv_drive_folder puede ser GLOBAL (config.json del tablero) o PER-QUERY — resolución q.get('csv_drive_folder', config.get('csv_drive_folder')); si resulta no-None acumula chunks (csv_frames) y tras la carga PG sube CSV concatenado vía upload_csv_to_drive (tablero auditoria: 14 queries "(Tablero A)" → global 15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT; 4 queries "(Tablero INV)" → 1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla)  │
+│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); en modo incremental SIN query_filter una query con incremental.run_separate se salta con log "programada por separado (run_separate)" (2026-10-08); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); CSV EXPORT a Drive (2026-10-08): csv_drive_folder puede ser GLOBAL (config.json del tablero) o PER-QUERY — resolución q.get('csv_drive_folder', config.get('csv_drive_folder')); si resulta no-None acumula chunks (csv_frames) y tras la carga PG sube CSV concatenado vía upload_csv_to_drive (tablero auditoria: 14 queries "(Tablero A)" → global 15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT; 4 queries "(Tablero INV)" → 1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla); ATOMIC REFRESH (2026-11-18): flag "atomic_refresh" por-query o config (default false), SOLO en FULL → staging "<table_name[:58]>__stg" con to_sql(replace), chunks con psql_insert_copy y swap atómico en UNA transacción (DROP final CASCADE + DROP TYPE final + ALTER stg RENAME TO final); guard 0 filas (conserva el snapshot si no hubo datos) y limpieza de staging si falla; incremental y full sin flag sin cambios  │
 │  (2026-09-10 REVERTIDO) single_run/companydb_tag eliminados: etiqueta = empresa del loop      │
 │  (código original, sin break; verificado grep 0 referencias en lib/ y tableros/)              │
 │  lib/sap_a_dataframe.py    ← Script legacy (no usado) para extraer SAP a SQLite                 │
@@ -3560,7 +3624,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                                       PostgreSQL EXTERNO DB activity-user; NO cron_*.log.           │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
-│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 53 (2026-11-17: + calidad_series — "Series" full 3600s/prio3 → cron_calidad.log, refresca las 2 tablas de Series cada hora; 2026-11-05: + contables_aging — "Aging" (clientes/proveedores) full 3600s/prio3 → cron_contables_aging.log; ⚠ conteo previo real 51, la doc decía 50: faltaba asignaciones_repuestos; + ameller — "Historia de Cta. Cte." full 3600s/prio3 → cron_ameller.log; 2026-11-04: + control_stock — "Stock x almacén motos" full 3600s/prio3 → cron_control_stock.log; 2026-11-02: + contables_balance — "Balance Provisional" full 3600s/prio3 → cron_contables_balance.log; 2026-10-31: - finanzas_sheets por baja del tablero finanzas, DB finanzas huérfana; 2026-10-30: + calidad_full; + imrp; + contables_precios; + contables_tiposcambio; 2026-10-27: + ventas_pendientes; + ventas_facturacion (⚠ carros_inc NO existe — drift corregido, carros/contables_depc a 1800s); 2026-10-08: + pendientes_repuestos; + auditoria (+18 queries); + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 53 (2026-11-17: + calidad_series — "Series" full 1800s/prio2/timeout900 desde 2026-11-18 (antes 3600s/prio3) → cron_calidad.log, refresca las 2 tablas de Series cada 30 min (antes cada hora); 2026-11-05: + contables_aging — "Aging" (clientes/proveedores) full 3600s/prio3 → cron_contables_aging.log; ⚠ conteo previo real 51, la doc decía 50: faltaba asignaciones_repuestos; + ameller — "Historia de Cta. Cte." full 3600s/prio3 → cron_ameller.log; 2026-11-04: + control_stock — "Stock x almacén motos" full 3600s/prio3 → cron_control_stock.log; 2026-11-02: + contables_balance — "Balance Provisional" full 3600s/prio3 → cron_contables_balance.log; 2026-10-31: - finanzas_sheets por baja del tablero finanzas, DB finanzas huérfana; 2026-10-30: + calidad_full; + imrp; + contables_precios; + contables_tiposcambio; 2026-10-27: + ventas_pendientes; + ventas_facturacion (⚠ carros_inc NO existe — drift corregido, carros/contables_depc a 1800s); 2026-10-08: + pendientes_repuestos; + auditoria (+18 queries); + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
 │  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
 │                                                                                                   │

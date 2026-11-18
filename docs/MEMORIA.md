@@ -2395,3 +2395,68 @@ grande de transferencias.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-17].
 
 ---
+
+## [2026-11-18] Tablero `calidad`: `calidad_series` cada 30 min + refresh atómico de las Series
+
+### Objetivo
+Investigar por qué el dashboard Metabase 532 "Series retenidas y en proceso planta" "no sincroniza",
+y corregir la frescura/consistencia del tablero `calidad` sin tocar la tabla grande de transferencias.
+
+### Descubrimientos
+- La query y PostgreSQL estaban bien: el diff fila por fila (08:52) dio 2.537 filas comunes con 0
+  diferencias; solo 22 altas y 5 bajas del lapso entre corridas.
+- La causa era de cadencia/duplicación: la MISMA query se corre en dos tableros/DBs (`calidad` y
+  `series_retenidas_y_en_proceso`, DB 246) a horarios distintos, y el dashboard 532 lee la copia de
+  `calidad`, que se actualizaba cada 1-2 h → divergencia de hasta ~68 min con el tablero hermano.
+- `calidad_series` corría cada 3600s con prio 3; con 30 min la divergencia baja. El scheduler está
+  saturado, por lo que la cadencia efectiva será ~35-45 min (no exactamente 30).
+- El full tradicional hacía DROP + CREATE de la tabla final, dejando una ventana en la que Metabase
+  podía ver la tabla ausente/vacía. Se implementó refresh atómico con staging + swap.
+
+### Logrado
+- `scheduler.py`: job `calidad_series` de interval 3600/priority 3 a **interval 1800 (30 min)/priority 2**
+  y se le agregó **`"timeout": 900`**. Los jobs prio 3 bajan de 46 a 45. Verificado en producción:
+  09:18:01 el scheduler ejecutó `calidad_series (cada 1800s)` OK.
+- `lib/etl_sap.py` (`process_sap_tablero`): nuevo soporte de **`atomic_refresh`** (booleano por-query o
+  a nivel config; default false). Cuando es true y el modo es FULL:
+  - crea `<table_name>__stg` con `to_sql(replace)` (nombre clampeado a 58 chars + `__stg`, límite 63
+    de Postgres),
+  - carga los chunks en la staging con `psql_insert_copy`,
+  - al terminar hace en UNA transacción `DROP TABLE IF EXISTS final CASCADE; DROP TYPE IF EXISTS final
+    CASCADE; ALTER TABLE stg RENAME TO final` (swap atómico, sin ventana de tabla ausente),
+  - **guard de 0 filas**: si no hubo datos y la tabla final ya existe, borra la staging y conserva el
+    último snapshot bueno; si falla la carga, limpia la staging y re-lanza.
+  El modo incremental y el full sin `atomic_refresh` quedan iguales.
+- `tableros/calidad/config.json`: se agregó `"atomic_refresh": true` a las 2 queries de Series
+  ("Series retenidas y en proceso planta (test calidad)" → `Series_retenidas_y_en_proceso_planta`
+  y "Series todos los almacenes - calidad" → `Series_todos_los_almacenes_calidad`). Config final:
+  4 entradas (3 SAP + `sincro_date`), 1 incremental (Transferencias) y 2 con `atomic_refresh`.
+- Verificación: `main.py calidad sap "Series"` (manual 09:13 y automático 09:18) logueó
+  `[ATOMIC] Cargando en staging...` → `[ATOMIC] Swap completado...`; DB `calidad` con 4 tablas,
+  0 staging (`__stg`) y 0 tipos huérfanos. `main_validador.py calidad "Series"` (09:13): **TODO
+  COINCIDE** — Series retenidas SAP 2.532 = PG 2.532, Series todos 9.065 = 9.065, 4 columnas
+  validadas, 0 no validadas.
+- QA: `config-guardian` PASS 6/6; `code-guardian` PASS (se corrigieron sus 2 WARN: clamp del staging
+  y guard de 0 filas); `scheduler-auditor` OK (sin locks trabados ni zombies; advierte saturación del
+  scheduler → cadencia efectiva ~35-45 min).
+- Diagrama actualizado: §1 (nota SCHEDULE/`calidad_series` 1800s/prio2/timeout900), §2.1 (job 51 y
+  nota de jobs prio3 46→45), §3.1 (flujo + nota de `atomic_refresh` y swap), §7 (nuevo bloque FULL +
+  `atomic_refresh` y guard de 0 filas), §8 (config de calidad + semántica del flag en `etl_sap.py`),
+  §9 (`scheduler.py`, `lib/etl_sap.py`, `tableros/calidad/config.json`, `cron_calidad.log` y NOTA
+  final). `docs/AGENTS.md` §8.1: fila `calidad_series` a 1800s/prio2 + timeout 900 e historial.
+
+### Próximos pasos
+- Monitorear la cadencia efectiva de `calidad_series` (el scheduler está saturado, ~35-45 min).
+- Subir el límite de 2000 filas de la card 5361 en Metabase (manual, fuera del ETL).
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo
+  commit/push.
+
+### Archivos relevantes
+- /srv/etl/scheduler.py — `calidad_series` 1800s/prio2/timeout900 (antes 3600s/prio3); SCHEDULE sigue en 53.
+- /srv/etl/lib/etl_sap.py — soporte `atomic_refresh` en `process_sap_tablero` (staging `__stg`, swap atómico, guard 0 filas).
+- /srv/etl/tableros/calidad/config.json — `atomic_refresh: true` en las 2 queries de Series; 4 entradas, 1 incremental.
+- /srv/etl/docs/diagrama_de_entendimiento.md — Secciones 1, 2.1, 3.1, 7, 8 y 9 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 (fila `calidad_series` e historial) actualizada.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-18].
+
+---

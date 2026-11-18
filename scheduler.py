@@ -211,8 +211,9 @@ SCHEDULE = [
     },
     {
         "name": "calidad_series",
-        "interval": 3600,
-        "priority": 3,
+        "interval": 1800,
+        "priority": 2,
+        "timeout": 900,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "calidad", "sap", "Series"],
         "log": os.path.join(BASE_DIR, "cron_calidad.log"),
     },

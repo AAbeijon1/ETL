@@ -242,6 +242,12 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                 log_info(f"No se encontraron columnas para {query_name}.")
                 continue
 
+            atomic_refresh = bool(
+                (isinstance(q, dict) and q.get("atomic_refresh")) or config.get("atomic_refresh")
+            )
+            staging_name = f"{table_name[:58]}__stg"
+            load_table = staging_name if (not incremental_mode and atomic_refresh) else table_name
+
             if incremental_mode:
                 log_info("[INCREMENTAL] Usando append a tabla existente")
                 inspector = inspect(engine)
@@ -249,6 +255,11 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     empty_df = pd.DataFrame(columns=list(all_cols))
                     empty_df.to_sql(table_name, engine, if_exists='replace', index=False)
                     log_table_prepared(table_name, len(all_cols))
+            elif atomic_refresh:
+                empty_df = pd.DataFrame(columns=list(all_cols))
+                empty_df.to_sql(load_table, engine, if_exists='replace', index=False)
+                log_info(f"[ATOMIC] Cargando en staging '{load_table}'; '{table_name}' sigue visible hasta el swap")
+                log_info(f"[ATOMIC] Staging '{load_table}' preparada con {len(all_cols)} columnas (tabla final: '{table_name}')")
             else:
                 inspector = inspect(engine)
                 if inspector.has_table(table_name):
@@ -303,7 +314,7 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                                 df_chunk = df_chunk.reindex(columns=list(all_cols))
                                 if config.get('csv_drive_folder'):
                                     csv_frames.append(df_chunk.copy())
-                                df_chunk.to_sql(table_name, con=connection, if_exists='append', index=False,
+                                df_chunk.to_sql(load_table, con=connection, if_exists='append', index=False,
                                                 method=psql_insert_copy, chunksize=5000)
                                 empresa_total += len(df_chunk)
                                 del df_chunk
@@ -314,8 +325,27 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                         if empresa_total > 0:
                             empresa_rows[empresa] = empresa_total
                         time.sleep(0.5)
+
+                if not incremental_mode and atomic_refresh:
+                    inspector = inspect(engine)
+                    if has_data or not inspector.has_table(table_name):
+                        with engine.begin() as conn:
+                            conn.execute(text(f'DROP TABLE IF EXISTS "{table_name}" CASCADE'))
+                            conn.execute(text(f'DROP TYPE IF EXISTS "{table_name}" CASCADE'))
+                            conn.execute(text(f'ALTER TABLE "{load_table}" RENAME TO "{table_name}"'))
+                        log_info(f"[ATOMIC] Swap completado: '{load_table}' -> '{table_name}'")
+                    else:
+                        with engine.begin() as conn:
+                            conn.execute(text(f'DROP TABLE IF EXISTS "{load_table}" CASCADE'))
+                        log_info(f"[ATOMIC] Sin datos: se conserva la tabla vigente '{table_name}'")
             except Exception as e:
                 logger.error(f"[ERROR] Fallo carga transaccional para {table_name}: {e}")
+                if not incremental_mode and atomic_refresh:
+                    try:
+                        with engine.begin() as conn:
+                            conn.execute(text(f'DROP TABLE IF EXISTS "{load_table}" CASCADE'))
+                    except Exception:
+                        pass
                 raise
 
             if empresa_rows:
