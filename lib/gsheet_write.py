@@ -7,7 +7,7 @@ from lib.gsheet_conn import get_access_token
 from lib.etl_logger import log_info
 
 
-def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name, sheet_name=None):
+def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name, sheet_name=None, chunk_size=10000, throttle_seconds=0):
     try:
         log_info(f"[GSHEET EXPORT] Preparando Google Sheet '{spreadsheet_name}'...")
 
@@ -67,7 +67,10 @@ def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name, sheet_name=None)
 
         max_attempts = 3
         for attempt in range(max_attempts):
-            result = _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name, sheet_name=sheet_name)
+            result = _write_dataframe_to_sheet(
+                df, spreadsheet_id, access_token, spreadsheet_name,
+                sheet_name=sheet_name, chunk_size=chunk_size, throttle_seconds=throttle_seconds
+            )
             if result:
                 return True
             if attempt < max_attempts - 1:
@@ -123,7 +126,7 @@ def _ensure_tab(spreadsheet_id, sheet_name, headers):
     return None
 
 
-def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name, sheet_name=None):
+def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name, sheet_name=None, chunk_size=10000, throttle_seconds=0):
     try:
         from decimal import Decimal
         from datetime import datetime, date
@@ -233,10 +236,10 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
                 if not _expand(total_rows, total_cols):
                     return False
 
-        chunk_size = 10000
         header_written = False
 
-        for start in range(0, total_rows, chunk_size):
+        chunks = list(range(0, total_rows, chunk_size))
+        for idx, start in enumerate(chunks):
             chunk = values[start:start + chunk_size]
             if not chunk:
                 continue
@@ -250,11 +253,25 @@ def _write_dataframe_to_sheet(df, spreadsheet_id, access_token, spreadsheet_name
 
             url = f"{base_url}/values/{quote(chunk_range, safe='')}"
             body = {"values": chunk, "majorDimension": "ROWS"}
-            resp = requests.put(url, headers=headers, params=params, json=body)
 
-            if resp.status_code != 200:
-                log_info(f"[ERROR] Error escribiendo bloque ({chunk_range}): {resp.status_code} - {resp.text}")
+            resp = None
+            for attempt in range(6):
+                resp = requests.put(url, headers=headers, params=params, json=body)
+                if resp.status_code == 200:
+                    break
+                if resp.status_code in (429, 500, 502, 503, 504) and attempt < 5:
+                    wait = min(60, 2 ** attempt * 2)
+                    log_info(f"[WARN] Sheets API {resp.status_code} en bloque ({chunk_range}); reintento en {wait}s ({attempt+2}/6)...")
+                    time.sleep(wait)
+                    continue
+                break
+
+            if resp is None or resp.status_code != 200:
+                log_info(f"[ERROR] Error escribiendo bloque ({chunk_range}): {resp.status_code if resp else 'sin respuesta'} - {resp.text if resp else ''}")
                 return False
+
+            if throttle_seconds and idx < len(chunks) - 1:
+                time.sleep(throttle_seconds)
 
         current_rows = resolve.get('gridProperties', {}).get('rowCount', 0)
         if current_rows > total_rows:

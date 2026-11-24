@@ -8,6 +8,14 @@
     {
       "query": "Ingreso de cheques",
       "table_name": "ingreso_de_cheques"
+    },
+    {
+      "query": "BANCOS - Universo cobranzas (Agrupado - Créditos)",
+      "table_name": "bancos_universo_cobranzas_agrupado_creditos"
+    },
+    {
+      "query": "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL.",
+      "table_name": "ReportedeGestinVentasConsolidadoVBAULERASYPUBL"
     }
   ]
 }
