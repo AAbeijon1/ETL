@@ -5,16 +5,41 @@
       "query": "PENDIENTES DE ENTREGA",
       "table_name": "PENDIENTES_DE_ENTREGA"
     },
-
     {
-      "query": "Stock x Almacén Motos",
-      "table_name": "Stock_x_Almacen_Motos"
+      "query": "INFORME DE VENTAS",
+      "table_name": "informe_de_ventas",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "DocDate"
+      }
     },
-
     {
       "query": "Qy Asignaciones (OV + Ofertas)",
       "table_name": "qy_asignaciones_ov_ofertas"
+    },
+    {
+      "query": "INFORME DE FACTURACION",
+      "table_name": "informe_de_facturacion"
+    },
+    {
+      "query": "Detalle de VINES Entregados",
+      "table_name": "detalle_de_vines_entregados",
+      "incremental": {
+        "lookback_days": 2,
+        "date_column": "dlvryDate"
+      }
+    },
+    {
+      "query": "Stock x AlmacÃ©n Motos",
+      "table_name": "Stock_x_Almacen_Motos"
     }
-
+  ],
+  "siomaa_queries": [
+    {
+      "query": "Patentamientos",
+      "table_name": "patentamientos",
+      "source_table": "patentamientos",
+      "source_db": "siomaa"
+    }
   ]
 }

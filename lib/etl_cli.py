@@ -39,6 +39,7 @@ LOCK_MAP = {
     'transportes': LOCK_DIR / "etl_transportes.lock",
     'auditoria': LOCK_DIR / "etl_auditoria.lock",
     'ameller': LOCK_DIR / "etl_sap.lock",
+    'dario_gomez': LOCK_DIR / "etl_dario_gomez.lock",
 }
 
 

@@ -2460,3 +2460,114 @@ y corregir la frescura/consistencia del tablero `calidad` sin tocar la tabla gra
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-18].
 
 ---
+
+## [2026-11-20] ameller: 2 queries nuevas (4 en total) y carga inicial de 4 tablas
+
+### Objetivo
+Ampliar el tablero `ameller` con 2 queries SAP full load adicionales y documentar la carga y validación inicial de las 4 tablas.
+
+### Descubrimientos
+- `tableros/ameller/config.json` pasó de 2 a **4 queries**, todas full load, sin `incremental` y sin `transformer.py` local.
+- "BANCOS - Universo cobranzas (Agrupado - Créditos)" → `bancos_universo_cobranzas_agrupado_creditos`: existe en las 4 empresas (LESA/RUTA6/MELL/MMSA); 19 columnas con `CompanyDB` (18 de unión: LESA usa `"UN"`, las otras `"U. Negocio"`); parámetros `[%0]/[%1]` sobre `DocDate`; 69.972 filas (LESA 38.105 · RUTA6 3.138 · MELL 4.283 · MMSA 24.446).
+- "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL." → `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` (mismo nombre que la tabla homónima de la DB `contables`): existe en las 4 empresas; 59 columnas con `CompanyDB` (55 por empresa; RUTA6 56 por columnas de planeamiento distintas); parámetros `[%0]/[%1]` sobre `DocDate`; 446.310 filas (LESA 292.314 · RUTA6 21.951 · MELL 26.027 · MMSA 106.018).
+- Carga inicial 2026-11-20: 4 tablas en la DB `ameller` — `historia_de_cta_cte` 368.879, `ingreso_de_cheques` 81.235, `bancos_universo_cobranzas_agrupado_creditos` 69.972 y `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` 446.310; corrida de 2m48s con exit 0.
+- Validador `main_validador.py ameller`: **TODO COINCIDE** — 49 columnas validadas, 0 no validadas, row counts exactos.
+- El job horario `ameller` (3600s) y `sap_full` (8 h) ya procesan las 4 queries: sin cambios en `scheduler.py`.
+- Pendiente de monitoreo: el watcher `ameller` no está corriendo, por lo que no registra en `sync_history.db`.
+
+### Logrado
+- `/srv/etl/tableros/ameller/config.json` con 4 queries; las 2 tablas nuevas cargadas y validadas en PostgreSQL.
+- Documentación actualizada: `docs/diagrama_de_entendimiento.md` §3.12 (config con 4 queries, flujo ASCII, conteos, esquemas nuevos y validación de 49 columnas), §8 (nota del config con 4 queries y detalles de las nuevas) y §9 (config con 4 queries y las 4 tablas con sus counts).
+
+### Próximos pasos
+- Levantar/verificar el watcher `ameller` para que las corridas queden registradas en `sync_history.db`.
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/ameller/config.json — 4 queries SAP full load (2 originales + 2 nuevas).
+- /srv/etl/docs/diagrama_de_entendimiento.md — §3.12, §8 y §9 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-20].
+
+---
+
+## [2026-11-24] Tablero `dario_gomez`: config ampliado a 6 queries SAP + copia full de Siomaa, cargado y validado
+
+### Objetivo
+Validar en SAP las queries pedidas para el tablero `dario_gomez`, asegurar que estén todas en `config.json` y comparar SAP vs PostgreSQL (incluida la fuente Siomaa pedida como "la base de siomaa la misma que ya existe en PG").
+
+### Descubrimientos
+- El tablero se había creado el 2026-11-16 (commit `40aa9c3`) con solo 3 queries, nunca se agregó al scheduler ni se documentó.
+- Las 6 queries SAP del listado existen en OUQR **SOLO en LESA y RUTA6**; NO existen en MELL ni MMSA (el pipeline las saltea; `CompanyDB` solo tendrá LESA/RUTA6).
+- "SIOMA DESDE METABASE" se resolvió como copia de la tabla `siomaa.patentamientos` ya existente en PG (modo tabla derivada de `etl_siomal.py`, sin pegarle a la API).
+- Los filtros de las 2 queries incrementales se confirmaron contra OUQR: "INFORME DE VENTAS" filtra `T0."DocDate" >=[%0] AND <=[%1]` y "Detalle de VINES Entregados" filtra `T0."dlvryDate" >=[%0] AND <=[%1]`.
+- El `config.json` estaba en latin-1 y pasó a UTF-8: "Stock x Almacén Motos" quedó bien escrito (antes traía la é latin-1 `0xE9`).
+- `main_validador.py dario_gomez` reporta `patentamientos` como "tabla derivada" y la saltea; se verificó a mano `dario_gomez.patentamientos = siomaa.patentamientos = 3.268.420`.
+- El tablero NO está en `scheduler.py` (grep `dario_gomez` = 0) ni en `LOCK_MAP` de `etl_cli.py`: no tiene `cron_*.log` ni watcher propios, y corre sin lock a nivel CLI.
+  > **Corrección 2026-11-24 (posterior):** decir que "no corre automáticamente" era incompleto. Aunque no había job explícito, el tablero SÍ se refrescaba indirectamente: `sap_full` (`main.py sap`, cada 8 h) recorre todos los tableros con `queries` (`cron_sap.log` muestra dario_gomez procesado a las 10:13) y `siomaa` (`main.py siomaa`, diario 00-06) recorre todos los tableros con `siomaa_queries` (la copia de `patentamientos` ya estaba cubierta). Además se agregó el job dedicado, el lock, el watcher y el logrotate (ver entrada siguiente).
+- Metabase tiene la conexión de DB id 265 "Dario_Gomez" (postgres) apuntando a la DB `dario_gomez`, sin cards/dashboards propios todavía.
+
+### Logrado
+- `tableros/dario_gomez/config.json`: 6 queries SAP + 1 `siomaa_query`, con 2 incrementales (`informe_de_ventas` lookback 2 `DocDate`; `detalle_de_vines_entregados` lookback 2 `dlvryDate`) y el resto full; siomaa sin incremental (copia full).
+- Cargas ejecutadas: `main.py dario_gomez siomaa` (3.268.420 filas, 2m51s) y `main.py dario_gomez sap` (1m41s). Counts: PENDIENTES 3.344 (2.081+1.263), VENTAS 159.554 (147.940+11.614), ASIGNACIONES 2.110 (1.640+470), FACTURACION 132.757 (119.493+13.264), VINES 549.820 (500.312+49.508), STOCK 1.805 (1.362+443), patentamientos 3.268.420.
+- Validación `main_validador.py dario_gomez`: **TODO COINCIDE** — 48 columnas validadas, 0 no validadas, row counts exactos en las 6 SAP.
+- DB `dario_gomez` con 7 tablas.
+- QA: `config-guardian` PASS estructural (7 tablas únicas, JSON UTF-8 válido); WARN operativos verificados (parámetros SAP e integridad). No se modificó código Python.
+- Documentación actualizada: `docs/diagrama_de_entendimiento.md` — nueva §3.13 (flujo ASCII SAP+Siomaa, counts y validación), nota nueva en §6 (DB `dario_gomez` fuera del recuadro por no estar en scheduler), nota nueva en §8 (config con 6 queries + siomaa, incrementales y riesgos) y bloque nuevo en §9 (config, 7 tablas con counts, ausencia de scheduler/watcher/lock).
+
+### Próximos pasos
+- Decidir si se agrega `dario_gomez` al `SCHEDULE` de `scheduler.py` (hoy 53 entradas); si se agrega, correr `scheduler-auditor`.
+- Si se agenda, crear watcher en `monitor/watchers/` (`monitor-config`) y bloque logrotate para el `cron_*.log`; evaluar agregar `LOCK_MAP['dario_gomez']`.
+- Evitar `main.py dario_gomez siomaa incremental`: haría DELETE+append parcial de `patentamientos` (el tablero no está pensado para incremental en Siomaa).
+- Definir cards/dashboards en Metabase sobre la DB 265 `Dario_Gomez`.
+- Push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana: NO se hizo commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/dario_gomez/config.json — 6 queries SAP (2 incrementales) + 1 `siomaa_query` (copia full de `siomaa.patentamientos`); UTF-8.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §3.13 nueva; notas en §6, §8 y §9.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-24].
+
+---
+
+## [2026-11-24] Cierre `dario_gomez`: job en scheduler, lock propio, watcher y logrotate
+
+### Objetivo
+Cerrar la puesta en producción del tablero `dario_gomez` (config validado con 6 queries SAP + Siomaa, cargas full y validador OK) agendándolo, protegiéndolo con lock y dándole log/watcher propios; dejar documentada la duplicación con los jobs genéricos.
+
+### Descubrimientos
+- La nota anterior era incompleta: aun sin job explícito, `sap_full` (`main.py sap`, cada 8 h) ya recorría todos los tableros con `queries` (en `cron_sap.log` dario_gomez aparece procesado a las 10:13) y `siomaa` (`main.py siomaa`, diario 00-06) ya copiaba `patentamientos` por recorrer todos los tableros con `siomaa_queries`.
+- Por eso el job dedicado `dario_gomez` **duplica** parte del trabajo de `sap_full` y de `siomaa`. Costo medido del run dedicado: ~4,5 min/día. Se mantiene por aprobación del usuario (log/watcher propios y corrida diaria determinística) pero queda como deuda/observación.
+- El job genérico `sap` usa `etl_sap.lock`, no `etl_dario_gomez.lock`: el lock por tablero no serializa contra `main.py sap`/`main.py siomaa` manuales concurrentes (riesgo solo manual).
+- Si el job encuentra el lock ocupado, `etl_cli` sale 0 y el scheduler sella `last_run` (no reintenta hasta 24 h).
+- Ventana 02:00-06:00 elegida para correr después de `siomaa` (~01:03-01:06) y `siomaa_full` (~00:10-00:40); `timeout: 900` alineado con la expiración de lock de 15 min de `etl_cli`.
+- `scheduler_state.json` tiene `dario_gomez` en 0.0 (primera corrida en la próxima ventana 02-06); todavía no existe `cron_dario_gomez.log`.
+- El watcher `dario_gomez` está creado y registrado pero **NO está corriendo**: hay que relanzar `start_watchers` o iniciarlo a mano.
+
+### Logrado
+- `scheduler.py`: job `dario_gomez` (interval 86400, priority 3, window 02-06, timeout 900, `main.py dario_gomez` → `cron_dario_gomez.log`); SCHEDULE 53→54.
+- `lib/etl_cli.py`: `LOCK_MAP['dario_gomez'] = .locks/etl_dario_gomez.lock` (22 entradas). Como el primer arg del CLI es el tablero (no un `source_filter`), el lock cubre todas las fuentes del tablero, manual y scheduler.
+- `monitor/watchers/dario_gomez.py`: `DarioGomezWatcher(_NuevoSapBase)`; registrado en `monitor/watchers/__init__.py` (34→35 watchers) y en `monitor/start_watchers.bat`. Emite SYNC_START/INICIO/EXTRAYENDO_SAP/CARGANDO_PG/FIN_EXITO; la copia Siomaa aparece como EXTRAYENDO_SAP con `[FUENTE: Siomaa]`.
+- `logrotate.conf`: bloque `/srv/etl/cron_dario_gomez.log` (daily, rotate 7, compress, missingok, notifempty; línea 179). El repo queda con 43 patrones (40 `cron_*.log` + 3 globs monitor).
+- `docs/AGENTS.md` §8.1: SCHEDULE 53→54, fila `dario_gomez` y nota de historial 2026-11-24.
+- QA: `scheduler-auditor` (re-auditoría final) resolvió los FAIL previos de ventana y LOCK_MAP; JSON de estado válido, una sola instancia del scheduler (PID vivo coincide con `etl_scheduler.lock`), sin zombies ni locks trabados. `code-guardian` PASS (WARN no bloqueante: lock por tablero no cubre `main.py sap`/`main.py siomaa` manuales; lock ocupado → exit 0 y sello 24 h). `monitor-config`: watcher creado/registrado, backend sin cambios.
+- Cargas y validación previas siguen vigentes: 6 queries SAP + `patentamientos` cargados; `main_validador.py dario_gomez` TODO COINCIDE (48 columnas, 0 no validadas; `patentamientos` 3.268.420 = fuente).
+
+### Próximos pasos
+- Levantar el watcher `dario_gomez` (relanzar `start_watchers` o iniciarlo a mano) para que registre en `sync_history.db` y el backend :8002.
+- Monitorear la primera corrida automática en la ventana 02-06 y la aparición de `cron_dario_gomez.log`.
+- Evaluar si conviene quitar el job dedicado por la duplicación con `sap_full` (8 h) y `siomaa` (diario), o dejarlo solo como corrida determinística.
+- Commit/push a Gitea (`origin/master`, repo `aabeijon/ETL`): APROBADO por el humano, se ejecuta aparte (NO en esta tarea).
+- Evitar `main.py dario_gomez siomaa incremental` (DELETE+append parcial de `patentamientos`).
+
+### Archivos relevantes
+- /srv/etl/tableros/dario_gomez/config.json — 6 queries SAP (2 incrementales) + 1 `siomaa_query` (copia full); UTF-8.
+- /srv/etl/scheduler.py — job `dario_gomez` (86400s/prio3/ventana 02-06/timeout 900), SCHEDULE 54.
+- /srv/etl/lib/etl_cli.py — `LOCK_MAP['dario_gomez']` → `.locks/etl_dario_gomez.lock` (22 entradas).
+- /srv/etl/monitor/watchers/dario_gomez.py — `DarioGomezWatcher` para `cron_dario_gomez.log`.
+- /srv/etl/monitor/watchers/__init__.py — registro del watcher (35 watchers).
+- /srv/etl/monitor/start_watchers.bat — arranque de 35 watchers (incluye dario_gomez).
+- /srv/etl/logrotate.conf — bloque `cron_dario_gomez.log` (43 patrones en total).
+- /srv/etl/docs/AGENTS.md — §8.1: SCHEDULE 53→54, fila y nota de historial.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §3.13, §4, §5, §6, §8, §9 y §10 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-24].
+
+---

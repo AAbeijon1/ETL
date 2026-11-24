@@ -284,6 +284,15 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_siomal.log"),
     },
     {
+        "name": "dario_gomez",
+        "interval": 86400,
+        "priority": 3,
+        "window": {"start": 2, "end": 6},
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "dario_gomez"],
+        "log": os.path.join(BASE_DIR, "cron_dario_gomez.log"),
+    },
+    {
         "name": "auditoria",
         "interval": 3600,
         "priority": 3,

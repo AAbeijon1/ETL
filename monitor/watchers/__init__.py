@@ -27,6 +27,7 @@ from .siomaavs import SiomaavsWatcher
 from .maestros import MaestrosWatcher
 from .control_stock import ControlStockWatcher
 from .ameller import AmellerWatcher
+from .dario_gomez import DarioGomezWatcher
 
 WATCHERS = {
     "sap": SapWatcher,
@@ -63,6 +64,7 @@ WATCHERS = {
     "maestros": MaestrosWatcher,
     "control_stock": ControlStockWatcher,
     "ameller": AmellerWatcher,
+    "dario_gomez": DarioGomezWatcher,
 }
 
 PIPELINES = {}
