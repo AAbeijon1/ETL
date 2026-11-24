@@ -365,11 +365,15 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
             csv_drive = q.get('csv_drive_folder') if isinstance(q, dict) else None
             if not csv_drive:
                 csv_drive = config.get('csv_drive_folder')
-            if csv_drive and csv_frames:
+            if csv_drive:
                 try:
-                    for i, cf in enumerate(csv_frames):
-                        csv_frames[i] = cf.loc[:, ~cf.columns.duplicated()]
-                    csv_df = pd.concat(csv_frames, ignore_index=True)
+                    if csv_frames:
+                        for i, cf in enumerate(csv_frames):
+                            csv_frames[i] = cf.loc[:, ~cf.columns.duplicated()]
+                        csv_df = pd.concat(csv_frames, ignore_index=True)
+                    else:
+                        csv_df = pd.DataFrame(columns=sorted(all_cols))
+                        log_info(f"[CSV EXPORT] Sin filas para '{query_name}': se genera CSV vacío con cabeceras")
                     csv_name = q.get('csv_file_name', query_name) if isinstance(q, dict) else table_name
                     if upload_csv_to_drive(csv_df, csv_drive, csv_name):
                         log_export_ok("CSV", csv_name, len(csv_df))

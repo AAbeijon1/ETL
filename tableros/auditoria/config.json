@@ -8,6 +8,7 @@
     {"query": "(Tablero A) Procesos FINANCIEROS - Desv\u00edos de facturaci\u00f3n (l\u00ednea agregada en TT de Proveedor)", "table_name": "tablero_a_desvios_facturacion"},
     {"query": "(Tablero A) Procesos FINANCIEROS - Modificaci\u00f3n de DMSD", "table_name": "tablero_a_modificacion_dmsd"},
     {"query": "(Tablero A) Procesos FINANCIEROS - Se cre\u00f3 un SN sin su ID FISCAL", "table_name": "tablero_a_sn_sin_id_fiscal"},
+    {"query": "(Tablero A) Procesos FINANCIEROS - Pagos emitidos a proveedores BLOQUEADOS o INACTIVOS", "table_name": "tablero_a_pagos_proveedores_bloqueados_inactivos"},
     {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - Desv\u00edos de Despacho (Entregas mayor OV)", "table_name": "tablero_a_desvios_despacho_ov"},
     {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - Desv\u00edos de Despachos (l\u00ednea agregada en Entrega)", "table_name": "tablero_a_desvios_despachos_linea"},
     {"query": "(Tablero A) Procesos LOG\u00cdSTICOS - Desv\u00edos en Recepci\u00f3n (l\u00ednea agregada en Recepci\u00f3n)", "table_name": "tablero_a_desvios_recepcion"},
