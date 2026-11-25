@@ -204,7 +204,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     ├── 26. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 27. gestioncompras      (3600s,  prio=3, ventana=24/7)  ▲ 2026-11-12: 3 querygsheet_sap → DATOS_METABASE con 3 pestañas + 2 JSON en la misma carpeta Drive (DATOS_METABASE.json = 2 queries combinadas; Entrada_de_mercaderia_Pedido_Solped.json separado con json_combined=false)   │
 │    │     ├── 28. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 29. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)                            │
+│    │     ├── 29. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)  ▲ 2026-11-24: hook post-export local → DATA + pestañas mensuales YYYY-MM (export-only, sin PG) │
 │    │     ├── 30. bicicletas_inc      (86400s, prio=3, ventana=24/7) ▲ 2026-10-01: pasó de 3600s a 86400s (1/día)   │
 │    │     ├── 31. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 32. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
@@ -588,7 +588,10 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     │                                                                                       │
 │    │     └─▶ ¿Hay google_sheets? → NO elimina tablas de GS (las preserva)                       │
 │    │                                                                                             │
-    │    ├─▶ PASO 3: load_local_transformer(tablero_name) → busca transformer.py local               │
+    │    ├─▶ PASO 3: load_local_transformer_module(tablero_name) → carga el MÓDULO transformer.py local │
+    │    │     (2026-11-24) el pipeline toma getattr(mod,'transform',None) y, si existe,            │
+    │    │       getattr(mod,'post_export_sheets',None). load_local_transformer() queda como wrapper │
+    │    │       legacy que devuelve module.transform.                                              │
     │    │     ⚠ (2026-08-18) espera función `transform`, NO `transform_local`: crediticios define  │
     │    │       transform_local → NO se aplica; gestioncompras define transform (no-op)            │
     │    │                                                                                             │
@@ -614,7 +617,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │   │     │     │     ├─▶ execute_query_to_df_chunks() → fetch SAP en chunks de 5000        │
 │    │   │     │     │     ├─▶ df_chunk['CompanyDB'] = etiqueta; transform_global(df, etiqueta)  │
 │    │   │     │     │     │     (CompanyDB sale del ARGUMENTO de transform_global)               │
-│    │   │     │     │     ├─▶ local_transform() si existe                                         │
+│    │   │     │     │     ├─▶ local_module.transform() si existe                                  │
 │    │   │     │     │     └─▶ fin del loop de empresas (sin break: se corren TODAS; 2026-09-10) │
 │    │   │     │     ├─▶ Concatena chunks de todas las empresas en df_full                         │
 │    │   │     │     ├─▶ Reindexa columnas para que coincidan todas las empresas                  │
@@ -628,6 +631,11 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │   │     │     │     acentos, #, ?, /, %, apóstrofes en el nombre de solapa (antes "+" se      │
 │    │   │     │     │     decodificaba a espacio en el path → Google devolvía 400 "Unable to parse    │
 │    │   │     │     │     range")                                                                     │
+│    │   │     │     ├─▶ POST-EXPORT opcional (2026-11-24): si el módulo local define             │
+│    │   │     │     │     post_export_sheets(final_df, folder_id=..., spreadsheet_name=...,      │
+│    │   │     │     │     query_config=q) → se invoca tras el upload exitoso (try/except; si      │
+│    │   │     │     │     devuelve False → log "[POST-EXPORT] error", NO aborta la corrida).      │
+│    │   │     │     │     Solo biciscargapedidos lo implementa (DATA + pestañas mensuales).       │
 │    │   │     │     ├─▶ ¿"save_json": true? (opcional, default OFF)                               │
 │    │   │     │     │     ├─▶ ¿"json_combined": true? (2026-08-31)                               │
 │    │   │     │     │     │     └─▶ acumula (query_name, final_df.copy()) en                    │
@@ -727,7 +735,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │   │           │           │     ├─▶ ¿chunk vacío? → continuar                              │
 │    │   │           │           │     ├─▶ df_chunk['CompanyDB'] = empresa                        │
 │    │   │           │           │     ├─▶ transform_global() → normaliza fechas                  │
-│    │   │           │           │     ├─▶ local_transform() si existe                             │
+│    │   │           │           │     ├─▶ local_module.transform() si existe                     │
 │    │   │           │           │     ├─▶ dedup columnas: df.loc[:, ~df.columns.duplicated()]    │
 │    │   │           │           │     │     (fix 2026-08-10: 'DiscPrcnt' duplicada en RUTA6 →    │
 │    │   │           │           │     │      evita ValueError 'cannot reindex on an axis with    │
@@ -846,6 +854,24 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 ║  si la corrida no trae datos y la final existe, dropea la staging y conserva el snapshot       ║
 ║  anterior; si falla la carga, limpia la staging y re-lanza. Incremental y full sin el flag     ║
 ║  quedan iguales. Ver Secc. 2.1, 7, 8 y AGENTS §8.1.                                            ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════╝
+
+╔════════════════════════════════════════════════════════════════════════════════════════════════╗
+║  ▲ (2026-11-24) TABLERO biciscargapedidos: export-only SAP → Google Sheets con hook local.     ║
+║  El transformer.py del tablero define transform(df) (normaliza "FECHA DE LA OFERTA" a string   ║
+║  YYYY-MM-DD: ISO8601 → format=mixed dayfirst=True → serial Excel; NaT/nulos → "") y            ║
+║  post_export_sheets(df, folder_id, spreadsheet_name, query_config) OPCIONAL. Tras el upload    ║
+║  normal a la pestaña "DATA" (config.json: "tab": "DATA"), etl_sap invoca el hook si existe:    ║
+║  particiona por mes YYYY-MM, ordena cronológicamente, crea pestañas faltantes, escribe         ║
+║  encabezados+filas en chunks de 5000 con valueInputOption=RAW, limpia SOLO el tail sobrante    ║
+║  (sin batchClear previo), expande el grid, reintenta 429/5xx/401 con Retry-After y aplica      ║
+║  guard de 10M celdas; idempotente. DATA es la PRIMERA hoja; los meses van después. Serializa   ║
+║  numpy/Decimal/Timestamp/NaT. Si el hook devuelve False → log "[POST-EXPORT] error" (no        ║
+║  aborta la corrida). NO crea tablas PostgreSQL. Probado contra un spreadsheet temporal en      ║
+║  Drive (DATA + 3 pestañas, segunda corrida idempotente, limpieza de fila sobrante; el          ║
+║  temporal se envió a papelera). Pendiente la corrida sobre la hoja de producción.               ║
+║  ⚠ transform_global corre ANTES del transformer local (dayfirst=True): si SAP devolviera       ║
+║  strings ISO mixtos podría dejar NaT antes del parser local (WARN no bloqueante).              ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 
 ### 3.2 Pipeline Google Sheets → process_sheets_tablero() en lib/etl_sheets.py
@@ -2078,6 +2104,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   ├── etl_cli.py                               ← Orquestador CLI (punto de entrada)           │
 │  │   ├── etl_config.py                            ← Carga de config.json de tableros             │
 │  │   ├── etl_shared.py                            ← Constantes compartidas (EMPRESAS, clean_name)│
+│  │   │                                              + load_local_transformer_module() (módulo     │
+│  │   │                                              transformer.py local; 2026-11-24) y wrapper   │
+│  │   │                                              legacy load_local_transformer()               │
 │  │   ├── etl_logger.py                            ← Funciones de logging formateadas             │
 │  │   ├── transformer.py                           ← Transformación global (CompanyDB + fechas)  │
 │  │   ├── etl_pg.py                                ← Carga PostgreSQL (COPY FROM STDIN)           │
@@ -2480,9 +2509,11 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │  │                                                                                        │  │   │
 │  │  │  2. Transformación Local (tableros/<nombre>/transformer.py):                          │  │   │
 │  │  │     ├─▶ tiers: clasifica motos en 5 Tiers según cilindrada y marca                     │  │   │
-│  │  │     └─▶ Otros: placeholders (devuelven df sin modificar). ⚠ load_local_transformer     │  │   │
-│  │  │          espera `transform`, NO `transform_local` — crediticios define transform_local  │  │   │
-│  │  │          → no se aplica; gestioncompras/transformer.py = transform() no-op (2026-08-18) │  │   │
+│  │  │     └─▶ Otros: placeholders (devuelven df sin modificar). ⚠ se carga el MÓDULO con    │  │   │
+│  │  │          load_local_transformer_module y se usa `transform`, NO `transform_local` —      │  │   │
+│  │  │          crediticios define transform_local → no se aplica; gestioncompras = no-op.      │  │   │
+│  │  │          (2026-11-24) biciscargapedidos: transform() normaliza FECHA DE LA OFERTA y el   │  │   │
+│  │  │          módulo expone post_export_sheets() (hook opcional post-upload, ver Secc. 3.1). │  │   │
 │  │  └──────────────────────────────────────────────────────────────────────────────────────┘  │   │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘   │
 │         │                    │                        │                      │                    │
@@ -2868,6 +2899,10 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
     │  │                   SEPARADO Entrada_de_mercaderia_Pedido_Solped.json; DATOS_METABASE.json   │
     │  │                   sigue con SOLO las 2 queries originales (8.765 records). El rango del     │
     │  │                   PUT va URL-encoded con quote() → solapas con "+" ya no dan 400.            │
+│  │                   (2026-11-24) POST-EXPORT hook: en querygsheet_sap, tras el upload         │
+│  │                   exitoso, si el módulo local define post_export_sheets → se invoca con     │
+│  │                   final_df, folder_id, spreadsheet_name y query_config (try/except; False    │
+│  │                   → log "[POST-EXPORT] error"). Solo biciscargapedidos lo implementa.         │
 │  └─▶ get_query_from_manager(): ¿En OUQR? (match exacto → fallback UPPER("QName")=UPPER(?)  │
 │          2026-09-30) → ¿En OWTR? (ídem con fallback case-insensitive)                        │
 │  replace_sap_parameters() (sap_conn.py): ¿[%0]? → start_date; ¿[%1]? → end_date;             │
@@ -3342,7 +3377,10 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                                                                                                   │
 │  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 22 entradas incl. biciscargapedidos, cifs, auditoria, imrp, carros, contables, transportes, calidad, ameller y dario_gomez), check_lock PID-vivo, filtro de fuentes incluye sqlite; soporte de filtro de query en modo incremental (args[3], 2026-10-08); (2026-10-30) LOCK_MAP['imrp'] = .locks/etl_imrp.lock; LOCK_MAP['calidad'] = .locks/etl_calidad.lock (compartido por calidad_inc, calidad_full y calidad_series); (2026-11-05) LOCK_MAP['ameller'] = .locks/etl_sap.lock (compartido con sap/sap_full); (2026-11-24) LOCK_MAP['dario_gomez'] = .locks/etl_dario_gomez.lock (lock propio del tablero, cubre sap+siomaa)            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
-│  lib/etl_shared.py         ← Constantes compartidas (EMPRESAS, clean_name, load_transformer)   │
+│  lib/etl_shared.py         ← Constantes compartidas (EMPRESAS, clean_name). (2026-11-24)        │
+│                              load_local_transformer_module(tablero_name) carga el MÓDULO         │
+│                              transformer.py local; load_local_transformer() queda como wrapper   │
+│                              legacy que devuelve module.transform                              │
 │  lib/etl_logger.py         ← Funciones de logging con formato estandarizado                     │
 │                                                                                                   │
 │  lib/transformer.py        ← Transformación global: CompanyDB + normalizar fechas;              │
@@ -3358,7 +3396,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                              [%3]→"999999" (rangos de cuentas; FIX 2026-10-06: [%2] era        │
 │                              "100000" y excluía cuentas punteadas tipo 1.1.01.x → Gastos       │
 │                              Fijos de contables no traía cuentas iniciadas en "1")             │
-│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); en modo incremental SIN query_filter una query con incremental.run_separate se salta con log "programada por separado (run_separate)" (2026-10-08); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); CSV EXPORT a Drive (2026-10-08): csv_drive_folder puede ser GLOBAL (config.json del tablero) o PER-QUERY — resolución q.get('csv_drive_folder', config.get('csv_drive_folder')); si resulta no-None acumula chunks (csv_frames) y tras la carga PG sube CSV concatenado vía upload_csv_to_drive (tablero auditoria: 14 queries "(Tablero A)" → global 15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT; 4 queries "(Tablero INV)" → 1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla); ATOMIC REFRESH (2026-11-18): flag "atomic_refresh" por-query o config (default false), SOLO en FULL → staging "<table_name[:58]>__stg" con to_sql(replace), chunks con psql_insert_copy y swap atómico en UNA transacción (DROP final CASCADE + DROP TYPE final + ALTER stg RENAME TO final); guard 0 filas (conserva el snapshot si no hubo datos) y limpieza de staging si falla; incremental y full sin flag sin cambios  │
+│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); en modo incremental SIN query_filter una query con incremental.run_separate se salta con log "programada por separado (run_separate)" (2026-10-08); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); CSV EXPORT a Drive (2026-10-08): csv_drive_folder puede ser GLOBAL (config.json del tablero) o PER-QUERY — resolución q.get('csv_drive_folder', config.get('csv_drive_folder')); si resulta no-None acumula chunks (csv_frames) y tras la carga PG sube CSV concatenado vía upload_csv_to_drive (tablero auditoria: 14 queries "(Tablero A)" → global 15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT; 4 queries "(Tablero INV)" → 1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla); ATOMIC REFRESH (2026-11-18): flag "atomic_refresh" por-query o config (default false), SOLO en FULL → staging "<table_name[:58]>__stg" con to_sql(replace), chunks con psql_insert_copy y swap atómico en UNA transacción (DROP final CASCADE + DROP TYPE final + ALTER stg RENAME TO final); guard 0 filas (conserva el snapshot si no hubo datos) y limpieza de staging si falla; incremental y full sin flag sin cambios; POST-EXPORT HOOK (2026-11-24): carga local_module con load_local_transformer_module y, tras el upload exitoso de querygsheet_sap, invoca si existe post_export_sheets(final_df, folder_id=..., spreadsheet_name=..., query_config=q) con try/except (False → "[POST-EXPORT] error"); no afecta tableros sin hook  │
 │  (2026-09-10 REVERTIDO) single_run/companydb_tag eliminados: etiqueta = empresa del loop      │
 │  (código original, sin break; verificado grep 0 referencias en lib/ y tableros/)              │
 │  lib/sap_a_dataframe.py    ← Script legacy (no usado) para extraer SAP a SQLite                 │
@@ -3642,6 +3680,14 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    records). Verificado en run real: 3 solapas OK; JSON separado 46.911 records (LESA 39.197 +    │
 │    RUTA6 2.569 + MMSA 4.418 + MELL 727), 8 columnas + CompanyDB. Sigue sin crear tablas PG.       │
 │    El tablero (job scheduler 3600s/prio3) ahora corre 3 querygsheet_sap.                            │
+│  ▲ biciscargapedidos (2026-11-24): tablero export-only SAP→Google Sheets (SIN tablas PG, SIN     │
+│    validador). config.json: única entry querygsheet_sap "Control Carga de Pedidos Bicis" con    │
+│    `"tab": "DATA"` (pestaña base). El transformer local agrega post_export_sheets(), que tras  │
+│    el upload crea una pestaña por mes YYYY-MM (66 meses, 2021-06→2026-11), escribe con chunks   │
+│    de 5000 / valueInputOption=RAW, limpia solo el tail sobrante, expande el grid y reintenta     │
+│    429/5xx/401 con Retry-After; idempotente y con guard de 10M celdas. Hoja real: 57.395 filas  │
+│    × 20 columnas, fechas ISO en "FECHA DE LA OFERTA", 0 nulos. Job scheduler                    │
+│    biciscargapedidos_inc (3600s/prio3) → cron_biciscargapedidos.log.                           │
 │  ⚠ bicicletas (2026-08-14): incremental CAÍDO → TICKET (no arreglado). date_column "TaxDate"      │
 │     pero el SELECT de 'Informe de Facturación - UN Bicicletas' emite DocDate → PG sin TaxDate →    │
 │     DELETE dedup UndefinedColumn desde 2026-07-28; fix en OUQR imposible (usuario SAP sin UPDATE   │
@@ -3711,9 +3757,14 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    PG verificado: 0 vacíos en ambas columnas ('SIN MODELO PLANEAMIENTO' 803, luego BLITZ ONE 418,  
 │    BLITZ FULL ONE 347, etc.).                                                                    
 │  tableros/<nombre>/transformer.py  ← Lógica de transformación específica del tablero            │
-│                              ⚠ (2026-08-18) load_local_transformer espera `transform`, NO       │
+│                              ⚠ (2026-08-18) load_local_transformer_module espera `transform`, NO│
 │                              `transform_local`: crediticios define transform_local → no se       │
 │                              aplica; gestioncompras tiene transformer.py con transform() (no-op) │
+│                              ▲ biciscargapedidos (2026-11-24): transform() normaliza            │
+│                              "FECHA DE LA OFERTA" a YYYY-MM-DD (ISO8601 → mixed/dayfirst →      │
+│                              serial Excel; NaT/nulos → "") y post_export_sheets() particiona por │
+│                              mes YYYY-MM en pestañas del spreadsheet (DATA primera; chunks de    │
+│                              5000 RAW; idempotente; guard 10M celdas)                           │
 │                              ⚠ contables (2026-08-14): fill_numeric_empty_values() usa regex      │
 │                              r'\bnc\b' (word-boundary) + 'descuento' en numeric_patterns y        │
 │                              any(re.search(...)) → NO convierte TEXTO a '0.0' ("Cuenta de         │
@@ -3778,7 +3829,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 > **ACTUALIZADO 2026-11-24:** se agregó el watcher `dario_gomez` (35 fuentes). `monitor/watchers/__init__.py` registra 35 watchers y `monitor/start_watchers.bat` arranca 35. Es `DarioGomezWatcher(_NuevoSapBase)` con `FUENTE="dario_gomez"` y label `DARIO GOMEZ`; lee `cron_dario_gomez.log` y emite SYNC_START/INICIO/EXTRAYENDO_SAP/CARGANDO_PG/FIN_EXITO (la copia Siomaa se ve como EXTRAYENDO_SAP con `[FUENTE: Siomaa]`). ⚠ **El proceso NO está corriendo todavía:** hay que relanzar `start_watchers.bat` o iniciar el watcher a mano para que el backend :8002 reciba sus eventos.
 > **ACTUALIZADO 2026-11-05:** se agregó el watcher `ameller` (34 fuentes). `monitor/watchers/__init__.py` registraba 34 watchers; `monitor/start_watchers.bat` arrancaba 34. El watcher es `AmellerWatcher(_NuevoSapBase)` con `FUENTE="ameller"` y label `AMELLER`. (2026-11-04: watcher `control_stock`, 33 fuentes; `ControlStockWatcher(_NuevoSapBase)`, `FUENTE="control_stock"`, label `CONTROL STOCK`.)
 >
-> **NOTA 2026-11-11:** el runner `asignaciones_repuestos` **NO tiene watcher** (igual que `gestion_ventas_repuestos`, `pendientes_repuestos` y `pendientes_entrega_motos_jt`). Escribe `cron_asignaciones_repuestos.log`, que sí tiene bloque logrotate, pero no está registrado en `monitor/watchers/__init__.py` ni en `start_watchers.bat` (los watchers pasaron a 35 el 2026-11-24 con `dario_gomez`). Si se quiere monitorear en el backend :8002, generarlo con el subagente `monitor-config`.
+> **NOTA 2026-11-11 (revalidada 2026-11-24):** el runner `asignaciones_repuestos` **NO tiene watcher** (igual que `gestion_ventas_repuestos`, `pendientes_repuestos` y `pendientes_entrega_motos_jt`). Escribe `cron_asignaciones_repuestos.log`, que sí tiene bloque logrotate, pero no está registrado en `monitor/watchers/__init__.py` ni en `start_watchers.bat` (los watchers pasaron a 35 el 2026-11-24 con `dario_gomez`). Si se quiere monitorear en el backend :8002, generarlo con el subagente `monitor-config`. **El incidente del 2026-11-24 (query renombrada en SAP vs config desalineado → [SKIP] de MMSA/RUTA6 y JSON sin datos) NO cambió el monitoreo:** al no haber watcher, el fallo solo se detectaba mirando el JSON/`cron_asignaciones_repuestos.log`; sigue pendiente agregarlo.
+
+> **NOTA 2026-11-24 (biciscargapedidos):** el nuevo hook `post_export_sheets` NO cambia el monitoreo: el watcher `biciscargapedidos` sigue leyendo `cron_biciscargapedidos.log` y el pipeline mantiene el mismo entrypoint (`main.py biciscargapedidos`, job `biciscargapedidos_inc`). No requiere cambios en `monitor/`.
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐

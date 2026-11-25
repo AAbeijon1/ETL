@@ -40,12 +40,18 @@ def _format_elapsed(seconds):
     return f"{seconds:.1f}s"
 
 
-def load_local_transformer(tablero_name):
+def load_local_transformer_module(tablero_name):
     transformer_file = os.path.join(TABLEROS_DIR, tablero_name, "transformer.py")
     if os.path.exists(transformer_file):
         spec = importlib.util.spec_from_file_location("local_transformer", transformer_file)
         module = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(module)
-        if hasattr(module, 'transform'):
-            return module.transform
+        return module
+    return None
+
+
+def load_local_transformer(tablero_name):
+    module = load_local_transformer_module(tablero_name)
+    if module and hasattr(module, 'transform'):
+        return module.transform
     return None

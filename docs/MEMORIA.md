@@ -2571,3 +2571,67 @@ Cerrar la puesta en producción del tablero `dario_gomez` (config validado con 6
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-24].
 
 ---
+
+## [2026-11-24] biciscargapedidos: hook post-export y pestañas mensuales en Google Sheets
+
+### Objetivo
+Extender el tablero export-only `biciscargapedidos` para que, además de volcar la query SAP en la
+pestaña `DATA`, genere y mantenga una pestaña por mes (`YYYY-MM`) en el mismo spreadsheet, sin
+crear tablas PostgreSQL ni cambiar el scheduler/monitoreo.
+
+### Descubrimientos
+- El flujo `querygsheet_sap` de `lib/etl_sap.py` solo soportaba UNA pestaña por `upload_dataframe_to_gsheet`;
+  no existía ningún hook posterior al upload.
+- La hoja real tenía solo `Sheet1`, 57.395 filas × 20 columnas, fechas ISO en `"FECHA DE LA OFERTA"`,
+  66 meses (2021-06 a 2026-11) y 0 nulos.
+- `transform_global` corre ANTES del transformer local y convierte fechas con `dayfirst=True`; si SAP
+  devolviera strings ISO mixtos podría dejar `NaT` antes del parser local (queda como WARN no bloqueante).
+- El tablero ya estaba en el scheduler como `biciscargapedidos_inc` (3600s/prio3, 24/7 →
+  `cron_biciscargapedidos.log`) y tiene watcher propio; el cambio no altera ninguno de los dos.
+- Se validó el hook contra un spreadsheet temporal en Drive: creó `DATA` + 3 pestañas, la segunda
+  corrida fue idempotente (sin duplicar) y limpió la fila sobrante; el temporal se envió a papelera.
+  NO se ejecutó todavía sobre la hoja de producción.
+- QA: `code-guardian` PASS tras mitigaciones; `config-guardian` PASS.
+
+### Logrado
+- `/srv/etl/tableros/biciscargapedidos/transformer.py` (NUEVO):
+  - `transform(df)` normaliza `"FECHA DE LA OFERTA"` a string `YYYY-MM-DD` con parser robusto
+    (ISO8601 primero, luego `format="mixed", dayfirst=True`, y serial Excel); nulos/`NaT` → `""`.
+  - `post_export_sheets(df, folder_id, spreadsheet_name, query_config)`: hook opcional post-export
+    que particiona por mes `YYYY-MM`, ordena cronológicamente, crea pestañas faltantes, escribe
+    encabezados+filas en chunks de 5000 con `valueInputOption=RAW`, limpia solo el tail sobrante
+    (sin `batchClear` previo), expande el grid, reintenta 429/5xx/401 con `Retry-After` y aplica
+    guard de 10M celdas; idempotente. `DATA` es la primera hoja; los meses van después. Serializa
+    numpy/Decimal/Timestamp/NaT.
+- `/srv/etl/lib/etl_shared.py`: nueva `load_local_transformer_module(tablero_name)`;
+  `load_local_transformer()` queda como wrapper que devuelve `module.transform`.
+- `/srv/etl/lib/etl_sap.py`: en el branch `querygsheet_sap` se carga el módulo local y, tras el
+  upload exitoso, se invoca opcionalmente `local_module.post_export_sheets(final_df, folder_id=...,
+  spreadsheet_name=..., query_config=q)` con `try/except`; si devuelve `False` se loguea
+  `[POST-EXPORT] error`. No afecta a tableros sin el hook.
+- `/srv/etl/tableros/biciscargapedidos/config.json`: se agregó `"tab": "DATA"` a la entrada
+  `querygsheet_sap` "Control Carga de Pedidos Bicis".
+- Documentación actualizada: `docs/diagrama_de_entendimiento.md` §2.1 (entry 29), §3.1 (PASO 3 con
+  `load_local_transformer_module` + PASO post-export + nota 2026-11-24), §5 (`etl_shared.py`),
+  §6 (transformación local), §8 (condición del hook), §9 (`etl_shared`, `etl_sap`, bloque
+  `tableros/<nombre>/transformer.py` y bloque `biciscargapedidos`) y §10 (el hook no cambia el monitoreo).
+  §1 no cambió: no hay entry point nuevo.
+
+### Próximos pasos
+- Ejecutar `python main.py biciscargapedidos` (o esperar el job horario `biciscargapedidos_inc`) para
+  aplicar `DATA` + 66 pestañas mensuales en producción; verificar duración < ventana de lock 15 min y
+  revisar `cron_biciscargapedidos.log`.
+- Evaluar si conviene limpiar pestañas mensuales obsoletas (hoy no se borran).
+- Evaluar mejorar el parser global de fechas (`transform_global`) para evitar NaT con ISO mixtos.
+- Commit/push a Gitea (`origin/master`, repo `aabeijon/ETL`) PENDIENTE de aprobación humana explícita:
+  NO se hizo commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/biciscargapedidos/transformer.py — `transform()` normaliza fecha; `post_export_sheets()` crea pestañas mensuales idempotentes.
+- /srv/etl/lib/etl_shared.py — `load_local_transformer_module()` + wrapper legacy `load_local_transformer()`.
+- /srv/etl/lib/etl_sap.py — hook `post_export_sheets` opcional tras el upload de `querygsheet_sap`.
+- /srv/etl/tableros/biciscargapedidos/config.json — `"tab": "DATA"` en la query export-only.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §2.1, §3.1, §5, §6, §8, §9 y §10 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-24].
+
+---

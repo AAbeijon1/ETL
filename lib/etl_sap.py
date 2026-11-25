@@ -5,7 +5,7 @@ import logging
 import pandas as pd
 from datetime import datetime
 from sqlalchemy import inspect, text
-from lib.etl_shared import EMPRESAS, clean_name, _format_elapsed, load_local_transformer
+from lib.etl_shared import EMPRESAS, clean_name, _format_elapsed, load_local_transformer_module
 from lib.etl_pg import psql_insert_copy, sync_database_tables
 from lib.sap_conn import get_query_from_manager, execute_query_to_df_chunks, get_all_columns, get_incremental_dates
 from lib.transformer import transform_global
@@ -20,6 +20,19 @@ from lib.etl_logger import (
 
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
+
+
+def _run_post_export_sheets(local_module, df, folder_id, file_name, query_config):
+    hook = getattr(local_module, "post_export_sheets", None) if local_module else None
+    if not callable(hook):
+        return
+    try:
+        result = hook(df, folder_id=folder_id, spreadsheet_name=file_name, query_config=query_config)
+    except Exception as e:
+        logger.error(f"[POST-EXPORT] Error en hook de '{file_name}': {e}")
+        return
+    if result is False:
+        logger.error(f"[POST-EXPORT] El hook de '{file_name}' reporto fallo")
 
 
 def process_sap_tablero(engine, config, tablero_name, query_filter=None, incremental_mode=False):
@@ -101,7 +114,8 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
         elif expected_tables and google_sheets:
             log_info("Nota: Google Sheets detectado, no se eliminan tablas de GS")
 
-        local_transform = load_local_transformer(tablero_name)
+        local_module = load_local_transformer_module(tablero_name)
+        local_transform = getattr(local_module, 'transform', None) if local_module else None
 
         for q in queries:
             if isinstance(q, dict) and "querygsheet_sap" in q:
@@ -148,6 +162,7 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                         total_queries += 1
                         total_rows += len(final_df)
                         log_export_ok("GSHEET", file_name, len(final_df))
+                        _run_post_export_sheets(local_module, final_df, folder_id, file_name, q)
                     if q.get("save_json"):
                         json_name = q.get("json_file_name", file_name)
                         if q.get("json_combined"):
