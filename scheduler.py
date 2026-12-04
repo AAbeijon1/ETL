@@ -102,6 +102,15 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_contables_control_fletes.log"),
     },
     {
+        # Stock actual por lote/serie (LESA + RUTA6): snapshot sin fecha.
+        # Sin columna de fecha -> no puede ir en contables_inc (incremental); corre full.
+        "name": "contables_stock_lotes",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "Stock por LOTES / SERIES"],
+        "log": os.path.join(BASE_DIR, "cron_contables_stock_lotes.log"),
+    },
+    {
         "name": "stockmotos",
         "interval": 600,
         "priority": 2,

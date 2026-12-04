@@ -26,6 +26,10 @@
       "query": "Stock Valorizado por Almacén",
       "table_name": "Stock_Valorizado_por_Almacen"
     },
+    {
+      "query": "Stock por LOTES / SERIES",
+      "table_name": "stock_por_lotes_series"
+    },
 
     {
       "query": "Informe Ofertas de Venta_Reporte x Línea (Todas las UN - Sin Filtros)",

@@ -2838,3 +2838,37 @@ Explicar por qué `python main.py contables` "no traía" la tabla de la query nu
 - /srv/etl/docs/MEMORIA.md — esta entrada.
 
 ---
+
+## [2026-12-04] contables: nueva query SAP "Stock por LOTES / SERIES"
+
+### Objetivo
+Agregar al tablero `contables` la query SAP "Stock por LOTES / SERIES" y dejarla lista para que el humano ejecute `python main.py contables`.
+
+### Descubrimientos
+- La query existe con ese nombre exacto en `OUQR` **solo en LESA y RUTA6** (verificado; no está en MELL ni MMSA → `get_query_from_manager` devuelve None y se omiten sin error).
+- SQL idéntico en ambas empresas: `UNION ALL` de stock por lote (`OITM+OBTQ+OBTN` con `ManBtchNum='Y'`) y por serie (`OITM+OSRQ+OSRN` con `ManSerNum='Y'`), `Quantity > 0`; columnas `TipoGestion`, `ItemCode`, `ItemName`, `WhsCode`, `WhsName`, `Lote_Serie`, `FechaFabricacion`, `FechaAdmision`, `Stock` (+ `CompanyDB` que agrega el pipeline).
+- Sin parámetros `[%0]/[%1]` ni columna de fecha → **full snapshot**, no admite `incremental`: `contables_inc` (5 min) la saltea. Se le dio **job horario propio** `contables_stock_lotes` (el humano lo aprobó en la misma sesión).
+- Volumen: 12.805 filas (LESA 9.764 · RUTA6 3.041) — LOTE 2.113 / SERIE 10.692. Carga 4,8 s.
+
+### Logrado
+- `tableros/contables/config.json`: + `{"query": "Stock por LOTES / SERIES", "table_name": "stock_por_lotes_series"}`, insertada tras "Stock Valorizado por Almacén" (config queda con 20 queries SAP y 25 tablas; JSON válido, tablas únicas).
+- Carga real (`main.py contables sap "Stock por LOTES / SERIES"`): tabla `stock_por_lotes_series` creada con 12.805 filas, 10 columnas (todas TEXT), exit 0 en 7 s.
+- Validador (`main_validador.py contables "Stock por LOTES / SERIES"`): ROW COUNT 12.805 = 12.805, `WhsCode` OK 640.753, `Stock` OK 132.747, `FechaFabricacion`/`FechaAdmision` SKIP (date) → **TODO COINCIDE**.
+- `scheduler.py`: + job `contables_stock_lotes` (3600s/prio3, 24/7, `main.py contables sap "Stock por LOTES / SERIES"` → `cron_contables_stock_lotes.log`), insertado tras `contables_control_fletes`; **SCHEDULE 58→59**.
+- `logrotate.conf`: + bloque `cron_contables_stock_lotes.log`.
+- Documentación: §1/§2.1 (SCHEDULE 59 + lista), §5 (log), §8 (contables 19→20 SAP, 14→15 full, 24→25 tablas + detalle) y §9 del diagrama; AGENTS §8.1 (59 entradas, historial y fila); esta entrada.
+
+### Próximos pasos
+- El humano ejecuta `python main.py contables` (full, ~26 min). ⚠ El lock se toma a nivel tablero: si el scheduler está corriendo `contables_inc`/`contables_siomaa` en ese instante, la corrida manual sale con `[SKIP] Proceso en curso (etl_contables.lock)` y exit 0 (reintentar).
+- Primera corrida automática de `contables_stock_lotes`: puede salir `[SKIP]` si coincide con el full manual (se reintenta en la hora siguiente).
+- Commit/push a Gitea (`origin/master`) — aprobado por el humano el 2026-12-04; ejecutado al cierre de la sesión.
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — + "Stock por LOTES / SERIES" → `stock_por_lotes_series`.
+- /srv/etl/scheduler.py — job `contables_stock_lotes`; SCHEDULE 59.
+- /srv/etl/logrotate.conf — bloque del log nuevo.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §5, §8 y §9 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 actualizado.
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---
