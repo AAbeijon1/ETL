@@ -43,6 +43,10 @@
       "query": "PENDIENTES DE ENTREGA MOTOS",
       "table_name": "pendientesdeentrega"
     },
+    {
+      "query": "Pendientes de entrega LG",
+      "table_name": "pendientes_de_entrega_lg"
+    },
 
     {
       "query": "Motos_Control Fletes",

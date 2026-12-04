@@ -2872,3 +2872,37 @@ Agregar al tablero `contables` la query SAP "Stock por LOTES / SERIES" y dejarla
 - /srv/etl/docs/MEMORIA.md — esta entrada.
 
 ---
+
+## [2026-12-04] contables: nueva query SAP "Pendientes de entrega LG"
+
+### Objetivo
+Agregar al tablero `contables` la query SAP "Pendientes de entrega LG" a pedido del humano.
+
+### Descubrimientos
+- Existe con ese nombre exacto en `OUQR` en las **4 empresas** (LESA/RUTA6/MELL/MMSA) y el SQL es idéntico (1.010 chars).
+- SQL: `ORDR+RDR1` con `CANCELED='N'`, `DocStatus='O'`, `LineStatus='O'`, `OpenQty>0`; columnas `DocEntry`, `Nro Orden Venta`, `Fecha Orden`, `Código/Nombre Cliente`, `Código/Descripción Artículo`, `Cantidad Pedida`, `Cantidad Pendiente de Entrega`, `Precio de Venta`, `Condición de IVA`, `Monto Pendiente Bruto`, `Dto.`, `Monto Pendiente Neto`, `Monto Pendiente con IVA` (+ `CompanyDB`).
+- Sin parámetros `[%0]/[%1]` y **sin filtro de fecha** (es un snapshot de pendientes, no un histórico) → no admite incremental: `contables_inc` la saltea. Se le dio **job horario propio** `contables_pendientes_lg` (aprobado por el humano en la misma sesión).
+- Volumen: 11.053 filas (LESA 7.158 · RUTA6 1.752 · MELL 176 · MMSA 1.967). Carga 5,5 s.
+
+### Logrado
+- `tableros/contables/config.json`: + `{"query": "Pendientes de entrega LG", "table_name": "pendientes_de_entrega_lg"}`, insertada tras "PENDIENTES DE ENTREGA MOTOS" (config queda con 21 queries SAP y 26 tablas; JSON válido, tablas únicas).
+- Carga real (`main.py contables sap "Pendientes de entrega LG"`): tabla creada con 11.053 filas, exit 0 en 8 s.
+- Validador (`main_validador.py contables "Pendientes de entrega LG"`): ROW COUNT 11.053 = 11.053; 9 columnas OK (DocEntry, Nro Orden Venta, Cantidad Pedida, Cantidad Pendiente de Entrega, Precio de Venta, Monto Bruto/Neto/con IVA, Dto.); `Fecha Orden` SKIP (date) → **TODO COINCIDE**.
+- `scheduler.py`: + job `contables_pendientes_lg` (3600s/prio3, 24/7, `main.py contables sap "Pendientes de entrega LG"` → `cron_contables_pendientes_lg.log`), insertado tras `contables_stock_lotes`; **SCHEDULE 59→60**.
+- `logrotate.conf`: + bloque `cron_contables_pendientes_lg.log`.
+- Documentación: §1/§2.1 (SCHEDULE 60 + lista), §5 (log), §8 (contables 20→21 SAP, 15→16 full, 25→26 tablas + detalle) y §9 del diagrama; AGENTS §8.1 (60 entradas, historial y fila); esta entrada.
+- Nota operativa: el primer intento de carga chocó con `contables_inc` (lock `etl_contables.lock`) y salió con `[SKIP] Proceso en curso`; se reintentó a los 45 s y cargó OK.
+
+### Próximos pasos
+- Primera corrida automática de `contables_pendientes_lg`: si coincide con el incremental o con un full manual, sale `[SKIP]` y reintenta en la hora siguiente.
+- Commit/push a Gitea (`origin/master`) — aprobado por el humano el 2026-12-04; ejecutado al cierre de la sesión.
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — + "Pendientes de entrega LG" → `pendientes_de_entrega_lg`.
+- /srv/etl/scheduler.py — job `contables_pendientes_lg`; SCHEDULE 60.
+- /srv/etl/logrotate.conf — bloque del log nuevo.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §5, §8 y §9 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 actualizado.
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---

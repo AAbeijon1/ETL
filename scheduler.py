@@ -111,6 +111,15 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_contables_stock_lotes.log"),
     },
     {
+        # Pendientes de entrega LG (4 empresas): snapshot sin fecha.
+        # Sin columna de fecha -> no puede ir en contables_inc (incremental); corre full.
+        "name": "contables_pendientes_lg",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "Pendientes de entrega LG"],
+        "log": os.path.join(BASE_DIR, "cron_contables_pendientes_lg.log"),
+    },
+    {
         "name": "stockmotos",
         "interval": 600,
         "priority": 2,
