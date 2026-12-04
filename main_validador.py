@@ -688,6 +688,10 @@ def validate_sqlserver(tablero_name, engine, sqlserver_queries, query_filter):
         if query_filter and query_filter.lower() not in query_name.lower():
             print(f"  * [SKIP] {query_name} no coincide con filtro '{query_filter}'")
             continue
+        if isinstance(sq, dict) and sq.get("validate") is False:
+            print(f"  * SQL Server: {query_name} [SKIP - validate=false]")
+            total_not_validated += 1
+            continue
         print(f"\n  * SQL Server: {query_name} -> {table_name}")
 
         if not sql:

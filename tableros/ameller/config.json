@@ -16,6 +16,19 @@
     {
       "query": "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL.",
       "table_name": "ReportedeGestinVentasConsolidadoVBAULERASYPUBL"
+    },
+    {
+      "query": "Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas",
+      "table_name": "universo_cobranzas_apertura_valores_retenciones_ofertas"
+    }
+  ],
+  "sqlserver_queries": [
+    {
+      "query": "Programa de Producción por Línea",
+      "connection": "imrp",
+      "sql": "SELECT SectoresID, SectoresNom FROM dbo.SECTORES WHERE SectoresHorIni <> '00:00:00' ORDER BY SectoresNom",
+      "table_name": "programa_produccion_linea",
+      "validate": false
     }
   ]
 }

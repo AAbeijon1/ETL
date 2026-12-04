@@ -55,6 +55,10 @@ def process_sqlserver_tablero(engine, config, tablero_name, incremental_mode=Fal
             if local_transform:
                 df_batch = local_transform(df_batch)
 
+            if df_batch is None or df_batch.empty:
+                log_info("[WARN] Sin datos después del transformer; se conserva la tabla")
+                continue
+
             log_table_prepared(table_name, len(df_batch.columns))
             with engine.begin() as conn:
                 df_batch.to_sql(
