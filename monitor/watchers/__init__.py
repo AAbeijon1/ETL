@@ -11,6 +11,7 @@ from .carros import CarrosWatcher
 from .contables_depc import ContablesDepcWatcher
 from .crediticios import CrediticiosWatcher, GestionComprasWatcher, TransportePlantaWatcher
 from .biciscargapedidos import BicisCargaPedidosWatcher
+from .bicicletas_datos import BicicletasDatosWatcher
 from .stockmotos import StockmotosWatcher
 from .javi import JaviWatcher
 from .nuevos import (
@@ -54,6 +55,7 @@ WATCHERS = {
     "compras": ComprasWatcher,
     "comex": ComexWatcher,
     "biciscargapedidos": BicisCargaPedidosWatcher,
+    "bicicletas_datos": BicicletasDatosWatcher,
     "stockmotos": StockmotosWatcher,
     "javi": JaviWatcher,
     "bicicletas": BicicletasWatcher,

@@ -122,12 +122,18 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                 query_name = q["querygsheet_sap"]
                 folder_id = q["gsheet"]
                 file_name = q.get("file_name", clean_name(query_name))
+                query_aliases = q.get("query_aliases")
+                if not isinstance(query_aliases, dict):
+                    query_aliases = {}
                 if query_filter and query_filter.lower() not in query_name.lower():
                     continue
                 log_export_start("GSHEET", query_name)
                 df_full = []
                 for empresa in EMPRESAS:
-                    query_sql = get_query_from_manager(empresa, query_name)
+                    source_query = query_aliases.get(empresa, query_name)
+                    if source_query != query_name:
+                        log_info(f"[ALIAS] {empresa}: '{query_name}' -> '{source_query}'")
+                    query_sql = get_query_from_manager(empresa, source_query)
                     if not query_sql: continue
                     empresa_total = 0
                     for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):

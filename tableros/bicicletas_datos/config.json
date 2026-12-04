@@ -1,0 +1,66 @@
+{
+  "use_checkpoint": true,
+  "queries": [
+    {
+      "querygsheet_sap": "Clientes UN Bicicletas_Atributos",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "Clientes UN Bicicletas_Atributos"
+    },
+    {
+      "querygsheet_sap": "Control OV_Zona y Subzona Bicicletas",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "Control OV_Zona y Subzona Bicicletas"
+    },
+    {
+      "querygsheet_sap": "Entrega por series BICICLETAS",
+      "query_aliases": {"MMSA": "Entregas por Series BICICLETAS"},
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "Entrega por series BICICLETAS"
+    },
+    {
+      "querygsheet_sap": "Informe de Facturación - UN Bicicletas",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "Informe de Facturación - UN Bicicletas"
+    },
+    {
+      "querygsheet_sap": "STOCK x Almacén BICIS",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "STOCK x Almacén BICIS"
+    },
+    {
+      "querygsheet_sap": "Stock x Almacén REP y ACC",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "Stock x Almacén REP y ACC"
+    },
+    {
+      "querygsheet_sap": "Control Carga de Pedidos Bicis",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "Carga de Pedidos Bicis - data"
+    },
+    {
+      "querygsheet_sap": "STOCK x Almacén UN Bicicletas",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "STOCK x Almacén UN Bicicletas"
+    },
+    {
+      "querygsheet_sap": "Stock x Almacén Cubiertas Pirelli",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "Stock x Almacén Cubiertas Pirelli"
+    },
+    {
+      "querygsheet_sap": "Stock x Almacén DT SWISS",
+      "gsheet": "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo",
+      "file_name": "Bicicletas-Control Carga de Pedidos",
+      "tab": "Stock x Almacén DT SWISS - MELL"
+    }
+  ]
+}
