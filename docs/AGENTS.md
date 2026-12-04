@@ -82,7 +82,7 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
 2.  **Sincronización de Esquema**: `etl_pg.py` elimina tablas en Postgres que ya no están en la configuración (`DROP CASCADE`).
 3.  **Extracción Multi-Empresa**: SAP queries se corren contra LESA, RUTA6, MELL, MMSA. La columna `CompanyDB` es OBLIGATORIA para distinguir el origen.
 4.  **Bulk Loading**: NUNCA usar `df.to_sql(..., method=None)`. Siempre usar `method=psql_insert_copy` para aprovechar `COPY FROM STDIN`.
-5.  **Locks Anti-solapamiento**: El sistema usa `/srv/etl/.locks/` con PIDs y timestamps. Expira en 15 min.
+5.  **Locks Anti-solapamiento**: El sistema usa `/srv/etl/.locks/` con PIDs y timestamps. Expira por edad a los **90 min** desde 2026-12-04 (antes 15; `sap_full` tarda 51-60 min y el full de contables ~26 min). Un PID muerto libera el lock al instante. Los runners export-only mantienen 15 min.
 6.  **Transformación**:
     *   **Global**: `lib/transformer.py` (Normalización de fechas y CompanyDB).
     *   **Local**: `tableros/<nombre>/transformer.py` (Lógica de negocio específica).
@@ -107,9 +107,9 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
 
 ## 4. Troubleshooting y Diagnóstico
 
-*   **Logs**: Los pipelines escriben en `cron_sap.log`, `cron_sheets.log`, `cron_siomal.log`, `cron_inc.log`, `cron_crediticios.log`, `cron_carros.log`. El scheduler escribe en `cron_scheduler.log`.
+*   **Logs**: Los pipelines escriben en `cron_sap.log`, `cron_sheets.log`, `cron_siomal.log`, `cron_inc.log`, `cron_crediticios.log`, `cron_carros.log`, `cron_bicicletas_datos.log`. El scheduler escribe en `cron_scheduler.log`.
 *   **Diferencia de datos**: Usar `python main_validador.py <tablero>` para ver en qué columna y empresa está la discrepancia.
-*   **Locks trabados**: Si un proceso falla críticamente, el lock en `/srv/etl/.locks/` podría persistir. El sistema lo limpia tras 15 min, o puede hacerse manual.
+*   **Locks trabados**: Si un proceso falla críticamente, el lock en `/srv/etl/.locks/` podría persistir. El sistema lo limpia al instante si el PID está muerto, o por edad a los 90 min (runners export-only: 15 min); también puede hacerse manual.
 *   **Queries SAP no encontradas**: Verificar `lib/consultar_queries_empresas.py` para ver si la query existe en el Query Manager de las 4 empresas.
 *   **Backfill AD (manual)**: `scripts/ad_activity_backfill.py` imprime a stdout (no escribe `cron_*.log`), usa el lock `.locks/etl_ad_activity.lock` y carga en el PostgreSQL externo `activity-user` (config en `conf/ad.env` y `conf/activity_user.env`). No se valida con `main_validador.py`.
 
@@ -134,7 +134,7 @@ Un tablero puede declarar solo `google_sheets` en su config.json (hoy no hay nin
 ```
 
 ### Tableros Híbridos
-Tableros que combinan múltiples fuentes (ej: `contables` tiene `queries` + `google_sheets` + `siomaa_queries` + `depc_queries`; **ya no** `sqlserver_queries` desde 2026-10-30):
+Tableros que combinan múltiples fuentes (ej: `contables` tiene `queries` + `google_sheets` + `siomaa_queries` + `depc_queries`; **ya no** `sqlserver_queries` desde 2026-10-30; `ameller` es híbrido desde 2026-11-26 con **5 `queries` SAP** (5ª agregada 2026-11-27: "Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas") + 1 `sqlserver_queries`):
 - Se procesan en orden: Google Sheets → Siomaa → DEPC → SQL Server → SQLite → SAP
 - Cada fuente actualiza su tabla correspondiente
 - Los dependientes Siomaa (`siomaavs`, `tiers`) se actualizan SOLO vía el filtro de fuente `main.py siomaa`; NO hay triggers automáticos (ver §10)
@@ -176,8 +176,8 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 
 ### 8.1 Schedule de Pipelines
 
-> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **54 entradas**.
-> Historial: 2026-11-24 `dario_gomez` (full SAP 6 queries + copia full Siomaa, 86400s/prio3, ventana 02-06, timeout 900 → `cron_dario_gomez.log`) 53→54; 2026-11-18 `calidad_series` 3600s/prio3 → **1800s (30 min)/prio2 + `timeout: 900`** (jobs prio3 46→45) para bajar la divergencia del dashboard Metabase 532 (lee la DB `calidad`) con el tablero hermano `series_retenidas_y_en_proceso` (DB 246, misma query); 2026-11-17 `calidad_series` (SAP full "Series" 3600s/prio3 → `cron_calidad.log`) 52→53; 2026-11-11 se documentó `asignaciones_repuestos` (runner export-only JSON 3600s/prio3 → `cron_asignaciones_repuestos.log`); la lista/nota decía 50 pero el código real ya tenía 51 entradas (faltaba `asignaciones_repuestos`) y `contables_aging` llevó el total a 52. 2026-11-05: `contables_aging` (SAP full "Aging" 3600s/prio3 → `cron_contables_aging.log`) 51→52 y `ameller` 49→50; 2026-11-04: `control_stock` 48→49; 2026-11-02: `contables_balance` 47→48; 2026-10-31: baja de `finanzas_sheets` 48→47. Ante duda, el código manda.
+> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **58 entradas**.
+> Historial: 2026-12-04 `contables_planeamiento` y `contables_control_fletes` (jobs horarios 3600s/prio3, 24/7, `main.py contables sap "<filtro>"` → `cron_contables_planeamiento.log` / `cron_contables_control_fletes.log`; queries maestras `OITM` sin columna de fecha → no pueden ir en `contables_inc` y solo se refrescaban en `sap_full`; "Modelo y Codigo Planeamiento" → `Modelo_y_Codigo_Planeamiento`, solo LESA, 2.139 filas; "Motos_Control Fletes" → `Motos_Control_Fletes`, LESA 3.265 + RUTA6 373 = 3.638 filas; 56→58); 2026-11-27 `bicicletas_datos` (tablero export-only nuevo: 10 queries SAP → pestañas del Sheet `Bicicletas-Control Carga de Pedidos`, 3600s/prio3 → `cron_bicicletas_datos.log`) 55→56; 2026-11-27 `ameller` suma una 5ª query SAP ("Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas" → `universo_cobranzas_apertura_valores_retenciones_ofertas`, full; 146.167 filas) **sin job nuevo (SCHEDULE sigue 55)** y `programa_produccion` pasa a lock propio `etl_programa_produccion.lock` (LOCK_MAP 22→23; `ameller` SAP sigue en `etl_sap.lock`; el scheduler sincrónico aún lo bloquea durante `sap_full`); 2026-11-26 `programa_produccion` (`main.py ameller sqlserver`, 600s/prio2/timeout 900 → `cron_ameller.log` COMPARTIDO con `ameller` SAP; Programa de Producción por Línea desde SQL Server IMRP, tabla `programa_produccion_linea`) 54→55; 2026-11-24 `dario_gomez` (full SAP 6 queries + copia full Siomaa, 86400s/prio3, ventana 02-06, timeout 900 → `cron_dario_gomez.log`) 53→54; 2026-11-18 `calidad_series` 3600s/prio3 → **1800s (30 min)/prio2 + `timeout: 900`** (jobs prio3 46→45) para bajar la divergencia del dashboard Metabase 532 (lee la DB `calidad`) con el tablero hermano `series_retenidas_y_en_proceso` (DB 246, misma query); 2026-11-17 `calidad_series` (SAP full "Series" 3600s/prio3 → `cron_calidad.log`) 52→53; 2026-11-11 se documentó `asignaciones_repuestos` (runner export-only JSON 3600s/prio3 → `cron_asignaciones_repuestos.log`); la lista/nota decía 50 pero el código real ya tenía 51 entradas (faltaba `asignaciones_repuestos`) y `contables_aging` llevó el total a 52. 2026-11-05: `contables_aging` (SAP full "Aging" 3600s/prio3 → `cron_contables_aging.log`) 51→52 y `ameller` 49→50; 2026-11-04: `control_stock` 48→49; 2026-11-02: `contables_balance` 47→48; 2026-10-31: baja de `finanzas_sheets` 48→47. Ante duda, el código manda.
 
 | Pipeline | Intervalo | Prioridad | Ventana | Log |
 |----------|-----------|-----------|---------|-----|
@@ -187,6 +187,8 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 | contables_tiposcambio | 3600s (1 hora) | 3 | 24/7 | `cron_contables_tiposcambio.log` |
 | contables_balance | 3600s (1 hora) | 3 | 24/7 | `cron_contables_balance.log` |
 | contables_aging | 3600s (1 hora) | 3 | 24/7 | `cron_contables_aging.log` |
+| contables_planeamiento | 3600s (1 hora) | 3 | 24/7 | `cron_contables_planeamiento.log` (SAP full "Modelo y Codigo Planeamiento", solo LESA) |
+| contables_control_fletes | 3600s (1 hora) | 3 | 24/7 | `cron_contables_control_fletes.log` (SAP full "Motos_Control Fletes", LESA+RUTA6) |
 | asignaciones_repuestos | 3600s (1 hora) | 3 | 24/7 | `cron_asignaciones_repuestos.log` (runner export-only JSON, LESA/RUTA6/MMSA) |
 | calidad_inc | 3600s (1 hora) | 3 | 24/7 | `cron_calidad.log` |
 | calidad_full | 86400s (24 horas) | 3 | 24/7 | `cron_calidad.log` (compartido con calidad_inc) |
@@ -198,10 +200,12 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 | sap_full | 28800s (8 horas) | 4 | 24/7 | `cron_sap.log` (timeout 7200, max_delay 7200) |
 | siomaa | 86400s (24 horas) | 3 | 00:00-06:00 | `cron_siomal.log` |
 | dario_gomez | 86400s (24 horas) | 3 | 02:00-06:00 | `cron_dario_gomez.log` (full SAP 6 queries LESA/RUTA6 + copia full Siomaa, timeout 900) |
+| bicicletas_datos | 3600s (1 hora) | 3 | 24/7 | `cron_bicicletas_datos.log` (export-only 10 queries SAP → pestañas del Sheet `Bicicletas-Control Carga de Pedidos`; `query_aliases` para `Entrega por series`) |
 | carros | 1800s (30 min) | 3 | 24/7 | `cron_carros.log` |
 | contables_depc | 1800s (30 min) | 3 | 24/7 | `cron_contables_depc.log` |
 | control_stock | 3600s (1 hora) | 3 | 24/7 | `cron_control_stock.log` |
 | ameller | 3600s (1 hora) | 3 | 24/7 | `cron_ameller.log` |
+| programa_produccion | 600s (10 min) | 2 | 24/7 | `cron_ameller.log` (compartido con `ameller`; `main.py ameller sqlserver`, timeout 900, lock propio `etl_programa_produccion.lock` desde 2026-11-27) |
 
 ### 8.2 Mecanismo
 - **Lock único**: `etl_scheduler.lock` evita ejecuciones concurrentes
@@ -276,7 +280,7 @@ Los triggers `_trigger_siomaavs_update()` / `_trigger_tiers_update()` **YA NO EX
 - `PENDIENTES DE ENTREGA` no tiene parámetros SAP [%0]/[%1] → solo full load
 - Queries con `incremental.run_separate: true` (2026-10-08, primer uso en el repo: Gastos Fijos de contables) se saltan en el barrido incremental SIN filtro de query (log "programada por separado (run_separate)") y corren por su propio job horario (`contables_gastosfijos`, cada 1h)
 - En modo incremental se puede filtrar por query: `python main.py <tablero> <fuente> incremental "<filtro query>"` (args[3], 2026-10-08) — con filtro seteado NO se aplica el skip por run_separate
-- Lock file: `/srv/etl/.locks/cron_inc.lock` con expiración 15 min
+- Lock: el del tablero (ej. `.locks/etl_contables.lock` para `main.py contables sap incremental`) con expiración por edad de 90 min desde 2026-12-04 (antes 15; PID muerto → liberación inmediata)
 
 ## 13. Git / Gitea — Configuración y Push (para que «no falle» cada commit)
 

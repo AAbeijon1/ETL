@@ -78,8 +78,18 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 > (verificado en `lib/etl_cli.py`). El flag `use_checkpoint` aparece en los config.json de
 > algunos tableros pero **NO está implementado** (no hay lógica que lo lea).
 >
-> **NOTA (2026-09-30, actualizado 2026-11-24):** El ENTRY POINT 1 (cron → scheduler.py) ganó pipelines:
-> SCHEDULE = 54 entradas (2026-11-24: + `dario_gomez` — `main.py dario_gomez` full diario de las 6 queries
+> **NOTA (2026-11-24, tableros export-only):** `python main.py <tablero>` **NO ejecuta** los
+> tableros export-only (runner). Caso concreto: `python main.py asignaciones_repuestos` termina
+> sin hacer nada y exit=0, porque `lib/etl_cli.py` recorre las claves del config (`queries`,
+> `google_sheets`, `siomaa_queries`, ...) y estos configs solo tienen
+> `query` / `drive_folder_id` / `file_name` (sin `queries`, sin `table_name`). El entrypoint
+> correcto de estos tableros es el **runner** (`python scripts/<tablero>_runner.py`) o el
+> **scheduler** (job homónimo). Renombrar el JSON de Drive o la query en SAP **NO** cambia el
+> entrypoint: si el JSON no trae datos, el problema está en el `query` del config vs. el nombre
+> real de la query en el Query Manager.
+>
+> **NOTA (2026-09-30, actualizado 2026-12-04):** El ENTRY POINT 1 (cron → scheduler.py) ganó pipelines:
+> SCHEDULE = **58 entradas** (2026-12-04: + `contables_planeamiento` y `contables_control_fletes` — jobs horarios 3600s/prio3, 24/7, `main.py contables sap "<filtro>"` para las 2 queries nuevas del tablero `contables`: "Modelo y Codigo Planeamiento" → `Modelo_y_Codigo_Planeamiento` (SOLO LESA, 2.139 filas) y "Motos_Control Fletes" → `Motos_Control_Fletes` (LESA 3.265 + RUTA6 373 = 3.638 filas; no existe en MELL/MMSA) → `cron_contables_planeamiento.log` y `cron_contables_control_fletes.log`; 56→58; son maestros `OITM` SIN columna de fecha → NO pueden ir en `contables_inc` (incremental): el job de 5 min las saltea con "[SKIP] no tiene configuración incremental" y solo se refrescaban en `sap_full` (cada 8 h); ver §3.1, §5 y §8; 2026-11-27: + `bicicletas_datos` — tablero export-only nuevo, 10 `querygsheet_sap` → pestañas del Sheet `Bicicletas-Control Carga de Pedidos` (misma spreadsheet de `biciscargapedidos`), 3600s/prio3, 24/7 → `cron_bicicletas_datos.log`; 55→56; usa `query_aliases` y NO crea tablas PostgreSQL; ver §3.14; 2026-11-27: el tablero `ameller` suma una 5ª query SAP "Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas" → `universo_cobranzas_apertura_valores_retenciones_ofertas`, **sin job nuevo**; además `programa_produccion` pasa a lock propio `etl_programa_produccion.lock` — ver §4; 2026-11-26: + `programa_produccion` — `main.py ameller sqlserver` (Programa de Producción por Línea, SQL Server IMRP) cada 600s/prio2/timeout 900 → `cron_ameller.log` COMPARTIDO con `ameller` SAP; 54→55; ver §3.12; 2026-11-24: + `dario_gomez` — `main.py dario_gomez` full diario de las 6 queries
 > SAP del tablero (solo LESA/RUTA6) + copia full de `siomaa.patentamientos`, 86400s/prio3, ventana
 > 02:00-06:00, `timeout: 900` → `cron_dario_gomez.log`; lock propio `etl_dario_gomez.lock`, watcher
 > `DarioGomezWatcher` y bloque logrotate; 53→54. Se ubicó después de `siomaa` (00-06) y `sap_full`
@@ -174,7 +184,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │           ├─▶ SÍ → carga timestamps de última ejecución por pipeline                        │
 │    │           └─▶ NO → inicializa todo a 0.0                                                    │
 │    │                                                                                             │
-│    │     ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 54 pipelines — ver NOTA al final del bloque):                                             │
+│    │     ├─▶ POR CADA pipeline en SCHEDULE (el código real tiene 58 pipelines — ver NOTA al final del bloque):                                             │
 │    │     ├── 1.  contables_inc       (300s,   prio=1, ventana=24/7)                             │
 │    │     ├── 2.  sheets              (1800s,  prio=2, ventana=24/7)                             │
 │    │     ├── 3.  contables_siomaa    (600s,   prio=2, ventana=24/7)                             │
@@ -205,6 +215,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     ├── 27. gestioncompras      (3600s,  prio=3, ventana=24/7)  ▲ 2026-11-12: 3 querygsheet_sap → DATOS_METABASE con 3 pestañas + 2 JSON en la misma carpeta Drive (DATOS_METABASE.json = 2 queries combinadas; Entrada_de_mercaderia_Pedido_Solped.json separado con json_combined=false)   │
 │    │     ├── 28. asignaciones        (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 29. biciscargapedidos_inc (3600s, prio=3, ventana=24/7)  ▲ 2026-11-24: hook post-export local → DATA + pestañas mensuales YYYY-MM (export-only, sin PG) │
+│    │     ├── 29b. bicicletas_datos   (3600s,  prio=3, ventana=24/7)  ▲ 2026-11-27: NUEVO main.py bicicletas_datos → cron_bicicletas_datos.log; export-only 10 querygsheet_sap a pestañas del MISMO Sheet "Bicicletas-Control Carga de Pedidos" (folder 1RUd97...), sin PG; `query_aliases` MMSA→"Entregas por Series BICICLETAS" (entrada 30 del SCHEDULE real, se rotula 29b para no renumerar) │
 │    │     ├── 30. bicicletas_inc      (86400s, prio=3, ventana=24/7) ▲ 2026-10-01: pasó de 3600s a 86400s (1/día)   │
 │    │     ├── 31. lys_inc             (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 32. tiers_inc           (3600s,  prio=3, ventana=24/7)                             │
@@ -217,7 +228,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     ├── 39. contables_depc      (1800s,  prio=3, ventana=24/7)  ▲ 2026-10-27: pasó de 14400s a 1800s (30 min) │
 │    │     ├── 40. gestion_ventas_repuestos (3600s,  prio=3, ventana=24/7)                        │
 │    │     ├── 41. pendientes_repuestos (3600s,   prio=3, ventana=24/7)  ▲ 2026-10-08: NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV+REM" (query renombrada 2026-11-04: antes "OV+OFV", el negocio agregó remitos) → cron_pendientes_repuestos.log │
-│    │     ├── 42. asignaciones_repuestos (3600s, prio=3, ventana=24/7)  ▲ 2026-11-11: NUEVO runner export-only JSON "Qy Asignaciones (OV + Ofertas) -  REPUESTOS" (doble espacio; RUTA6 la tiene con uno solo) → cron_asignaciones_repuestos.log; EMPRESAS LESA/RUTA6/MMSA (MELL sin la query → no se consulta); Shared Drive "Repuestos"; 7.892 filas (LESA 5.372 + RUTA6 807 + MMSA 1.713) │
+│    │     ├── 42. asignaciones_repuestos (3600s, prio=3, ventana=24/7)  ▲ 2026-11-11: NUEVO runner export-only JSON → cron_asignaciones_repuestos.log; EMPRESAS LESA/RUTA6/MMSA (MELL sin la query → no se consulta); Shared Drive "Repuestos". 2026-11-24: query renombrada en SAP a "Qy Asignaciones (OV + Ofertas) - REPUESTOS (json)" (antes "-  REPUESTOS" con DOBLE espacio) y config actualizado → 6.445 filas (LESA 4.008 + RUTA6 974 + MMSA 1.463) │
 │    │     ├── 43. pendientes_entrega_motos_jt (3600s, prio=3, ventana=24/7)                      │
 │    │     ├── 44. ventas_pendientes  (3600s, prio=3, ventana=24/7)  ▲ 2026-10-27: NUEVO main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" (full) → cron_ventas_pendientes.log; pendientes_de_entrega_motos pasó de 8h a 1h │
 │    │     ├── 45. ventas_facturacion (3600s, prio=3, ventana=24/7)  ▲ 2026-10-27: NUEVO main.py ventas sap "INFORME DE FACTURACION" (full) → cron_ventas_facturacion.log; informe_de_facturacion_motos pasó de 8h a 1h │
@@ -225,10 +236,13 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     ├── 47. contables_tiposcambio (3600s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py contables sap "Tipos de cambio" (full, filtro query, sin incremental) → cron_contables_tiposcambio.log; tabla tipos_de_cambio — pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY, desde ORTT), SOLO LESA (1.400 filas) │
 │    │     ├── 48. contables_balance   (3600s, prio=3, ventana=24/7)  ▲ 2026-11-02: NUEVO main.py contables sap "Balance Provisional" (full, filtro query) → cron_contables_balance.log; 4 empresas (LESA/RUTA6/MELL/MMSA), params [%0]/[%1], salida agregada por cuenta SIN columna de fecha → full load (DROP + recarga); 2.673 filas │
 │    │     ├── 49. contables_aging     (3600s, prio=3, ventana=24/7)  ▲ 2026-11-05: NUEVO main.py contables sap "Aging" (full, filtro query) → cron_contables_aging.log; corre 2 queries: "Aging de clientes LG" → aging_clientes (4 empresas, 11.231 filas: LESA 6.900 / RUTA6 997 / MELL 611 / MMSA 2.723) y "Aging de proveedores LG" → aging_proveedores (4 empresas, 6.469 filas: LESA 4.612 / RUTA6 736 / MELL 173 / MMSA 948); sin params [%0]/[%1], Días/Rango de Mora contra CURRENT_DATE → snapshot a hoy → full load DROP + recarga; insertado tras contables_balance │
+│    │     ├── 49.1 contables_planeamiento (3600s, prio=3, ventana=24/7)  ▲ 2026-12-04: NUEVO main.py contables sap "Modelo y Codigo Planeamiento" (full, filtro query) → cron_contables_planeamiento.log; maestro OITM → Modelo_y_Codigo_Planeamiento (SOLO LESA; verificado en OUQR: no existe en RUTA6/MELL/MMSA; 2.139 filas, 10 columnas); sin columna de fecha → NO puede ir en contables_inc (incremental) │
+│    │     ├── 49.2 contables_control_fletes (3600s, prio=3, ventana=24/7)  ▲ 2026-12-04: NUEVO main.py contables sap "Motos_Control Fletes" (full, filtro query) → cron_contables_control_fletes.log; maestro OITM → Motos_Control_Fletes (LESA 3.265 + RUTA6 373 = 3.638 filas, 10 columnas; no existe en MELL/MMSA); sin columna de fecha → NO puede ir en contables_inc (incremental) │
 │    │     ├── 50. calidad_full         (86400s, prio=3, ventana=24/7)  ▲ 2026-10-30: NUEVO main.py calidad sap (FULL) → cron_calidad.log COMPARTIDO con calidad_inc (el watcher existente monitorea ambos); complementa el incremental horario (calidad_inc recorre solo queries con incremental) │
 │    │     ├── 51. calidad_series       (1800s, prio=2, ventana=24/7, timeout=900)  ▲ 2026-11-17: NUEVO main.py calidad sap "Series" → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full; refresca SOLO las 2 tablas full de Series (Series_retenidas_y_en_proceso_planta + Series_todos_los_almacenes_calidad, ~9 s) con refresh ATÓMICO (staging + swap); NO toca la tabla de transferencias (597k filas). 2026-11-18: 3600s/prio3 → 1800s/prio2/timeout900 porque el dashboard 532 (DB calidad) divergía hasta ~68 min del tablero hermano series_retenidas_y_en_proceso (DB 246, misma query); jobs prio3 46→45 │
 │    │     ├── 52. control_stock       (3600s, prio=3, ventana=24/7)  ▲ 2026-11-04: NUEVO main.py control_stock sap (SAP-only full load) → cron_control_stock.log; 2026-11-05: query cambiada a "Stock x almacén motos" (antes "Almacenes de Tránsito: control de stock"), existe SOLO en LESA (1.386) y RUTA6 (428); MELL/MMSA NO la tienen → skip silencioso; sin parámetros [%0]/[%1], sin schema hardcodeado; tabla control_stock; 1.814 filas, 15 columnas; sin incremental, sin transformer local.│
-│    │     └── 53. ameller             (3600s, prio=3, ventana=24/7)  ▲ 2026-11-05: NUEVO main.py ameller sap (SAP-only full load) → cron_ameller.log; query "Historia de Cta. Cte." en 4 empresas (LESA/RUTA6/MELL/MMSA), sin parámetros [%0]/[%1], sin schema hardcodeado; tabla historia_de_cta_cte (367.776 filas, 15 columnas incl. CompanyDB); 2026-11-16: + query "Ingreso de cheques" (solo LESA, RUTA6/MELL/MMSA skip silencioso; 81.024 filas, 4 columnas) → tabla ingreso_de_cheques; 2026-11-20: + 2 queries "BANCOS - Universo cobranzas (Agrupado - Créditos)" → bancos_universo_cobranzas_agrupado_creditos (4 empresas; 69.972 filas) y "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL." → ReportedeGestinVentasConsolidadoVBAULERASYPUBL (4 empresas; 446.310 filas); total 4 queries / 4 tablas; sin incremental, sin transformer local; insertado tras control_stock.│
+│    │     └── 53. ameller             (3600s, prio=3, ventana=24/7)  ▲ 2026-11-05: NUEVO main.py ameller sap (SAP-only full load) → cron_ameller.log; query "Historia de Cta. Cte." en 4 empresas (LESA/RUTA6/MELL/MMSA), sin parámetros [%0]/[%1], sin schema hardcodeado; tabla historia_de_cta_cte (367.776 filas, 15 columnas incl. CompanyDB); 2026-11-16: + query "Ingreso de cheques" (solo LESA, RUTA6/MELL/MMSA skip silencioso; 81.024 filas, 4 columnas) → tabla ingreso_de_cheques; 2026-11-20: + 2 queries "BANCOS - Universo cobranzas (Agrupado - Créditos)" → bancos_universo_cobranzas_agrupado_creditos (4 empresas; 69.972 filas) y "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL." → ReportedeGestinVentasConsolidadoVBAULERASYPUBL (4 empresas; 446.310 filas); total 4 queries / 4 tablas; sin incremental; insertado tras control_stock. (2026-11-26: ameller pasa a HÍBRIDO, + 1 SQL Server + transformer local — ver §3.12). 2026-11-27: + 5ª query SAP "Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas" → universo_cobranzas_apertura_valores_retenciones_ofertas (4 empresas, 146.167 filas, 17 columnas con CompanyDB; full sin incremental) → el tablero queda con 5 SAP + 1 SQL Server (ver §3.12); SIN job nuevo (el SCHEDULE pasa a 56 ese mismo día por `bicicletas_datos`)│
+│    │     ├── 54. programa_produccion (600s,  prio=2, timeout=900, ventana=24/7)  ▲ 2026-11-26: NUEVO `main.py ameller sqlserver` (Programa de Producción por Línea — SQL Server IMRP `programa_produccion_linea`) → `cron_ameller.log` COMPARTIDO con ameller SAP; entrada 55 real del SCHEDULE; 54→55. 2026-11-27: lock PROPIO `.locks/etl_programa_produccion.lock` (ya NO comparte etl_sap.lock con ameller SAP/sap_full); ⚠ el scheduler sigue siendo sincrónico → no corre mientras espera un pipeline largo (ver §4) │
 │    │                                                                                             │
 │    │     ├─▶ ¿last == 0.0 O (now - last) >= intervalo?                                          │
 │    │     │     └─▶ SÍ → pipeline "due" (pendiente de ejecución)                                 │
@@ -273,8 +287,11 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     │  │ contables_tiposcambio → python main.py contables sap "Tipos de cambio" (full) → cron_contables_tiposcambio.log│   │
 │    │     │  │ contables_balance → python main.py contables sap "Balance Provisional" (full) → cron_contables_balance.log│   │
 │    │     │  │ contables_aging → python main.py contables sap "Aging" (full, 2 queries: clientes/proveedores) → cron_contables_aging.log│   │
+│    │     │  │ contables_planeamiento → python main.py contables sap "Modelo y Codigo Planeamiento" (full) → cron_contables_planeamiento.log│   │
+│    │     │  │ contables_control_fletes → python main.py contables sap "Motos_Control Fletes" (full) → cron_contables_control_fletes.log│   │
 │    │     │  │ control_stock      → python main.py control_stock sap (full) → cron_control_stock.log│   │
 │    │     │  │ ameller            → python main.py ameller sap (full) → cron_ameller.log│   │
+│    │     │  │ programa_produccion → python main.py ameller sqlserver (Programa de Producción, 600s/prio2/timeout900) → cron_ameller.log (COMPARTIDO)│   │
 │    │     │  │ stockmotos          → python scripts/stockmotos_runner.py       → cron_stockmotos.log│   │
 │    │     │  │ asignaciones_magny  → python scripts/asignaciones_magny_runner.py → cron_asignaciones_magny.log│   │
 │    │     │  │ gestion_ventas_repuestos → python scripts/gestion_ventas_repuestos_runner.py → cron_gestion_ventas_repuestos.log│   │
@@ -311,6 +328,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     │  │ gestioncompras      → python main.py gestioncompras             → cron_gestioncompras.log│   │
 │    │     │  │ asignaciones        → python main.py asignaciones               → cron_asignaciones.log│   │
 │    │     │  │ biciscargapedidos_inc→ python main.py biciscargapedidos         → cron_biciscargapedidos.log│   │
+│    │     │  │ bicicletas_datos    → python main.py bicicletas_datos            → cron_bicicletas_datos.log│   │
 │    │     │  │ bicicletas_inc      → python main.py bicicletas sap incremental → cron_bicicletas.log│   │
 │    │     │  │ lys_inc             → python main.py lys sap incremental        → cron_lys.log│   │
 │    │     │  │ tiers_inc           → python main.py tiers sap incremental      → cron_tiers.log│   │
@@ -328,7 +346,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  NOTA: El scheduler ejecuta UN pipeline por tick de cron (cada 60s).                              │
 │  Si hay varios pipelines "due", solo ejecuta el de mayor prioridad.                                │
 │  El próximo tick (60s después) tomará el siguiente pipeline due.
-│  ⚠ ACTUALIZADO 2026-11-18: la lista de arriba refleja las 54 entradas reales de (2026-11-24: se sumó dario_gomez)          │
+│  ⚠ ACTUALIZADO 2026-12-04: la lista de arriba refleja las 58 entradas reales de (2026-12-04: se sumaron `contables_planeamiento` y `contables_control_fletes` — jobs horarios SAP full con filtro de query para las 2 queries nuevas de `contables`, 56→58; 2026-11-27: se sumó `bicicletas_datos` — `main.py bicicletas_datos`, export-only 10 SAP→Sheets, 3600s/prio3 → cron_bicicletas_datos.log; 55→56; 2026-11-26: se sumó `programa_produccion` — `main.py ameller sqlserver`, 600s/prio2/timeout900 → cron_ameller.log; 54→55; 2026-11-24: se sumó dario_gomez)          │
 │  scheduler.py::SCHEDULE (2026-11-17: NUEVO `calidad_series` — main.py calidad sap "Series" │
 │  FULL de las 2 tablas de Series, → cron_calidad.log COMPARTIDO con            │
 │  calidad_inc/calidad_full (lock etl_calidad.lock); insertado tras calidad_full; 52→53.    │
@@ -610,7 +628,10 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │   │     │     │     "json_combined" (2026-08-31: agrupa varias queries en UN solo JSON)     │
 │    │   │     │     ├─▶ ¿query_filter aplica? → skip si no coincide                              │
 │    │   │     │     ├─▶ Por cada empresa (LESA,RUTA6,MELL,MMSA):                                  │
-│    │   │     │     │     ├─▶ get_query_from_manager() → obtiene SQL del Query Manager           │
+│    │   │     │     │     ├─▶ source_query = q.get("query_aliases", {}).get(empresa, query_name)  │
+│    │   │     │     │     │     (OPCIONAL 2026-11-27: dict empresa→QName; si cambia loguea        │
+│    │   │     │     │     │      "[ALIAS] <empresa>: '<query_name>' -> '<source_query>'")         │
+│    │   │     │     │     ├─▶ get_query_from_manager(empresa, source_query) → SQL del Query Mgr  │
 │    │   │     │     │     │     ├─▶ Busca en OUQR (queries compartidas)                          │
 │    │   │     │     │     │     └─▶ Si no, busca en OWTR (queries personales)                    │
 │    │   │     │     │     ├─▶ etiqueta = empresa del loop (CompanyDB = empresa; 2026-09-10)      │
@@ -872,6 +893,19 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 ║  temporal se envió a papelera). Pendiente la corrida sobre la hoja de producción.               ║
 ║  ⚠ transform_global corre ANTES del transformer local (dayfirst=True): si SAP devolviera       ║
 ║  strings ISO mixtos podría dejar NaT antes del parser local (WARN no bloqueante).              ║
+╚════════════════════════════════════════════════════════════════════════════════════════════════╝
+
+╔════════════════════════════════════════════════════════════════════════════════════════════════╗
+║  ▲ (2026-11-27) TABLERO bicicletas_datos: export-only SAP → Google Sheets (10 pestañas) y       ║
+║  NUEVO soporte OPCIONAL `query_aliases` en el branch querygsheet_sap de lib/etl_sap.py.        ║
+║  `query_aliases` es un dict empresa→QName: para cada empresa, si existe alias se resuelve      ║
+║  `source_query = query_aliases[empresa]` antes de `get_query_from_manager` y se loguea         ║
+║  `[ALIAS] <empresa>: '<query_name>' -> '<source_query>'`. Permite unificar variantes del QName ║
+║  por empresa sin duplicar entradas. NO afecta a tableros sin la clave (default {}). Uso real:   ║
+║  "Entrega por series BICICLETAS" con `{"MMSA": "Entregas por Series BICICLETAS"}` (MMSA usa    ║
+║  otro nombre de query). Igual que el resto de querygsheet_sap, NO crea tablas PostgreSQL;       ║
+║  escribe en pestañas del MISMO spreadsheet (folder 1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo, ID         ║
+║  1mlqr7mogne9Qt5dhchs8x9qUH9pLOsHID9YPlAhEFKc) que usa biciscargapedidos. Ver §3.14.          ║
 ╚════════════════════════════════════════════════════════════════════════════════════════════════╝
 
 ### 3.2 Pipeline Google Sheets → process_sheets_tablero() en lib/etl_sheets.py
@@ -1381,14 +1415,16 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ├─▶ cmd: python scripts/pendientes_entrega_motos_jt_runner.py → cron_pendientes_entrega_motos_jt.log │
 │                                                                                                   │
 │  Los 6 runners:                                                                                  │
-│  ├─▶ LOCK_EXPIRATION_MINUTES = 15 (igual que etl_cli.py, distinto del scheduler=60)            │
+│  ├─▶ LOCK_EXPIRATION_MINUTES = 15 (los 6 runners siguen en 15; etl_cli.py=90 desde 2026-12-04,  │
+│  │     scheduler=60)                                                                             │
 │  ├─▶ check_lock() — NO están unificados:                                                       │
 │  │     • stockmotos/asignaciones_magny → patrón PID-vivo: PID vivo → bloquear SIEMPRE            │
 │  │       (no expiran por edad); lock stale solo si PID muerto.                                  │
 │  │     • gestion_ventas_repuestos (2026-09-15), pendientes_repuestos (2026-10-08, clon),         │
 │  │       asignaciones_repuestos (2026-11-11, clon) y pendientes_entrega_motos_jt (clon 1:1,       │
 │  │       2026-09-28) → replican lib/etl_cli.py: si age > 15 min eliminan el lock AUNQUE el PID    │
-│  │       siga vivo; luego verifican el PID.                                                       │
+│  │       siga vivo; luego verifican el PID. (etl_cli.py usa el mismo criterio con TTL 90 desde     │
+│  │       2026-12-04; los runners conservan 15.)                                                   │
 │  ├─▶ Orquestan pipelines específicos (stockmotos, asignaciones magny, gestión ventas repuestos,  │
 │  │     pendientes/asignaciones repuestos) sin pasar por main.py                                  │
 │                                                                                                   │
@@ -1461,16 +1497,19 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │        (repuestos_inc, SAP→PG) ni de pendientes_entrega_motos_jt (My Drive "Asignaciones");      │
 │        es un export-only JSON nuevo en el Shared Drive "Repuestos".                              │
 │                                                                                                   │
-│  ESPECÍFICO asignaciones_repuestos (runner export-only JSON; creado 2026-11-11):                 │
+│  ESPECÍFICO asignaciones_repuestos (runner export-only JSON; creado 2026-11-11;                  │
+│  query renombrada en SAP + config actualizado el 2026-11-24):                                     │
 │  ├─▶ config.json SOLO con query / drive_folder_id / file_name (mismo patrón export-only, SIN       │
 │  │     single_run/companydb_tag y SIN table_name → NO crea tablas PG, NO usa transformer local):  │
-│  │     query = "Qy Asignaciones (OV + Ofertas) -  REPUESTOS" (OJO: DOBLE espacio antes de         │
-│  │     REPUESTOS en LESA/MMSA; la copia de RUTA6 lo tiene con UN solo espacio),                    │
+│  │     query = "Qy Asignaciones (OV + Ofertas) - REPUESTOS (json)" (2026-11-24; antes el nombre    │
+│  │     viejo "Qy Asignaciones (OV + Ofertas) -  REPUESTOS", con DOBLE espacio en LESA/MMSA y uno    │
+│  │     solo en RUTA6 → el config quedó desalineado y el runner hacía [SKIP] en MMSA y RUTA6):      │
 │  │     drive_folder_id = 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y (carpeta "Repuestos", MISMO Shared      │
 │  │     Drive que gestion_ventas_repuestos y pendientes_repuestos), file_name =                     │
 │  │     Qy_Asignaciones_OV_Ofertas_REPUESTOS → genera Qy_Asignaciones_OV_Ofertas_REPUESTOS.json.    │
 │  ├─▶ get_query_variants(): tolera diferencias de ESPACIOS en el QName entre empresas               │
-│  │     (normaliza \s+ → un espacio y prueba variantes; LESA/MMSA doble espacio, RUTA6 simple).     │
+│  │     (normaliza \s+ → un espacio y prueba variantes). Desde el rename 2026-11-24 el nombre es     │
+│  │     idéntico en las 3 empresas; la tolerancia queda como red de seguridad.                      │
 │  ├─▶ EMPRESAS = LESA/RUTA6/MMSA (3 empresas, NO 4): MELL EXCLUIDA porque su Query Manager NO      │
 │  │     tiene la query (verificado; a diferencia de pendientes_repuestos, acá no es decisión de     │
 │  │     negocio sino ausencia real de la query en SAP).                                             │
@@ -1479,9 +1518,20 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │     Empresa sin la query → "[SKIP] {empresa}: query no encontrada".                            │
 │  ├─▶ Lock propio: .locks/etl_asignaciones_repuestos.lock + LOCK_EXPIRATION_MINUTES = 15            │
 │  │     (replica lib/etl_cli.py: age > 15 min → unlink; NO usa etl_sap.lock; ver Sección 4).       │
-│  ├─▶ CORRIDA 2026-11-11 (manual y 1ª del scheduler): 7.892 filas = LESA 5.372 + RUTA6 807 +       │
-│  │     MMSA 1.713, exit=0, ~8-9s; JSON creado en el Shared Drive "Repuestos" (ID nuevo).          │
-│  └─▶ No se valida (main_validador.py excluye tableros export-only tipo runner).                   │
+│  ├─▶ CORRIDA 2026-11-24 (manual, con el nombre nuevo): 6.445 filas = LESA 4.008 + RUTA6 974 +     │
+│  │     MMSA 1.463, exit=0, ~8.5s; JSON actualizado en el Shared Drive "Repuestos" (file ID nuevo   │
+│  │     1PV5O3a5gC8kVnOjpYWx5frzwzmhEC4bt; el archivo viejo 1t8u4QKPDmkBJgj9BsZmqpj8cc830CVIz      │
+│  │     quedó en la papelera). Referencia previa (2026-11-11): 7.892 filas (LESA 5.372 + RUTA6     │
+│  │     807 + MMSA 1.713).                                                                          │
+│  ├─▶ MATIZ LESA (importante): el nombre nuevo resuelve a la query de la carpeta REPUESTOS          │
+│  │     (QCategory 37), que filtra T90."SeriesName" = 'VTA REP' y trae MENOS columnas (sin Series,  │
+│  │     U_UN, Cantidad Vendida, Comments, ItmsGrpCod/Nam ni Almacén; agrega Provincia/Ciudad/       │
+│  │     Venta Neta) → LESA bajó de ~4.754 a 4.008 filas. La query VIEJA de LESA sigue existiendo     │
+│  │     en la carpeta "Sistemas Motomel" (QCategory 30) con el nombre viejo y SQL distinto          │
+│  │     (5.663 vs 6.396 caracteres); NO se usa porque el config apunta al nombre nuevo.             │
+│  └─▶ ENTRYPOINT: `python main.py asignaciones_repuestos` NO hace nada (export-only sin `queries`); │
+│        usar `python scripts/asignaciones_repuestos_runner.py` o el scheduler.                     │
+│        No se valida (main_validador.py excluye tableros export-only tipo runner).                  │
 │                                                                                                   │
 │  ESPECÍFICO pendientes_entrega_motos_jt (runner export-only JSON; clon 1:1 de                     │
 │  gestion_ventas_repuestos_runner.py; creado 2026-09-28):                                          │
@@ -1797,47 +1847,92 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 
 ---
 
-### 3.12 Tablero ameller → SAP-only full load (lib/etl_sap.py)
+### 3.12 Tablero ameller → híbrido SAP (5 queries) + SQL Server (Programa de Producción)
 
-> **NUEVO 2026-11-05 / ACTUALIZADO 2026-11-16 / AMPLIADO 2026-11-20:** tablero `ameller` — SAP-only full load, sin transformer local. `config.json` con **4 queries** (2 originales + 2 agregadas 2026-11-20): `"Historia de Cta. Cte."` (existe en las 4 empresas LESA/RUTA6/MELL/MMSA, sin parámetros `[%0]/[%1]` y sin schema hardcodeado) → tabla `historia_de_cta_cte`, e `"Ingreso de cheques"` (agregada 2026-11-16; SOLO existe en LESA, SQL `SELECT CheckDate, CheckNum, CheckSum FROM OCHH WHERE RcptDate BETWEEN [%0] AND [%1]`, en full los parámetros se reemplazan por `20210601` → hoy) → tabla `ingreso_de_cheques`. Las 4 en PostgreSQL (DB `ameller`, owner `tableros`, UTF8). `config.json`: `{"use_checkpoint": true, "queries": [{"query": "Historia de Cta. Cte.", "table_name": "historia_de_cta_cte"}, {"query": "Ingreso de cheques", "table_name": "ingreso_de_cheques"}, {"query": "BANCOS - Universo cobranzas (Agrupado - Créditos)", "table_name": "bancos_universo_cobranzas_agrupado_creditos"}, {"query": "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL.", "table_name": "ReportedeGestinVentasConsolidadoVBAULERASYPUBL"}]}`. Ninguna query tiene `incremental` → siempre full (DROP + recarga); `use_checkpoint` es inerte para SAP.
+> **NUEVO 2026-11-05 / ACTUALIZADO 2026-11-16 / AMPLIADO 2026-11-20 (estado hasta 2026-11-26; 5ª query y lock propio desde 2026-11-27 — ver bloque "AMPLIADO 2026-11-27" más abajo):** tablero `ameller` — por entonces SAP-only full load, sin transformer local. `config.json` con **4 queries** (2 originales + 2 agregadas 2026-11-20): `"Historia de Cta. Cte."` (existe en las 4 empresas LESA/RUTA6/MELL/MMSA, sin parámetros `[%0]/[%1]` y sin schema hardcodeado) → tabla `historia_de_cta_cte`, e `"Ingreso de cheques"` (agregada 2026-11-16; SOLO existe en LESA, SQL `SELECT CheckDate, CheckNum, CheckSum FROM OCHH WHERE RcptDate BETWEEN [%0] AND [%1]`, en full los parámetros se reemplazan por `20210601` → hoy) → tabla `ingreso_de_cheques`. Las 4 en PostgreSQL (DB `ameller`, owner `tableros`, UTF8). `config.json`: `{"use_checkpoint": true, "queries": [{"query": "Historia de Cta. Cte.", "table_name": "historia_de_cta_cte"}, {"query": "Ingreso de cheques", "table_name": "ingreso_de_cheques"}, {"query": "BANCOS - Universo cobranzas (Agrupado - Créditos)", "table_name": "bancos_universo_cobranzas_agrupado_creditos"}, {"query": "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL.", "table_name": "ReportedeGestinVentasConsolidadoVBAULERASYPUBL"}]}`. Ninguna query tiene `incremental` → siempre full (DROP + recarga); `use_checkpoint` es inerte para SAP.
 
 > **AMPLIADO 2026-11-20 — 2 queries nuevas (total 4):**
 > - `"BANCOS - Universo cobranzas (Agrupado - Créditos)"` → tabla `bancos_universo_cobranzas_agrupado_creditos`. Existe en las 4 empresas (LESA/RUTA6/MELL/MMSA). 19 columnas con `CompanyDB` (18 columnas de unión: LESA usa `"UN"` y las otras empresas `"U. Negocio"`). Parámetros `[%0]/[%1]` sobre `DocDate` (en full: `20210601` → hoy). Full load, sin incremental. Carga 2026-11-20: **69.972 filas** (LESA 38.105 · RUTA6 3.138 · MELL 4.283 · MMSA 24.446).
 > - `"Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL."` → tabla `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` (mismo nombre que la tabla homónima de la DB `contables`). Existe en las 4 empresas. 59 columnas con `CompanyDB` (55 columnas por empresa; RUTA6 tiene 56 por columnas de planeamiento distintas). Parámetros `[%0]/[%1]` sobre `DocDate` (full: `20210601` → hoy). Full load, sin incremental. Carga 2026-11-20: **446.310 filas** (LESA 292.314 · RUTA6 21.951 · MELL 26.027 · MMSA 106.018).
 > - Corrida inicial 2026-11-20 de las 4 tablas: **2m48s, exit 0**; total 966.396 filas (historia_de_cta_cte 368.879 · ingreso_de_cheques 81.235 · bancos_universo_cobranzas_agrupado_creditos 69.972 · ReportedeGestinVentasConsolidadoVBAULERASYPUBL 446.310). Validador `main_validador.py ameller`: **TODO COINCIDE** — 49 columnas validadas, 0 no validadas, row counts exactos.
-> - Sin cambios en `scheduler.py`: el job horario `ameller` (3600s/prio3) y `sap_full` (8 h) ya ejecutan `main.py ameller sap` y procesan las 4 queries. ⚠ Monitoreo pendiente: el watcher `ameller` no está corriendo (no registra en `sync_history.db`).
+> - Sin cambios en `scheduler.py` (hasta 2026-11-26; ese día se agrega `programa_produccion`): el job horario `ameller` (3600s/prio3) y `sap_full` (8 h) ya ejecutan `main.py ameller sap` y procesan las 4 queries (hoy 5 desde 2026-11-27). ⚠ Monitoreo pendiente: el watcher `ameller` no está corriendo (no registra en `sync_history.db`).
+
+> **AMPLIADO 2026-11-26 — integración del Programa de Producción (tablero HÍBRIDO SAP + SQL Server):**
+> - `tableros/ameller/config.json` suma `sqlserver_queries` con **1 entrada driver**: `{"query": "Programa de Producción por Línea", "connection": "imrp", "sql": "SELECT SectoresID, SectoresNom FROM dbo.SECTORES WHERE SectoresHorIni <> '00:00:00' ORDER BY SectoresNom", "table_name": "programa_produccion_linea", "validate": false}`. El tablero ya **no es SAP-only**: corre **4 queries SAP + 1 SQL Server** (conexión `imrp` → `conf/imrp.env`, base Motomel).
+> - `tableros/ameller/transformer.py` (**NUEVO**): `transform(df)` es pass-through salvo que el DataFrame tenga **exactamente** las columnas `{SECTORESID, SECTORESNOM}` (el driver SQL Server). En ese caso usa `get_sqlserver_engine("imrp")` y, **por cada sector**, ejecuta `QUERY_COLA_LOTES` + takts + feriados + paradas programadas + puestos (`Conveyors`) + motos en línea, portando la simulación de Takt / pérdida por diseño / calendario que hacía `ReciboProd`. Devuelve **27 columnas**: `calculado_en`, `sector_id`, `sector_nom`, `posicion`, `orden_lote`, `lote_id`, `modelo_id`, `modelo_nom`, `orden_sub`, `es_logistico`, `fecha_arribo`, `total`, `fabricadas`, `retenidas`, `tuvo_retencion`, `existencia`, `disponible`, `lote_plan`, `lote_fab`, `lote_resto`, `takt_min`, `takt_calculo_min`, `inicio`, `fin`, `subida_fin`, `bajada_inicio`, `dias_diff`.
+> - Filtros opcionales `SECTOR_IDS` / `EXCLUDE_SECTOR_IDS` desde `conf/programa_produccion.env` (archivo **NO creado**; por defecto entran todos los sectores con turno, **incluido C1**). Si se crea, cuidar de no dejar la lista vacía: el guard de `etl_sqlserver.py` evita el wipe.
+> - `lib/etl_sqlserver.py` — nuevo **guard DESPUÉS del transformer**: si el DataFrame queda `None`/vacío, loguea `[WARN] Sin datos después del transformer; se conserva la tabla` y continúa **SIN dropear/recrear** la tabla (evita wipe por falla del ERP o simulación vacía).
+> - `main_validador.py` — soporte `validate: false` en `sqlserver_queries`: `[SKIP - validate=false]` + suma a "no validadas" (no intenta validar la tabla calculada contra el driver).
+> - `scheduler.py` — nuevo job `programa_produccion` (`interval: 600`, `priority: 2`, `timeout: 900`, `cmd: main.py ameller sqlserver` → `cron_ameller.log` **compartido** con `ameller` SAP). SCHEDULE **54→55**.
+> - La tabla `programa_produccion_linea` quedó **protegida** del `sync_database_tables` del job SAP porque `etl_sap.py` ya suma `sqlserver_queries` a `expected_tables`.
+> - Verificación real 2026-11-26: `main.py ameller sqlserver` → **5.146 filas, 27 columnas, 16.6s, exit 0** (`calculado_en` 2026-11-26 10:48; 219 filas con `inicio` no nulo). Por `sector_id`: C1=33 → 4.923; L14=17 → 64; L21=27 → 65; L06=25 → 30; L11=6 → 31; L09=24 → 17; L12=21 → 14; L2=37 → 1; C2=36 → 1; DESARROLLO TÉCNICO=34 y TVS=8 → 0. `main.py ameller sap` → 2m35s, exit 0 y la tabla **SOBREVIVIÓ** con 5.146 filas (protección OK). `main_validador.py ameller` → 49 columnas validadas, 1 no validada (SQL Server skip), **TODO COINCIDE**. Primera corrida automática del scheduler: 10:36:34→10:36:54, exit 0, 5.146 filas, 19s.
+> - ⚠ **Caveats:** (1) `main.py ameller sqlserver` usa `LOCK_MAP['programa_produccion']` → `.locks/etl_programa_produccion.lock` desde 2026-11-27 (antes compartía `etl_sap.lock` con `ameller` SAP y `sap_full`; ver §4). El lock propio beneficia corridas manuales, pero el scheduler es mono-instancia y SINCRÓNICO: el job igual no corre mientras el scheduler espera otro pipeline largo. (2) Log compartido `cron_ameller.log`: el `AmellerWatcher` atribuye las corridas del programa a `ameller` (aparecerá cada ~10 min en `sync_history.db`) → evaluar log/watcher propio. (3) `to_sql(if_exists='replace')`: tipos inferidos por pandas (TEXT/DOUBLE PRECISION/TIMESTAMP/BOOLEAN), no DDL exacto; hay una ventana breve sin tabla (no atómica). (4) C1 (sector 33) incluido por decisión del usuario: 4.923 de las 5.146 filas.
+
+> **AMPLIADO 2026-11-27 — 5ª query SAP ("Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas") + lock propio de `programa_produccion`:**
+> - `tableros/ameller/config.json` suma una **5ª query SAP**: `{"query": "Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas", "table_name": "universo_cobranzas_apertura_valores_retenciones_ofertas"}`, **full load sin `incremental`**. El tablero queda con **5 queries SAP + 1 SQL Server** (`programa_produccion_linea`).
+> - La query existe en las **4 empresas** (LESA/RUTA6/MELL/MMSA). Usa parámetros `[%0]/[%1]` sobre `DocDate` (full: `20210601` → hoy). Cada query de empresa tiene su **schema hardcodeado** (LESA/RUTA6/MELL/MMSA respectivamente), así que **no mezcla empresas**. Columnas: **16 + CompanyDB = 17**.
+> - Carga manual filtrada (`python main.py ameller sap "Universo de Cobranzas"` vía `process_sap_tablero`): **146.167 filas en 18,6 s** — LESA 96.853 · MMSA 35.611 · RUTA6 8.582 · MELL 5.121. Tabla creada en la DB `ameller`.
+> - Validación filtrada (`python main_validador.py ameller "Universo de Cobranzas"`): ROW COUNT **146.167 = 146.167**; 7 columnas OK (N° de Pago Recibido, CheckNum, Importe Cheques, Transferencias, Efectivo, Total Retenciones, Ofertas Imputadas); DocDate y Fecha Vto. Cheque **SKIP** (date); 0 no validadas → **TODO COINCIDE**.
+> - `programa_produccion_linea` **sobrevivió** al `sync_database_tables` de la carga SAP (5.146 filas) por la protección de `expected_tables` (que incluye `sqlserver_queries`).
+> - `lib/etl_cli.py`: se agrega `LOCK_MAP['programa_produccion'] = .locks/etl_programa_produccion.lock` y un `lock_key` especial: si `filter_arg == 'ameller'` y `args[1] == 'sqlserver'`, usa `programa_produccion` en vez de `ameller` (que sigue mapeado a `etl_sap.lock`). Total LOCK_MAP **22→23**.
+> - Efecto: `main.py ameller sqlserver` ya **NO comparte** `.locks/etl_sap.lock` con `ameller` SAP/`sap_full`. Probado manualmente con `etl_sap.lock` tomado por `sap_full`: el job SQL Server corrió igual (15-30 s), usando `etl_programa_produccion.lock`.
+> - ⚠ **CAVEAT (importante):** el scheduler es **mono-instancia y sincrónico** (`run_shell` = Popen + `wait`). Aunque el lock sea propio, el job `programa_produccion` (600 s/prio2) **NO puede ejecutarse mientras el scheduler está bloqueado esperando otro pipeline largo** (ej. `sap_full`, ~51 min). El lock propio beneficia corridas manuales y prepara el terreno para un cron/runner independiente, pero **no elimina el bloqueo del scheduler**. Pendiente decidir: aceptar la demora durante `sap_full` o sacar `programa_produccion` a un cron/runner independiente.
+> - QA: `config-guardian` PASS (6 entradas, tablas únicas); `code-guardian` OK (lock correcto, query SAP sin cambios de código, bulk COPY, CompanyDB, pass-through del transformer); `scheduler-auditor` OK del lock pero marcó que la concurrencia no se cumple por el scheduler sincrónico.
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
-│                     TABLERO ameller: SAP-only full load (4 queries)                              │
-│                     (main.py ameller sap → lib/etl_sap.py::process_sap_tablero)                 │
+│              TABLERO ameller: HÍBRIDO SAP (5 queries) + SQL Server (Programa de Producción)      │
+│              (main.py ameller sap|sqlserver → lib/etl_sap.py / lib/etl_sqlserver.py)             │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                   │
-│  ENTRADA: python main.py ameller sap  (scheduler: job `ameller`, 3600s/prio3 → cron_ameller.log) │
+│  ENTRADA: python main.py ameller sap  (scheduler: job `ameller`, 3600s/prio3 → cron_ameller.log)  │
+│           python main.py ameller sqlserver (scheduler: job `programa_produccion`, 600s/prio2/     │
+│           timeout900 → MISMO cron_ameller.log)                                                    │
 │    │                                                                                             │
 │    ├─▶ config: tableros/ameller/config.json                                                      │
-│    │     └─▶ queries[] = [ { "Historia de Cta. Cte." → historia_de_cta_cte },                     │
-│    │                     { "Ingreso de cheques"   → ingreso_de_cheques },                         │
-│    │                     { "BANCOS - Universo cobranzas (Agrupado - Créditos)"                     │
-│    │                       → bancos_universo_cobranzas_agrupado_creditos },                        │
-│    │                     { "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL."       │
-│    │                       → ReportedeGestinVentasConsolidadoVBAULERASYPUBL } ]                    │
-│    │         (use_checkpoint: true; SIN incremental; SIN transformer.py local)                    │
+│    │     ├─▶ queries[] = [ { "Historia de Cta. Cte." → historia_de_cta_cte },                     │
+│    │     │                { "Ingreso de cheques"   → ingreso_de_cheques },                         │
+│    │     │                { "BANCOS - Universo cobranzas (Agrupado - Créditos)"                     │
+│    │     │                  → bancos_universo_cobranzas_agrupado_creditos },                      │
+│    │     │                { "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL."       │
+│    │     │                  → ReportedeGestinVentasConsolidadoVBAULERASYPUBL },                      │
+│    │     │                { "Universo de Cobranzas - Apertura de valores y Retenciones -           │
+│    │     │                  Con N° de Ofertas" → universo_cobranzas_apertura_valores_              │
+│    │     │                  retenciones_ofertas } ]  (2026-11-27; full, 17 cols)                   │
+│    │     └─▶ sqlserver_queries[] = [ { "Programa de Producción por Línea", connection "imrp",      │
+│    │           SQL driver "SELECT SectoresID, SectoresNom FROM dbo.SECTORES WHERE                   │
+│    │           SectoresHorIni <> '00:00:00'", validate: false } → programa_produccion_linea ]     │
+│    │         (use_checkpoint: true; SAP sin incremental; transformer.py local NUEVO 2026-11-26)  │
 │    │                                                                                             │
-│    ├─▶ LOCK: 'ameller' → .locks/etl_sap.lock (COMPARTIDO con sap/sap_full; ver Sección 4)         │
+│    ├─▶ LOCK: 'ameller' (SAP) → .locks/etl_sap.lock (COMPARTIDO con sap/sap_full);                    │
+│    │         'programa_produccion' (ameller sqlserver) → .locks/etl_programa_produccion.lock        │
+│    │         (PROPIO desde 2026-11-27; ver Sección 4)                                                │
 │    │                                                                                             │
 │    ├─▶ PASO 1: expected_tables = [historia_de_cta_cte, ingreso_de_cheques,                        │
 │    │           bancos_universo_cobranzas_agrupado_creditos,                                       │
-│    │           ReportedeGestinVentasConsolidadoVBAULERASYPUBL]                                    │
+│    │           ReportedeGestinVentasConsolidadoVBAULERASYPUBL,                                    │
+│    │           universo_cobranzas_apertura_valores_retenciones_ofertas,                           │
+│    │           programa_produccion_linea]                                                          │
+│    │           (incluye sqlserver_queries → el job SAP NO dropea la tabla del programa)            │
 │    ├─▶ PASO 2: sync_database_tables → DROP de tablas no declaradas                               │
-│    ├─▶ PASO 3: sin transformer local (no hay tableros/ameller/transformer.py)                     │
+│    ├─▶ PASO 3: transformer.py local (NUEVO 2026-11-26) → pass-through para SAP; calcula el        │
+│    │           Programa de Producción solo cuando el df trae {SECTORESID, SECTORESNOM}           │
 │    │                                                                                             │
-│    ├─▶ PASO 4: por cada query del config (4), por cada empresa (LESA, RUTA6, MELL, MMSA):        │
+│    ├─▶ PASO 4: por cada query del config (5), por cada empresa (LESA, RUTA6, MELL, MMSA):        │
 │    │     ├─▶ get_query_from_manager(empresa, query) → None si la empresa NO tiene la query       │
 │    │     │     └─▶ None → continue (skip silencioso, sin error): "Ingreso de cheques" solo LESA  │
 │    │     ├─▶ chunk fetch (5k) vía HANA cursor                                                     │
 │    │     ├─▶ dedup de columnas duplicadas + agregar CompanyDB                                     │
 │    │     └─▶ append al DataFrame combinado (por query)                                            │
+│    │                                                                                             │
+│    ├─▶ PASO 4b (2026-11-26): si source_filter = sqlserver → lib/etl_sqlserver.py:                 │
+│    │     ├─▶ get_sqlserver_engine("imrp") + SQL driver → df {SECTORESID, SECTORESNOM}            │
+│    │     ├─▶ transformer local transform(df): por sector ejecuta QUERY_COLA_LOTES + takts +       │
+│    │     │     feriados + paradas + puestos + motos en línea; simula Takt/pérdida por diseño/     │
+│    │     │     calendario (portado de ReciboProd) → 27 columnas                                  │
+│    │     ├─▶ filtros opcionales SECTOR_IDS / EXCLUDE_SECTOR_IDS (conf/programa_produccion.env,     │
+│    │     │     NO creado → todos los sectores con turno, incluido C1)                            │
+│    │     └─▶ GUARD post-transformer: df None/vacío → [WARN] y NO dropea/recrea la tabla            │
 │    │                                                                                             │
 │    ├─▶ PASO 5: carga bulk PostgreSQL (COPY FROM STDIN), una tabla por query:                     │
 │    │     ├─▶ historia_de_cta_cte → ameller.public.historia_de_cta_cte                            │
@@ -1846,8 +1941,12 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     │     └─▶ 81.235 filas: SOLO LESA (RUTA6/MELL/MMSA omitidas sin error)                   │
 │    │     ├─▶ bancos_universo_cobranzas_agrupado_creditos                                         │
 │    │     │     └─▶ 69.972 filas: LESA 38.105 | RUTA6 3.138 | MELL 4.283 | MMSA 24.446             │
-│    │     └─▶ ReportedeGestinVentasConsolidadoVBAULERASYPUBL                                      │
-│    │           └─▶ 446.310 filas: LESA 292.314 | RUTA6 21.951 | MELL 26.027 | MMSA 106.018        │
+│    │     ├─▶ ReportedeGestinVentasConsolidadoVBAULERASYPUBL                                      │
+│    │     │     └─▶ 446.310 filas: LESA 292.314 | RUTA6 21.951 | MELL 26.027 | MMSA 106.018        │
+│    │     ├─▶ universo_cobranzas_apertura_valores_retenciones_ofertas (2026-11-27)                 │
+│    │     │     └─▶ 146.167 filas / 17 cols: LESA 96.853 | MMSA 35.611 | RUTA6 8.582 | MELL 5.121  │
+│    │     └─▶ programa_produccion_linea (2026-11-26)                                               │
+│    │           └─▶ 5.146 filas / 27 columnas, 16.6s; C1=4.923; 219 con inicio no nulo             │
 │    │     (corrida inicial 2026-11-20: 2m48s, exit 0; lock etl_sap.lock compartido)               │
 │    │                                                                                             │
 │    └─▶ PASO 6: validación `python main_validador.py ameller` (2026-11-20) → TODO COINCIDE        │
@@ -1856,6 +1955,8 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │          ├─▶ ingreso_de_cheques: 81.235 = 81.235                                                │
 │          ├─▶ bancos_universo_cobranzas_agrupado_creditos: 69.972 = 69.972                       │
 │          ├─▶ ReportedeGestinVentasConsolidadoVBAULERASYPUBL: 446.310 = 446.310                  │
+│          ├─▶ universo_cobranzas_apertura_valores_retenciones_ofertas (2026-11-27):               │
+│          │     146.167 = 146.167; 7 columnas OK; DocDate/Fecha Vto. Cheque SKIP (date)            │
 │          └─▶ columnas date (Fecha Contabilización, CheckDate) SKIP (quedan TEXT en PG)          │
 │                                                                                                   │
 │  ESQUEMA historia_de_cta_cte (15 columnas; 14 de la query + CompanyDB):                          │
@@ -1870,6 +1971,15 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ESQUEMA ReportedeGestinVentasConsolidadoVBAULERASYPUBL (59 columnas con CompanyDB):              │
 │    55 columnas por empresa (RUTA6 56 por columnas de planeamiento distintas); params [%0]/[%1]    │
 │    sobre DocDate (full: 20210601 → hoy); full load sin incremental                                │
+│  ESQUEMA universo_cobranzas_apertura_valores_retenciones_ofertas (17 columnas, 2026-11-27):       │
+│    16 columnas de la query + CompanyDB; params [%0]/[%1] sobre DocDate (full: 20210601 → hoy);    │
+│    schema hardcodeado por empresa (LESA/RUTA6/MELL/MMSA) → no mezcla empresas; full sin incremental│
+│  ESQUEMA programa_produccion_linea (27 columnas, 2026-11-26):                                     │
+│    calculado_en, sector_id, sector_nom, posicion, orden_lote, lote_id, modelo_id, modelo_nom,    │
+│    orden_sub, es_logistico, fecha_arribo, total, fabricadas, retenidas, tuvo_retencion,          │
+│    existencia, disponible, lote_plan, lote_fab, lote_resto, takt_min, takt_calculo_min, inicio,  │
+│    fin, subida_fin, bajada_inicio, dias_diff (tipos inferidos por pandas: TEXT/DOUBLE PRECISION/  │
+│    TIMESTAMP/BOOLEAN; full replace, no atómico)                                                   │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -1950,6 +2060,59 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 
 ---
 
+### 3.14 Tablero bicicletas_datos → export-only SAP (10 queries) → pestañas del Sheet "Bicicletas-Control Carga de Pedidos"
+
+> **NUEVO 2026-11-27 — tablero `bicicletas_datos`:** tablero **export-only** (SAP → Google Sheets, **sin PostgreSQL**, sin `transformer.py` local, sin validador). `tableros/bicicletas_datos/config.json` declara **10 entradas `querygsheet_sap`**, todas apuntando al MISMO spreadsheet `Bicicletas-Control Carga de Pedidos` (folder Drive `1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo`, spreadsheet ID `1mlqr7mogne9Qt5dhchs8x9qUH9pLOsHID9YPlAhEFKc`) que ya usa `biciscargapedidos`, cada una a una pestaña (`tab`) distinta. `use_checkpoint: true` (sin lógica real).
+> - **Las 10 pestañas** (empresas con datos / filas en la corrida de producción 2026-11-27, total **215.109 filas**, 2m58s, exit 0):
+>   1. `Clientes UN Bicicletas_Atributos` — LESA 9 + MELL 5 + MMSA 8.
+>   2. `Control OV_Zona y Subzona Bicicletas` — LESA 626 + RUTA6 331 + MMSA 10.065.
+>   3. `Entrega por series BICICLETAS` — MELL 1.263 + MMSA 81.546 (**`query_aliases` MMSA→"Entregas por Series BICICLETAS"**, log `[ALIAS]`).
+>   4. `Informe de Facturación - UN Bicicletas` — LESA 1.722 + MELL 16.485 + MMSA 35.474.
+>   5. `STOCK x Almacén BICIS` — LESA 161 + MELL 161 + MMSA 737 (RUTA6 sin datos).
+>   6. `Stock x Almacén REP y ACC` — LESA 186 + MELL 947 + MMSA 3.335 (RUTA6 sin datos).
+>   7. `Carga de Pedidos Bicis - data` — MELL 21.086 + MMSA 36.662 (query "Control Carga de Pedidos Bicis"; **duplica intencionalmente** la data que ya está en `DATA`/`DATA+66 meses` de `biciscargapedidos`).
+>   8. `STOCK x Almacén UN Bicicletas` — MELL 1.446 + MMSA 2.380.
+>   9. `Stock x Almacén Cubiertas Pirelli` — MELL 421 (MMSA sin datos).
+>   10. `Stock x Almacén DT SWISS - MELL` — MELL 53 (única empresa con datos → sufijo "- MELL" en la pestaña).
+> - **Todas las pestañas incluyen `CompanyDB`.** El spreadsheet quedó con **77 pestañas**: `DATA` (índice 0) + 66 `YYYY-MM` (índices 1-66, intactas de `biciscargapedidos`) + 10 nuevas (índices 67-76). Estimado ~6,1M celdas (< límite 10M); monitorear el total porque se comparte con las 67 pestañas de `biciscargapedidos`.
+> - **Flujo:** `main.py bicicletas_datos` → `process_sap_tablero` → por cada entry `querygsheet_sap` recorre LESA/RUTA6/MELL/MMSA, resuelve `source_query` con `query_aliases` (default `query_name`), concatena los chunks de todas las empresas, reindexa columnas y hace `upload_dataframe_to_gsheet(df, folder_id, file_name, sheet_name=q["tab"])` → `continue` (no PG). Empresas sin la query se saltean en silencio (`get_query_from_manager` → None). Sin `save_json`.
+> - **Prueba previa (2026-11-27):** spreadsheet temporal con 10 tabs OK, idempotencia y `CompanyDB`; el temporal se envió a la papelera. Luego corrida real en producción con los conteos de arriba.
+> - **QA:** code-guardian PASS (WARN: duplicación intencional de Control Carga; guard 10M por spreadsheet a monitorear; el watcher usa label PG cosmético); config-guardian PASS; scheduler-auditor PASS (sin locks/zombies; `scheduler_state.json` quedó en 0.0 y el scheduler relanzará en el próximo tick).
+> - ⚠ `python main.py bicicletas_datos` SÍ ejecuta el pipeline (a diferencia de los runners export-only JSON): el config tiene `queries` con `querygsheet_sap`, por eso `etl_cli` lo recorre.
+
+```text
+┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
+│         TABLERO bicicletas_datos: SAP (10 querygsheet_sap) → pestañas Google Sheets            │
+│         (main.py bicicletas_datos → lib/etl_sap.py::process_sap_tablero)                       │
+├─────────────────────────────────────────────────────────────────────────────────────────────────┤
+│                                                                                                 │
+│  ENTRADA: scheduler job `bicicletas_datos` (3600s, prio=3, 24/7)                                │
+│           o manual: python main.py bicicletas_datos                                             │
+│    │                                                                                            │
+│    ├─▶ LOCK: .locks/etl_bicicletas_datos.lock (LOCK_MAP['bicicletas_datos'])                    │
+│    │                                                                                            │
+│    ├─▶ config: tableros/bicicletas_datos/config.json  (10 queries, sin table_name)              │
+│    │     └─▶ cada entry: querygsheet_sap + gsheet=1RUd97... + file_name + tab                    │
+│    │         (la 3ª suma query_aliases {"MMSA": "Entregas por Series BICICLETAS"})              │
+│    │                                                                                            │
+│    ├─▶ POR CADA entry × empresa (LESA, RUTA6, MELL, MMSA):                                     │
+│    │     ├─▶ source_query = query_aliases.get(empresa, query_name) → log "[ALIAS]" si cambia    │
+│    │     ├─▶ get_query_from_manager(empresa, source_query) → None ⇒ SKIP silencioso             │
+│    │     ├─▶ execute_query_to_df_chunks (5000) → CompanyDB=empresa → transform_global           │
+│    │     └─▶ concat + reindex columnas (union de empresas)                                      │
+│    │                                                                                            │
+│    ├─▶ upload_dataframe_to_gsheet(df, folder_id, "Bicicletas-Control Carga de Pedidos",         │
+│    │     sheet_name=tab) → escribe/actualiza la pestaña (mismo spreadsheet que biciscargapedidos)│
+│    │     ⚠ NO crea tablas PostgreSQL; NO sube JSON                                             │
+│    │                                                                                            │
+│    └─▶ RESULTADO 2026-11-27: 10 pestañas, 215.109 filas, 2m58s, exit 0                          │
+│          spreadsheet con 77 pestañas: DATA(0) + 66 YYYY-MM(1-66) + 10 nuevas(67-76)            │
+│                                                                                                 │
+└─────────────────────────────────────────────────────────────────────────────────────────────────┘
+```
+
+---
+
 ## 4. DIAGRAMA DEL SISTEMA DE LOCKS
 
 ```text
@@ -1966,7 +2129,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗    │
-│  ║ LOCK_EXPIRATION_MINUTES (NOTA 2026-08-03): scheduler.py=60; etl_cli.py y los 6 runners=15. ║   │
+│  ║ LOCK_EXPIRATION_MINUTES (NOTA 2026-08-03, actualizada 2026-12-04): scheduler.py=60;         ║   │
+│  ║ etl_cli.py=90 (antes 15: sap_full tarda 51-60 min y el full de contables ~26 min → el lock   ║   │
+│  ║ expiraba a mitad de corrida y permitía solapamiento); los 6 runners=15.                     ║   │
 │  ║ (runners export-only JSON con lock propio: gestion_ventas_repuestos 2026-09-10               ║   │
 │  ║ .locks/etl_gestion_ventas_repuestos.lock, pendientes_repuestos 2026-10-08                   ║   │
 │  ║ .locks/etl_pendientes_repuestos.lock, asignaciones_repuestos 2026-11-11                     ║   │
@@ -1974,8 +2139,8 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ║ .locks/etl_pendientes_entrega_motos_jt.lock)                                                 ║   │
 │  ║ La constante aplica DISTINTO según el proceso: en scheduler.py y runners                       ║   │
 │  ║ stockmotos/asignaciones_magny la edad es solo informativa (bloqueo por PID vivo);            ║   │
-│  ║ en etl_cli.py (incl. 'ameller' → etl_sap.lock) y en los runners export-only la edad SÍ        ║   │
-│  ║ expira el lock a los 15 min aunque el PID siga vivo.                                          ║   │
+│  ║ en etl_cli.py (incl. 'ameller' → etl_sap.lock) la edad SÍ expira el lock a los 90 min         ║   │
+│  ║ (2026-12-04; antes 15) y en los runners export-only a los 15 min, aunque el PID siga vivo.    ║   │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝    │
 │                                                                                                   │
 │  LOCKS DE PIPELINES (etl_cli.py):                                                                │
@@ -1994,6 +2159,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │    'gestioncompras':  .locks/etl_gestioncompras.lock,                                        │    │
 │  │    'asignaciones':    .locks/etl_asignaciones.lock,
 │  │    'biciscargapedidos': .locks/etl_biciscargapedidos.lock,  (agregado 2026-07-31)
+│  │    'bicicletas_datos': .locks/etl_bicicletas_datos.lock,  (agregado 2026-11-27; lock PROPIO
+│  │                         del tablero export-only; NO comparte etl_biciscargapedidos.lock
+│  │                         pese a escribir en el mismo spreadsheet)
 │  │    'cifs':             .locks/etl_cifs.lock,                                          │    │
 │  │    'auditoria':        .locks/etl_auditoria.lock,  (agregado 2026-10-08)            │    │
 │  │    'imrp':             .locks/etl_imrp.lock,  (agregado 2026-10-30)                  │    │
@@ -2003,14 +2171,16 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │    'calidad':          .locks/etl_calidad.lock,  (agregado 2026-10-30; COMPARTIDO    │    │
 │  │                         por calidad_inc, calidad_full y calidad_series)               │    │
 │  │    'ameller':          .locks/etl_sap.lock,  (agregado 2026-11-05; COMPARTIDO         │    │
-│  │                         con 'sap' / 'sap_full' para serializar el full load con SAP)   │    │
+│  │                         SOLO con 'sap' / 'sap_full'; el job SQL Server ya NO lo usa)   │    │
+│  │    'programa_produccion': .locks/etl_programa_produccion.lock,  (agregado 2026-11-27; │    │
+│  │                         lock PROPIO para `main.py ameller sqlserver`; ver nota abajo)  │    │
 │  │    'dario_gomez':      .locks/etl_dario_gomez.lock,  (agregado 2026-11-24; lock       │    │
 │  │                         PROPIO del tablero: args[0]='dario_gomez' → cubre sap+siomaa  │    │
 │  │                         del tablero, manual y scheduler; NO lo usan los jobs genéricos)│    │
 │  │  }                                                                                           │    │
-│  │  Total: 22 entradas (2026-11-24; antes 21).                                                   │    │
+│  │  Total: 24 entradas (2026-11-27; antes 23 con programa_produccion, 22 con dario_gomez, 21 antes de 2026-11-24).            │    │
 │  │  Formato: "{PID}|{timestamp ISO}"                                                           │    │
-│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE, solo se elimina si el PID está muerto (scheduler.py y runners stockmotos/asignaciones_magny). OJO: etl_cli.py, gestion_ventas_repuestos_runner.py (2026-09-15), pendientes_repuestos_runner.py (2026-10-08, clon), asignaciones_repuestos_runner.py (2026-11-11, clon) y pendientes_entrega_motos_jt_runner.py (2026-09-28, clon 1:1) SÍ expiran por edad: age > LOCK_EXPIRATION (15 min) → unlink aunque el PID siga vivo; luego se verifica el PID.                                                                     │    │
+│  │  Semántica (fix P3 2026-07-31): PID vivo → bloquear SIEMPRE, solo se elimina si el PID está muerto (scheduler.py y runners stockmotos/asignaciones_magny). OJO: etl_cli.py, gestion_ventas_repuestos_runner.py (2026-09-15), pendientes_repuestos_runner.py (2026-10-08, clon), asignaciones_repuestos_runner.py (2026-11-11, clon) y pendientes_entrega_motos_jt_runner.py (2026-09-28, clon 1:1) SÍ expiran por edad: age > LOCK_EXPIRATION (90 min en etl_cli.py desde 2026-12-04 — antes 15; 15 min en los runners export-only) → unlink aunque el PID siga vivo; luego se verifica el PID.                                                                     │    │
 │  │  Propósito: Evita que el mismo pipeline se ejecute en paralelo                             │    │
 │  │  (ej: dos procesos "sap" al mismo tiempo)                                                   │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
@@ -2022,16 +2192,37 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ⚠ (2026-11-05) tablero "ameller": SÍ está en LOCK_MAP, mapeado a `.locks/etl_sap.lock` (el       │
 │     mismo lock de 'sap' / 'sap_full'). Así `main.py ameller sap` se serializa con `main.py sap`  │
 │     y no corren dos full loads SAP a la vez. Limitación preexistente y global de etl_cli.py:     │
-│     check_lock() expira por EDAD (15 min) aunque el PID siga vivo, y release_lock() no valida     │
-│     ownership; una corrida SAP de más de 15 min podría permitir solapamiento (no bloqueante).     │
+│     check_lock() expira por EDAD aunque el PID siga vivo, y release_lock() no valida             │
+│     ownership. ⚠ CORREGIDO 2026-12-04: LOCK_EXPIRATION_MINUTES 15→90 → una corrida SAP/sap_full   │
+│     de 51-60 min (o el full de contables de ~26 min) ya NO expira a mitad de corrida.             │
+│                                                                                                   │
+│  ⚠ (2026-11-27) job "programa_produccion" (`main.py ameller sqlserver`): AHORA tiene lock PROPIO.     │
+│     `lib/etl_cli.py` agrega `LOCK_MAP['programa_produccion'] = .locks/etl_programa_produccion.lock`  │
+│     y un `lock_key` especial: si `filter_arg == 'ameller'` y `args[1] == 'sqlserver'`, usa            │
+│     `programa_produccion`; `ameller` SAP/sap_full SIGUEN en `.locks/etl_sap.lock`. Así una corrida     │
+│     manual de `main.py ameller sqlserver` ya NO se saltea si el SAP está corriendo (probado: con      │
+│     etl_sap.lock tomado por sap_full, el job SQL Server corrió 15-30 s).                                │
+│     ⚠ CAVEAT: el scheduler es mono-instancia y SINCRÓNICO (`run_shell` = Popen + wait). Aunque el     │
+│     lock sea propio, `programa_produccion` (600s/prio2) NO se ejecuta mientras el scheduler está      │
+│     bloqueado esperando otro pipeline largo (ej. `sap_full`, ~51 min). El lock propio beneficia       │
+│     corridas manuales y prepara un cron/runner independiente, pero NO elimina el bloqueo del          │
+│     scheduler. Pendiente decidir: aceptar la demora o sacarlo a un cron/runner propio.                │
 │                                                                                                   │
 │  ⚠ (2026-11-24) tablero "dario_gomez": SÍ está en LOCK_MAP con lock PROPIO                         │
 │     `.locks/etl_dario_gomez.lock` (NO comparte etl_sap.lock). Como el primer arg del CLI es el     │
 │     tablero, el lock cubre `main.py dario_gomez`, `... sap` y `... siomaa` (manual y scheduler).   │
 │     Los jobs genéricos `sap_full`/`siomaa` NO toman etl_dario_gomez.lock → una corrida manual      │
 │     concurrente de `main.py sap`/`main.py siomaa` sí puede solaparse con el job dedicado.          │
-│     Igual que el resto de etl_cli.py, el lock expira por EDAD (15 min); por eso el timeout del     │
-│     job se fijó en 900 s (alineado con la expiración).                                             │
+│     Igual que el resto de etl_cli.py, el lock expira por EDAD (90 min desde 2026-12-04; antes 15); │
+│     el timeout del job se mantiene en 900 s (no depende de la expiración).                         │
+│                                                                                                   │
+│  ⚠ (2026-11-27) tablero "bicicletas_datos": SÍ está en LOCK_MAP con lock PROPIO                   │
+│     `.locks/etl_bicicletas_datos.lock`. Como el primer arg del CLI es el tablero, cubre           │
+│     `main.py bicicletas_datos` (manual y scheduler). NO comparte `etl_biciscargapedidos.lock`      │
+│     aunque ambos escriben en el MISMO spreadsheet ("Bicicletas-Control Carga de Pedidos"): si      │
+│     los dos jobs coinciden, cada uno toma su lock y las escrituras a pestañas distintas no se       │
+│     serializan (riesgo bajo: pestañas disjuntas; el único solape posible es el tamaño del sheet).  │
+│     Expira por EDAD (90 min desde 2026-12-04; antes 15) como el resto de etl_cli.py.              │
 │                                                                                                   │
 │  LOCK PROPIO DEL BACKFILL AD (2026-11-03 — one-shot, FUERA de etl_cli.py y del scheduler):        │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
@@ -2057,7 +2248,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │          │                                                                                   │    │
 │  │          ├─▶ Calcular elapsed = now - lock_time (en minutos)                                │    │
 │  │          │                                                                                   │    │
-│  │          ├─▶ ¿elapsed > LOCK_EXPIRATION_MINUTES? — en etl_cli.py, gestion_ventas_repuestos (2026-09-15), pendientes_repuestos (2026-10-08), asignaciones_repuestos (2026-11-11) y pendientes_entrega_motos_jt (2026-09-28) la edad SÍ decide → unlink                                              │    │
+│  │          ├─▶ ¿elapsed > LOCK_EXPIRATION_MINUTES? — en etl_cli.py (TTL 90 desde 2026-12-04, antes 15), gestion_ventas_repuestos (2026-09-15), pendientes_repuestos (2026-10-08), asignaciones_repuestos (2026-11-11) y pendientes_entrega_motos_jt (2026-09-28) la edad SÍ decide → unlink                                              │    │
 │  │          │     └─▶ en scheduler.py y runners stockmotos/asignaciones_magny: la edad solo se loguea; bloqueo SOLO por PID                                     │    │
 │  │          │                                                                                   │    │
 │  │          ├─▶ ¿PID sigue vivo? (os.kill(pid, 0))                                              │    │
@@ -2152,7 +2343,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │                                                                                                │
 │  ├── tableros/                                     ← Configuración de cada dashboard              │
 │  │   ├── ventas/config.json + transformer.py       ← 7 queries SAP, incremental parcial          │
-│  │   ├── contables/config.json + transformer.py      ← 17 SAP (5 inc — Gastos Fijos run_separate — + 12 full) + Google Sheets + 1 DEPC (Pedidos) + 3 Siomaa (ofertas/ofertasMagny/ofertasConsolidado) + sincro_date = 22 tablas. ▲ 2026-10-30: se ELIMINÓ `sqlserver_queries` (query rota "Stock Actual" sobre `inventario`/tabla `stock_actual` inexistente en VKM_PROD) → contables ya NO tiene fuente SQL Server ni tabla stock_actual. 4 fuentes: SAP, Sheets, Siomaa, DEPC │
+│  │   ├── contables/config.json + transformer.py      ← 19 SAP (5 inc — Gastos Fijos run_separate — + 14 full) + Google Sheets + 1 DEPC (Pedidos) + 3 Siomaa (ofertas/ofertasMagny/ofertasConsolidado) + sincro_date = 24 tablas. ▲ 2026-10-30: se ELIMINÓ `sqlserver_queries` (query rota "Stock Actual" sobre `inventario`/tabla `stock_actual` inexistente en VKM_PROD) → contables ya NO tiene fuente SQL Server ni tabla stock_actual. 4 fuentes: SAP, Sheets, Siomaa, DEPC │
 │  │   │                                              NUEVO 2026-10-19: query full "Reporte para Valuación de Inventario_Historia de │
 │  │   │                                              Movimientos" → reporte_para_valuacion_de_inventario_historia_de_movimientos │
 │  │   │                                              (16 cols TEXT, 191.814 filas, Fecha Cont 2021-06-01→2026-10-16,               │
@@ -2191,6 +2382,17 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   │                                              "Aging") → cron_contables_aging.log. Tablero de negocio:              │
 │  │   │                                              "Aging Clientes / Proveedores" (Giselle). ⚠ ventana breve sin tabla   │
 │  │   │                                              cada hora (mismo régimen que balance/precios/tipos).                  │
+│  │   │                                              NUEVO 2026-12-04: 2 queries FULL maestras →                           │
+│  │   │                                              Modelo_y_Codigo_Planeamiento (SOLO LESA, 2.139 filas, 10 cols:          │
+│  │   │                                              ItemCode/ItemName/Modelo/Marca/grupo + Code/Name de modelo y código    │
+│  │   │                                              de planeamiento desde @MM_MODELPLAN/@MM_CODPLAN; WHERE por ItmsGrpCod)  │
+│  │   │                                              y Motos_Control_Fletes (LESA 3.265 + RUTA6 373 = 3.638 filas, 10 cols)  │
+│  │   │                                              — U_CAJON/U_MM_PIECAJ desde OITM, WHERE U_UN IN (...); NO existen en   │
+│  │   │                                              MELL/MMSA (skip silencioso). Ambas SIN columna de fecha → NO entran    │
+│  │   │                                              en contables_inc (incremental) y antes solo se refrescaban en          │
+│  │   │                                              sap_full (8h). Jobs horarios propios contables_planeamiento y          │
+│  │   │                                              contables_control_fletes (1h, full, filtro query) →                    │
+│  │   │                                              cron_contables_planeamiento.log / cron_contables_control_fletes.log.   │
 │  │   ├── transportes/config.json                   ← 8 SAP (2 inc) + 1 SQL Server + 9 SQLite + 5 exports gsheet (migrado legacy motomel 2026-08-03)           │
 │  │   ├── crediticios/config.json                   ← 2 exportaciones SAP → Google Sheets           │
 │  │   ├── transporteplanta/config.json               ← 1 query SAP + export                          │
@@ -2274,7 +2476,8 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   ├── pendientes_repuestos/config.json           ← runner export-only JSON (query / drive_folder_id /
 │  │   │                                                file_name; NO crea tablas PG; 2026-10-08)
 │  │   └── asignaciones_repuestos/config.json         ← NUEVO 2026-11-11: runner export-only JSON
-│  │                                                    "Qy Asignaciones (OV + Ofertas) -  REPUESTOS"
+│  │                                                    "Qy Asignaciones (OV + Ofertas) - REPUESTOS
+│  │                                                    (json)" (renombrada 2026-11-24; antes "-  REPUESTOS")
 │  │                                                    → Shared Drive "Repuestos"; SIN table_name/PG
 │  │                                                                                                │
 │  ├── conf/                                          ← Credenciales y variables de entorno        │
@@ -2332,6 +2535,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │                                                  DATOS_METABASE.json (2 queries combinadas,     │
 │  │                                                  campo "Query") + JSON SEPARADO                  │
 │  │                                                  Entrada_de_mercaderia_Pedido_Solped.json        │
+│  ├── cron_bicicletas_datos.log                     ← Log de bicicletas_datos (export-only 10        │
+│  │                                                  querygsheet_sap → pestañas del Sheet             │
+│  │                                                  "Bicicletas-Control Carga de Pedidos", 2026-11-27)│
 │  ├── cron_asignaciones.log                         ← Log de asignaciones                           │
 │  ├── cron_carros.log                               ← Log de carros (DEPC)                        │
 │  ├── cron_contables_depc.log                       ← Log de contables_depc (DEPC Pedidos)        │
@@ -2340,8 +2546,13 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ├── cron_contables_tiposcambio.log                ← Log de contables_tiposcambio (SAP full "Tipos de cambio" — solo LESA, 2026-10-30)│
 │  ├── cron_contables_balance.log                    ← Log de contables_balance (SAP full "Balance Provisional" — 4 empresas, 2026-11-02)│
 │  ├── cron_contables_aging.log                      ← Log de contables_aging (SAP full "Aging" — aging_clientes + aging_proveedores, 4 empresas, 2026-11-05)│
+│  ├── cron_contables_planeamiento.log               ← Log de contables_planeamiento (SAP full "Modelo y Codigo Planeamiento" — solo LESA, 2.139 filas, 2026-12-04)│
+│  ├── cron_contables_control_fletes.log             ← Log de contables_control_fletes (SAP full "Motos_Control Fletes" — LESA+RUTA6, 3.638 filas, 2026-12-04)│
 │  ├── cron_control_stock.log                        ← Log de control_stock (SAP full "Stock x almacén motos" — solo LESA/RUTA6, 2026-11-05; antes "Almacenes de Tránsito: control de stock")│
-│  ├── cron_ameller.log                              ← Log de ameller (SAP full "Historia de Cta. Cte." — 4 empresas, 2026-11-05)│
+│  ├── cron_ameller.log                              ← Log de ameller (SAP full 5 queries desde 2026-11-27; 4 queries desde 2026-11-05)│
+│  │                                                  COMPARTIDO desde 2026-11-26 con `programa_produccion`│
+│  │                                                  (main.py ameller sqlserver → SQL Server IMRP, 600s/prio2; lock propio│
+│  │                                                  etl_programa_produccion.lock desde 2026-11-27)│
 │  ├── cron_dario_gomez.log                          ← Log de dario_gomez (job diario 02-06: 6 SAP full LESA/RUTA6 + copia full Siomaa; 2026-11-24)│
 │  ├── cron_siomal.log                               ← Log de Siomaa full (ventana 00-06)          │
 │  ├── cron_siomaa.log                               ← Log de contables_siomaa                      │
@@ -2349,7 +2560,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ├── cron_asignaciones_magny.log                   ← Log de asignaciones_magny (runner)           │
 │  ├── cron_gestion_ventas_repuestos.log             ← Log de gestion_ventas_repuestos (runner multi-empresa, CompanyDB real; CIERRE 2026-09-15) │
 │  ├── cron_pendientes_repuestos.log                 ← Log de pendientes_repuestos (runner export-only JSON "Pendientes Repuestos - OV+OFV+REM", query renombrada 2026-11-04; 2026-10-08) │
-│  ├── cron_asignaciones_repuestos.log               ← Log de asignaciones_repuestos (runner export-only JSON "Qy Asignaciones (OV + Ofertas) -  REPUESTOS", LESA/RUTA6/MMSA; 2026-11-11) │
+│  ├── cron_asignaciones_repuestos.log               ← Log de asignaciones_repuestos (runner export-only JSON "Qy Asignaciones (OV + Ofertas) - REPUESTOS (json)" desde 2026-11-24, antes "-  REPUESTOS"; LESA/RUTA6/MMSA; 2026-11-11) │
 │  ├── cron_pendientes_entrega_motos_jt.log          ← Log de pendientes_entrega_motos_jt (runner export-only JSON, 2026-09-28) │
 │  ├── cron_ventas.log, cron_transportes.log, cron_transportes_sqlserver.log, cron_transportes_sqlite.log, cron_vendedores.log, cron_unificacion.log, │
 │  ├── cron_calidad.log                              ← Log COMPARTIDO por calidad_inc (incremental 1h), calidad_full (full diario, 2026-10-30) y calidad_series (full de las 2 tablas de Series cada 30 min desde 2026-11-18, antes 1h, 2026-11-17); el watcher de calidad monitorea este único archivo. NO existe cron_calidad_full.log │
@@ -2401,6 +2612,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │    ✔ (2026-11-24) cron_dario_gomez.log NUEVO: su bloque logrotate YA existe (logrotate.conf:179;   │
 │  │    daily, rotate 7, compress, missingok, notifempty) → el repo queda en 43 patrones               │
 │  │    (40 cron_*.log + 3 globs monitor). El log todavía no existe: se crea en la 1ª corrida 02-06.    │
+│  │    ✔ (2026-11-27) cron_bicicletas_datos.log NUEVO: su bloque logrotate YA existe                  │
+│  │    (logrotate.conf:147; daily, rotate 7, compress, missingok, notifempty) → el repo queda en 44   │
+│  │    patrones (41 cron_*.log + 3 globs monitor). El log ya existe (corrida real 2026-11-27).          │
 │  │  - Fix bug: create EXPLÍCITO `create 0664 aplicaciones aplicaciones` (el global sin args no    │
 │  │    regeneraba los activos tras rotar → quedaban solo .gz). Se recrearon los 34 activos y se    │
 │  │    truncaron a los últimos 7 días (mismo inodo, sin romper watchers/scheduler).                 │
@@ -2454,7 +2668,10 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   │   └── imrp.py                                ← IMRPWatcher (subclase SQLServerWatcher,      │
 │  │   │                                                FUENTE "imrp", label "IMRP", nodo SQL Server│
 │  │   │                                                renombrado a IMRP; 2026-10-30 → cron_imrp.log)│
-│  │   │   ⚠ __init__.py → WATCHERS registra 35 watchers; start_watchers.bat arranca 35 (2026-11-24: + dario_gomez; 2026-11-05│
+│  │   │   └── bicicletas_datos.py                   ← BicicletasDatosWatcher(GsheetExportBaseWatcher,│
+│  │   │                                                FUENTE "bicicletas_datos", label "BICICLETAS  │
+│  │   │                                                DATOS"; 2026-11-27 → cron_bicicletas_datos.log)│
+│  │   │   ⚠ __init__.py → WATCHERS registra 36 watchers; start_watchers.bat arranca 36 (2026-11-27: + bicicletas_datos; 2026-11-24: + dario_gomez; 2026-11-05│
 │  │   │     + ameller; 2026-11-04: 32→33 con control_stock; 2026-10-31: 33→32 al dar de baja      │
 │  │   │     finanzas/finanzas_sheets; imrp sigue registrado)                                       │
 │  │   └── backend/                                   ← Backend FastAPI + WebSocket                 │
@@ -2746,7 +2963,11 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 
 ## 8. MAPA DE CONDICIONES Y DECISIONES (Por Archivo)
 
-> **NUEVO 2026-11-05 / ACTUALIZADO 2026-11-16 / AMPLIADO 2026-11-20 — `tableros/ameller/config.json`:** SAP-only full load con **4 queries**: `[{"query": "Historia de Cta. Cte.", "table_name": "historia_de_cta_cte"}, {"query": "Ingreso de cheques", "table_name": "ingreso_de_cheques"}, {"query": "BANCOS - Universo cobranzas (Agrupado - Créditos)", "table_name": "bancos_universo_cobranzas_agrupado_creditos"}, {"query": "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL.", "table_name": "ReportedeGestinVentasConsolidadoVBAULERASYPUBL"}]` (`use_checkpoint: true`, inerte para SAP). Sin `incremental` en ninguna (siempre full), sin `transformer.py` local. "Historia de Cta. Cte." existe en las 4 empresas (LESA/RUTA6/MELL/MMSA) y NO acepta parámetros `[%0]/[%1]`; "Ingreso de cheques" (2026-11-16) SOLO existe en LESA (verificado en OUQR), RUTA6/MELL/MMSA se omiten sin error (`get_query_from_manager` → `None` → `continue`) y usa `SELECT CheckDate, CheckNum, CheckSum FROM OCHH WHERE RcptDate BETWEEN [%0] AND [%1]` (en full: `20210601` → hoy). Las 2 queries nuevas (2026-11-20) existen en las 4 empresas y usan parámetros `[%0]/[%1]` sobre `DocDate` (full: `20210601` → hoy): "BANCOS - Universo cobranzas (Agrupado - Créditos)" → `bancos_universo_cobranzas_agrupado_creditos` (19 columnas con `CompanyDB`; 18 de unión — LESA expone `"UN"` y las otras `"U. Negocio"`; 69.972 filas) y "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL." → `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` (mismo nombre que la tabla homónima de la DB `contables`; 59 columnas con `CompanyDB` — 55 por empresa, RUTA6 56 por columnas de planeamiento distintas; 446.310 filas). El pipeline corre con `python main.py ameller sap` y procesa las 4 queries en la misma corrida; cada tabla se recrea con DROP + recarga. PostgreSQL DB `ameller` (owner `tableros`, UTF8) creada con `sudo -u postgres psql` porque el usuario ETL no tiene CREATEDB. Resultado (2026-11-20, 2m48s, exit 0): `historia_de_cta_cte` 368.879 filas / 15 columnas (incl. `CompanyDB`; `Fecha Contabilización` TEXT → el validador la salta por date), `ingreso_de_cheques` 81.235 filas / 4 columnas (`CheckNum`/`CheckDate`/`CheckSum` TEXT + `CompanyDB`; `CheckDate` SKIP por date), `bancos_universo_cobranzas_agrupado_creditos` 69.972 filas (LESA 38.105 · RUTA6 3.138 · MELL 4.283 · MMSA 24.446) y `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` 446.310 filas (LESA 292.314 · RUTA6 21.951 · MELL 26.027 · MMSA 106.018). Validador: TODO COINCIDE, 49 columnas validadas, 0 no validadas, row counts exactos. Sin cambios en `scheduler.py` (los jobs `ameller` 3600s y `sap_full` 8 h ya cubren las 4 queries).
+> **NUEVO 2026-11-05 / ACTUALIZADO 2026-11-16 / AMPLIADO 2026-11-20 — `tableros/ameller/config.json` (estado hasta 2026-11-26; 5ª query desde 2026-11-27):** SAP-only full load con **4 queries** (5 desde 2026-11-27): `[{"query": "Historia de Cta. Cte.", "table_name": "historia_de_cta_cte"}, {"query": "Ingreso de cheques", "table_name": "ingreso_de_cheques"}, {"query": "BANCOS - Universo cobranzas (Agrupado - Créditos)", "table_name": "bancos_universo_cobranzas_agrupado_creditos"}, {"query": "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL.", "table_name": "ReportedeGestinVentasConsolidadoVBAULERASYPUBL"}]` (`use_checkpoint: true`, inerte para SAP). Sin `incremental` en ninguna (siempre full), sin `transformer.py` local hasta 2026-11-26. "Historia de Cta. Cte." existe en las 4 empresas (LESA/RUTA6/MELL/MMSA) y NO acepta parámetros `[%0]/[%1]`; "Ingreso de cheques" (2026-11-16) SOLO existe en LESA (verificado en OUQR), RUTA6/MELL/MMSA se omiten sin error (`get_query_from_manager` → `None` → `continue`) y usa `SELECT CheckDate, CheckNum, CheckSum FROM OCHH WHERE RcptDate BETWEEN [%0] AND [%1]` (en full: `20210601` → hoy). Las 2 queries nuevas (2026-11-20) existen en las 4 empresas y usan parámetros `[%0]/[%1]` sobre `DocDate` (full: `20210601` → hoy): "BANCOS - Universo cobranzas (Agrupado - Créditos)" → `bancos_universo_cobranzas_agrupado_creditos` (19 columnas con `CompanyDB`; 18 de unión — LESA expone `"UN"` y las otras `"U. Negocio"`; 69.972 filas) y "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL." → `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` (mismo nombre que la tabla homónima de la DB `contables`; 59 columnas con `CompanyDB` — 55 por empresa, RUTA6 56 por columnas de planeamiento distintas; 446.310 filas). El pipeline corre con `python main.py ameller sap` y procesa las 4 queries (5 desde 2026-11-27) en la misma corrida; cada tabla se recrea con DROP + recarga. PostgreSQL DB `ameller` (owner `tableros`, UTF8) creada con `sudo -u postgres psql` porque el usuario ETL no tiene CREATEDB. Resultado (2026-11-20, 2m48s, exit 0): `historia_de_cta_cte` 368.879 filas / 15 columnas (incl. `CompanyDB`; `Fecha Contabilización` TEXT → el validador la salta por date), `ingreso_de_cheques` 81.235 filas / 4 columnas (`CheckNum`/`CheckDate`/`CheckSum` TEXT + `CompanyDB`; `CheckDate` SKIP por date), `bancos_universo_cobranzas_agrupado_creditos` 69.972 filas (LESA 38.105 · RUTA6 3.138 · MELL 4.283 · MMSA 24.446) y `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` 446.310 filas (LESA 292.314 · RUTA6 21.951 · MELL 26.027 · MMSA 106.018). Validador: TODO COINCIDE, 49 columnas validadas, 0 no validadas, row counts exactos. Sin cambios en `scheduler.py` (los jobs `ameller` 3600s y `sap_full` 8 h ya cubren las 4 queries).
+
+> **AMPLIADO 2026-11-26 — `tableros/ameller/config.json` ahora HÍBRIDO (SAP + SQL Server) + `transformer.py` + job `programa_produccion`:** se agregó `sqlserver_queries` con 1 entrada driver: `[{"query": "Programa de Producción por Línea", "connection": "imrp", "sql": "SELECT SectoresID, SectoresNom FROM dbo.SECTORES WHERE SectoresHorIni <> '00:00:00' ORDER BY SectoresNom", "table_name": "programa_produccion_linea", "validate": false}]`. El tablero sigue con las 4 queries SAP (5 desde 2026-11-27) y suma 1 SQL Server; `etl_sap.py` ya incluye `sqlserver_queries` en `expected_tables`, por lo que el job SAP NO dropea `programa_produccion_linea`. `tableros/ameller/transformer.py` (NUEVO) es pass-through salvo df con exactamente `{SECTORESID, SECTORESNOM}`: usa `get_sqlserver_engine("imrp")`, corre por sector `QUERY_COLA_LOTES` + takts + feriados + paradas + puestos + motos en línea, porta la simulación Takt/pérdida de `ReciboProd` y devuelve 27 columnas. `lib/etl_sqlserver.py` tiene un guard DESPUÉS del transformer (df None/vacío → `[WARN]` y conserva la tabla, no wipe). `main_validador.py` soporta `validate:false` → skip + no validada. `scheduler.py` agrega el job `programa_produccion` (interval 600s, prio 2, timeout 900, `main.py ameller sqlserver` → `cron_ameller.log` COMPARTIDO con ameller SAP; SCHEDULE 54→55). Verificación: 5.146 filas / 27 columnas / 16.6s; SAP posterior 2m35s y la tabla sobrevivió; validador 49 validadas + 1 no validada, TODO COINCIDE. ⚠ Lock compartido `etl_sap.lock` (corridas manuales pueden saltearse), log compartido (el watcher lo atribuye a `ameller`), `to_sql(replace)` no atómico (tipos pandas) y C1 incluido (4.923/5.146 filas). Filtros `SECTOR_IDS`/`EXCLUDE_SECTOR_IDS` vía `conf/programa_produccion.env` (no creado).
+
+> **AMPLIADO 2026-11-27 — `tableros/ameller/config.json` suma la 5ª query SAP (total 5 SAP + 1 SQL Server) + lock propio de `programa_produccion`:** se agregó `{"query": "Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas", "table_name": "universo_cobranzas_apertura_valores_retenciones_ofertas"}` (full, sin `incremental`). La query existe en las 4 empresas (LESA/RUTA6/MELL/MMSA), usa `[%0]/[%1]` sobre `DocDate` (full `20210601` → hoy) y cada query de empresa tiene schema hardcodeado (no mezcla empresas); 16 columnas + CompanyDB = 17. Carga filtrada `python main.py ameller sap "Universo de Cobranzas"`: 146.167 filas en 18,6s (LESA 96.853 · MMSA 35.611 · RUTA6 8.582 · MELL 5.121); validador filtrado: 146.167 = 146.167, 7 columnas OK, DocDate/Fecha Vto. Cheque SKIP (date), 0 no validadas. La tabla `programa_produccion_linea` sobrevivió al `sync_database_tables` (5.146 filas) por `expected_tables`. En `lib/etl_cli.py`, `LOCK_MAP['programa_produccion'] = .locks/etl_programa_produccion.lock` + regla `ameller`+`sqlserver` → `programa_produccion` (LOCK_MAP 22→23); `ameller` SAP sigue en `etl_sap.lock`. ⚠ El scheduler sincrónico sigue impidiendo que `programa_produccion` corra mientras se espera `sap_full` (~51 min): el lock propio ayuda a corridas manuales, no a la concurrencia del scheduler (ver §4).
 
 > **NUEVO 2026-11-04 / ACTUALIZADO 2026-11-05 — `tableros/control_stock/config.json`:** SAP-only full load. `queries`: `[{"query": "Stock x almacén motos", "table_name": "control_stock"}]` (JSON en latin-1; 2026-11-05 reemplaza a "Almacenes de Tránsito: control de stock"). Sin `incremental` (siempre full), sin `transformer.py` local. El pipeline corre con `python main.py control_stock sap`; la tabla se recrea con DROP + recarga en cada corrida. PostgreSQL DB `control_stock` creada con owner `tableros`. La query nueva solo existe en LESA/RUTA6: `etl_sap.py` saltea MELL/MMSA sin aviso porque `get_all_columns` devuelve vacío (riesgo: un cambio de disponibilidad de la query se detecta solo por el conteo/validador, no por un WARN).
 
@@ -2780,7 +3001,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │                   ⚠ 2026-10-30: refresh_existing_mvs() consulta pg_matviews y refresca SOLO  │
 │  │                   las MVs existentes; omite mv_stock_base con WARN (no existe en tiers y no  │
 │  │                   hay cards de Metabase que la usen) → el job semanal ya NO falla por la MV.│
-│  ├─▶ SCHEDULE real = 54 pipelines (actualizado 2026-11-24; 2026-11-24 + dario_gomez, 86400s/prio3/ventana 02-06/timeout900 → cron_dario_gomez.log, lock propio → 53→54): 2026-11-17 + calidad_series            │
+│  ├─▶ SCHEDULE real = 55 pipelines (actualizado 2026-11-26; 2026-11-26 + programa_produccion —      │
+│  │                   main.py ameller sqlserver, 600s/prio2/timeout900 → cron_ameller.log           │
+│  │                   COMPARTIDO; 54→55; 2026-11-24 + dario_gomez, 86400s/prio3/ventana 02-06/timeout900 → cron_dario_gomez.log, lock propio → 53→54): 2026-11-17 + calidad_series            │
 │  │                   (main.py calidad sap "Series" FULL de las 2 tablas de Series, 1800s/prio2   │
 │  │                   + timeout 900 desde 2026-11-18; antes 3600s/prio3; jobs prio3 46→45)       │
 │  │                   → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full; insertado tras  │
@@ -2790,8 +3013,10 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │                   + ameller (main.py ameller sap FULL, 3600s/prio3 → cron_ameller.log;     │
 │  │                   query "Historia de Cta. Cte." en 4 empresas, sin params [%0]/[%1],        │
 │  │                   tabla historia_de_cta_cte (367.776 filas) + "Ingreso de cheques" solo LESA  │
-│  │                   → ingreso_de_cheques (81.024 filas); sin incremental ni transformer      │
-│  │                   local; insertado tras control_stock).                                    │
+│  │                   → ingreso_de_cheques (81.024 filas); sin incremental; insertado tras    │
+│  │                   control_stock). 2026-11-26: ameller pasa a HÍBRIDO y se agrega el job    │
+│  │                   programa_produccion (main.py ameller sqlserver, 600s/prio2/timeout900    │
+│  │                   → cron_ameller.log compartido; SCHEDULE 54→55).                          │
 │  ├─▶ (2026-11-05bis) + contables_aging (main.py contables sap "Aging" FULL, 3600s/prio3 →    │
 │  │                   cron_contables_aging.log; "Aging de clientes LG" → aging_clientes y     │
 │  │                   "Aging de proveedores LG" → aging_proveedores, 4 empresas, 11.231 /    │
@@ -3027,12 +3252,16 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │      Órdenes de Venta) → SQL Server FULL replace (documentos ruteados) → SQLite FULL replace       │
 │      (9 tablas) → exports gsheet (4 querygsheet_sap + Documentos ruteados).                         │
 │                                                                                                   │
-│  etl_sqlserver.py (2026-10-30):                                                                   │
+│  etl_sqlserver.py (2026-10-30; guard 2026-11-26):                                                 │
 │  ├─▶ process_sqlserver_tablero(): ¿sqlserver_queries vacío? → return; POR CADA sq →               │
 │  │                   connection = sq.get("connection", "default") (si falta, default) →            │
 │  │                   get_sqlserver_engine(connection) (multi-conexión: ENV_FILES default/imrp) →  │
-│  │                   fetch → df.columns = UPPER → to_sql(if_exists='replace') = FULL REPLACE      │
-│  │                   (sin incremental). Tablero imrp: query "Takt time", table_name takt_time.     │
+│  │                   fetch → df.columns = UPPER → transformer local si existe →                    │
+│  │                   ¿df None/vacío DESPUÉS del transformer? → [WARN] y CONTINÚA sin to_sql       │
+│  │                   (conserva la tabla; evita wipe por falla del ERP/simulación vacía; 2026-11-26)│
+│  │                   → to_sql(if_exists='replace') = FULL REPLACE (sin incremental).              │
+│  │                   Tablero imrp: "Takt time" → takt_time. ameller: "Programa de Producción por   │
+│  │                   Línea" (driver) → transformer calcula programa_produccion_linea (27 cols).     │
 │                                                                                                   │
 │  main_validador.py:                                                                              │
 │  ├─▶ main():          ¿arg es fuente (sap|sheets|siomaa|depc|sqlserver|sqlite)? → ¿tablero?      │
@@ -3049,6 +3278,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ├─▶ validate_sqlserver(): fetch+validate en try/except → query rota = "no_validada" y NO tumba  │
 │  │                    la corrida (fix 2026-08-14; 'Stock Actual' ref. tabla inventario            │
 │  │                    inexistente en VKM_PROD; antes crash pymssql). (2026-10-30)                 │
+│  │                    (2026-11-26) ¿sq.get("validate") is False? → "[SKIP - validate=false]" +    │
+│  │                    suma a no validadas (ameller: la tabla programa_produccion_linea es         │
+│  │                    calculada por el transformer, no se compara contra el driver SQL)           │
 │  │                    fetch_sqlserver_df(sql, connection="default") y validate_sqlserver usan      │
 │  │                    sq.get("connection","default") → `main_validador.py imrp` valida contra la   │
 │  │                    conexión IMRP (conf/imrp.env), no contra el SQL Server default.             │
@@ -3153,20 +3385,28 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  └─▶ No se valida (main_validador.py excluye tableros export-only tipo runner).                   │
 │                                                                                                   │
 │  scripts/asignaciones_repuestos_runner.py (2026-11-11; clon de pendientes_repuestos_runner.py):  │
-│  ├─▶ config sin table_name (export-only): query = "Qy Asignaciones (OV + Ofertas) -  REPUESTOS"  │
-│  │                   (DOBLE espacio en LESA/MMSA; RUTA6 la tiene con UN solo espacio),             │
+│  ├─▶ config sin table_name (export-only): query = "Qy Asignaciones (OV + Ofertas) - REPUESTOS      │
+│  │                   (json)" (DESDE 2026-11-24; antes "-  REPUESTOS", con DOBLE espacio en         │
+│  │                   LESA/MMSA y uno solo en RUTA6 → config desalineado: [SKIP] en MMSA/RUTA6),     │
 │  │                   drive_folder_id = 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y (Shared Drive            │
 │  │                   "Repuestos", el mismo de gestion_ventas_repuestos/pendientes_repuestos),      │
 │  │                   file_name = Qy_Asignaciones_OV_Ofertas_REPUESTOS.                             │
 │  ├─▶ get_query_variants(): ¿el QName con espacios normalizados no coincide? → prueba variantes      │
-│  │                   (re.sub(r"\s+", " ", ...)) para tolerar el doble espacio de LESA/MMSA y el     │
-│  │                   espacio simple de RUTA6 → get_query_from_manager(empresa, variante).           │
+│  │                   (re.sub(r"\s+", " ", ...)) para tolerar diferencias de espacios en el QName    │
+│  │                   entre empresas → get_query_from_manager(empresa, variante). Queda como red de  │
+│  │                   seguridad: desde el rename 2026-11-24 el nombre es idéntico en las 3.          │
 │  ├─▶ EMPRESAS = LESA/RUTA6/MMSA (3; MELL se salta porque NO tiene la query en su Query Manager).  │
 │  ├─▶ Loop multi-empresa: chunk 5000, CompanyDB = empresa real, transform_global, union dedup de    │
 │  │                   columnas, upload_json_to_drive(). NO crea tablas PG, NO usa transformer local. │
 │  │                   LOCK_EXPIRATION_MINUTES = 15 con expiración por edad (ver Sección 4).         │
-│  └─▶ CORRIDA 2026-11-11: 7.892 filas (LESA 5.372 + RUTA6 807 + MMSA 1.713), exit=0, ~8-9s; JSON   │
-│                     creado en Drive. No se valida (main_validador.py excluye runners export-only).│
+│  ├─▶ MATIZ LESA: el nombre nuevo resuelve a la query de la carpeta REPUESTOS (QCategory 37;       │
+│  │                   filtra T90."SeriesName" = 'VTA REP', menos columnas) → LESA 4.008 (antes      │
+│  │                   ~4.754 con la query vieja de "Sistemas Motomel", QCategory 30, que sigue      │
+│  │                   existiendo con el nombre viejo y SQL distinto pero ya no se usa).              │
+│  └─▶ CORRIDA 2026-11-24: 6.445 filas (LESA 4.008 + RUTA6 974 + MMSA 1.463), exit=0, ~8.5s; JSON    │
+│                     actualizado en Drive (file ID 1PV5O3a5gC8kVnOjpYWx5frzwzmhEC4bt; el viejo      │
+│                     1t8u4QKPDmkBJgj9BsZmqpj8cc830CVIz a papelera). No se valida                  │
+│                     (main_validador.py excluye runners export-only).                              │
 │                                                                                                   │
 │  lib/ad_conn.py (2026-11-03, NUEVO — backfill AD manual; NO scheduler):                          │
 │  ├─▶ load_ad_config(): lee conf/ad.env → AD_SERVERS (lista por coma), AD_PORT (default 636),      │
@@ -3299,20 +3539,58 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 
 ## 9. MAPA DE CADA ARCHIVO Y SU RESPONSABILIDAD
 
-> **NUEVO 2026-11-11 — tablero `asignaciones_repuestos` (runner export-only SAP → JSON en Drive):**
-> - `tableros/asignaciones_repuestos/config.json` — SOLO `query` / `drive_folder_id` / `file_name` (sin `table_name`, sin PostgreSQL, sin `transformer.py`): query `"Qy Asignaciones (OV + Ofertas) -  REPUESTOS"` (doble espacio en LESA/MMSA), carpeta `1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y` ("Repuestos", Shared Drive), archivo `Qy_Asignaciones_OV_Ofertas_REPUESTOS.json`.
-> - `scripts/asignaciones_repuestos_runner.py` — clon de `scripts/pendientes_repuestos_runner.py`; `EMPRESAS = LESA/RUTA6/MMSA` (MELL no tiene la query), `CompanyDB` por chunk, `transform_global`, `upload_json_to_drive()`; lock propio `.locks/etl_asignaciones_repuestos.lock` (pid|timestamp, 15 min), NO usa `etl_sap.lock`; `get_query_variants()` tolera diferencias de espacios en el QName (RUTA6 la tiene con un solo espacio).
+> **AMPLIADO 2026-11-26 — `ameller` híbrido (SAP + SQL Server / Programa de Producción):**
+> - `tableros/ameller/config.json` — suma `sqlserver_queries` (1 driver SQL Server `"Programa de Producción por Línea"`, `connection: "imrp"`, `table_name: "programa_produccion_linea"`, `validate: false`). Sigue con las 4 `queries` SAP (5 desde 2026-11-27). Total entonces: 4 SAP + 1 SQL Server (hoy 5 + 1).
+> - `tableros/ameller/transformer.py` (**NUEVO**) — `transform(df)` pass-through salvo df con exactamente `{SECTORESID, SECTORESNOM}`; en ese caso simula el Programa de Producción por sector (`QUERY_COLA_LOTES` + takts + feriados + paradas + puestos + motos en línea) y devuelve 27 columnas. Filtros opcionales `SECTOR_IDS`/`EXCLUDE_SECTOR_IDS` desde `conf/programa_produccion.env` (NO creado).
+> - `lib/etl_sqlserver.py` — nuevo guard post-transformer: df `None`/vacío → `[WARN]` y NO dropea/recrea (`to_sql`), conserva la tabla.
+> - `main_validador.py` — soporte `validate: false` en `sqlserver_queries` → `[SKIP - validate=false]` + no validada.
+> - `scheduler.py` — job `programa_produccion` (600s/prio2/`timeout: 900`, `main.py ameller sqlserver` → `cron_ameller.log` compartido con `ameller` SAP). SCHEDULE 54→55; `scheduler_state.json` con la clave nueva.
+> - `lib/etl_cli.py` / `lib/etl_sap.py` — sin cambios: `ameller sqlserver` usa `LOCK_MAP['ameller']` (`.locks/etl_sap.lock`) y `etl_sap.py` ya suma `sqlserver_queries` a `expected_tables` (protege `programa_produccion_linea` del `sync_database_tables` del job SAP).
+> - `monitor/watchers/ameller.py` — sin cambios; al compartir `cron_ameller.log`, el `AmellerWatcher` atribuye las corridas de `programa_produccion` a `ameller` (WARN de monitoreo).
+> - Verificación 2026-11-26: 5.146 filas / 27 columnas / 16.6s; SAP 2m35s y la tabla sobrevivió; validador 49 validadas + 1 no validada, TODO COINCIDE; 1ª corrida scheduler 10:36:34→10:36:54 exit 0.
+
+> **AMPLIADO 2026-11-27 — `ameller`: 5ª query SAP + lock propio de `programa_produccion`:**
+> - `tableros/ameller/config.json` — suma la 5ª `query` SAP `"Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas"` → `universo_cobranzas_apertura_valores_retenciones_ofertas` (full, sin incremental; 17 columnas con CompanyDB; 146.167 filas). Total del tablero: **5 SAP + 1 SQL Server**.
+> - DB `ameller` — tabla nueva `universo_cobranzas_apertura_valores_retenciones_ofertas` (146.167 filas: LESA 96.853 · MMSA 35.611 · RUTA6 8.582 · MELL 5.121). `programa_produccion_linea` conservó sus 5.146 filas tras la carga SAP (protección `expected_tables`).
+> - `lib/etl_cli.py` — `LOCK_MAP['programa_produccion'] = .locks/etl_programa_produccion.lock` (+ la regla `filter_arg == 'ameller' and args[1] == 'sqlserver' → lock_key='programa_produccion'`). LOCK_MAP **22→23**; `LOCK_MAP['ameller']` sigue en `.locks/etl_sap.lock` para SAP.
+> - `main_validador.py` — sin cambios de código; la validación filtrada (`ameller "Universo de Cobranzas"`) dio TODO COINCIDE (7 columnas OK, 2 date SKIP, 0 no validadas).
+> - `scheduler.py` — sin cambios: SCHEDULE sigue en **55** (la query nueva corre dentro del job `ameller`).
+> - ⚠ El lock propio no resuelve la concurrencia dentro del scheduler (sincrónico): `programa_produccion` sigue esperando si el scheduler está ocupado con `sap_full`; ver §4.
+
+> **NUEVO 2026-12-04 — tablero `contables`: 2 queries SAP maestras con job horario propio:**
+> - `tableros/contables/config.json` — +2 `queries` full (sin `incremental`): `{"query": "Modelo y Codigo Planeamiento", "table_name": "Modelo_y_Codigo_Planeamiento"}` y `{"query": "Motos_Control Fletes", "table_name": "Motos_Control_Fletes"}`. Son maestros `OITM` sin columna de fecha → no admiten incremental y `contables_inc` (cada 5 min) las saltea (`[SKIP] no tiene configuración incremental`); antes solo se refrescaban en `sap_full` (8 h). ⚠ El archivo quedó guardado en **latin-1/ANSI** (el loader cae a latin-1 y funciona, pero conviene re-guardarlo en UTF-8).
+> - `scheduler.py` — jobs `contables_planeamiento` y `contables_control_fletes` (`interval: 3600`, `priority: 3`, 24/7, `main.py contables sap "<filtro>"` → `cron_contables_planeamiento.log` / `cron_contables_control_fletes.log`), insertados tras `contables_aging`; **SCHEDULE 56→58**.
+> - `logrotate.conf` — bloques `/srv/etl/cron_contables_planeamiento.log` y `/srv/etl/cron_contables_control_fletes.log` (daily, rotate 7, compress, missingok, notifempty).
+> - **Verificación 2026-12-04:** corrida full `python main.py contables` 09:57→10:23 (25m46s, exit 0): `Modelo_y_Codigo_Planeamiento` 2.139 filas (solo LESA) y `Motos_Control_Fletes` 3.638 filas (LESA 3.265 + RUTA6 373). Los comandos filtrados de cada job se probaron por separado (4-5 s). Verificado en `OUQR`: ninguna existe en MELL/MMSA.
+> - **QA:** scheduler-auditor OK (58 entradas, sin nombres duplicados, prioridades coherentes, 1 sola instancia del scheduler); code-guardian OK (sin cambios de carga; locks vía `etl_contables.lock`, sin secrets). ⚠ El scheduler es sincrónico: los jobs nuevos no corren hasta que termine `sap_full` (10:16→~11:15). ⚠ La corrida full de contables (25m46s) supera el TTL del lock (15 min en `lib/etl_cli.py`): puede solaparse con `contables_inc` si el scheduler arranca otro tick.
+
+> **NUEVO 2026-11-27 — tablero `bicicletas_datos` (export-only SAP → Google Sheets, 10 pestañas):**
+> - `tableros/bicicletas_datos/config.json` (**NUEVO**) — `use_checkpoint: true`; **10 entradas `querygsheet_sap`** (sin `table_name`, sin PG): todas con `gsheet: "1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo"` (folder Drive) y `file_name: "Bicicletas-Control Carga de Pedidos"` (spreadsheet ID `1mlqr7mogne9Qt5dhchs8x9qUH9pLOsHID9YPlAhEFKc`, el MISMO de `biciscargapedidos`), cada una a una pestaña `tab`: `Clientes UN Bicicletas_Atributos`, `Control OV_Zona y Subzona Bicicletas`, `Entrega por series BICICLETAS` (con `query_aliases: {"MMSA": "Entregas por Series BICICLETAS"}`), `Informe de Facturación - UN Bicicletas`, `STOCK x Almacén BICIS`, `Stock x Almacén REP y ACC`, `Carga de Pedidos Bicis - data` (query "Control Carga de Pedidos Bicis"), `STOCK x Almacén UN Bicicletas`, `Stock x Almacén Cubiertas Pirelli`, `Stock x Almacén DT SWISS` (tab "Stock x Almacén DT SWISS - MELL"). Sin `save_json`.
+> - `lib/etl_sap.py` — **NUEVO soporte opcional `query_aliases`** en el branch `querygsheet_sap`: dict empresa→QName; `source_query = query_aliases.get(empresa, query_name)` antes de `get_query_from_manager` + log `[ALIAS]` cuando cambia. Default `{}` → no afecta a tableros sin la clave.
+> - `scheduler.py` — job `bicicletas_datos` (`interval: 3600`, `priority: 3`, 24/7, `cmd: main.py bicicletas_datos` → `cron_bicicletas_datos.log`), insertado tras `biciscargapedidos_inc`; **SCHEDULE 55→56**; `scheduler_state.json` con la clave (quedó en 0.0).
+> - `lib/etl_cli.py` — `LOCK_MAP['bicicletas_datos'] = .locks/etl_bicicletas_datos.lock` (**LOCK_MAP 23→24**). Lock propio; NO comparte el de `biciscargapedidos` pese a escribir en el mismo spreadsheet.
+> - `logrotate.conf` — bloque `/srv/etl/cron_bicicletas_datos.log` (daily, rotate 7, compress, missingok, notifempty; `logrotate.conf:147`).
+> - `monitor/watchers/bicicletas_datos.py` (**NUEVO**) — `BicicletasDatosWatcher(GsheetExportBaseWatcher)`, `FUENTE="bicicletas_datos"`, label `BICICLETAS DATOS`; reutiliza los `PATTERNS` de `crediticios.py` (`[EXPORT GSHEET] Procesando:` / `[GSHEET EXPORT] OK ... actualizado con N filas` / `[EXPORT GSHEET] OK ... - N filas` / `[ERROR]`). Registrado en `monitor/watchers/__init__.py` (`WATCHERS["bicicletas_datos"]`) y en `monitor/start_watchers.bat` (`cron_bicicletas_datos.log`); **WATCHERS 35→36**. ⚠ El proceso del watcher NO está corriendo: requiere relanzar `start_watchers`.
+> - `docs/AGENTS.md` — §4 (lista de logs incluye `cron_bicicletas_datos.log`) y §8.1 (SCHEDULE 56, fila y nota del job).
+> - **Resultado producción 2026-11-27:** 10 pestañas, **215.109 filas**, 2m58s, exit 0 (conteos por pestaña/empresa en §3.14). El spreadsheet quedó con **77 pestañas** (DATA 0 + 66 YYYY-MM 1-66 + 10 nuevas 67-76), ~6,1M celdas (<10M). Prueba previa en spreadsheet temporal: 10 tabs OK, idempotencia y CompanyDB; temporal a la papelera.
+> - **QA:** code-guardian PASS (WARN: duplicación intencional de Control Carga; guard 10M por spreadsheet a monitorear; label PG cosmético del watcher), config-guardian PASS, scheduler-auditor PASS (sin locks/zombies).
+
+> **NUEVO 2026-11-11 — tablero `asignaciones_repuestos` (runner export-only SAP → JSON en Drive); query renombrada 2026-11-24:**
+> - `tableros/asignaciones_repuestos/config.json` — SOLO `query` / `drive_folder_id` / `file_name` (sin `table_name`, sin PostgreSQL, sin `transformer.py`): query `"Qy Asignaciones (OV + Ofertas) - REPUESTOS (json)"` (renombrada en SAP y en el config el 2026-11-24; antes `"-  REPUESTOS"` con doble espacio en LESA/MMSA), carpeta `1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y` ("Repuestos", Shared Drive), archivo `Qy_Asignaciones_OV_Ofertas_REPUESTOS.json`.
+> - `scripts/asignaciones_repuestos_runner.py` — clon de `scripts/pendientes_repuestos_runner.py`; `EMPRESAS = LESA/RUTA6/MMSA` (MELL no tiene la query), `CompanyDB` por chunk, `transform_global`, `upload_json_to_drive()`; lock propio `.locks/etl_asignaciones_repuestos.lock` (pid|timestamp, 15 min), NO usa `etl_sap.lock`; `get_query_variants()` tolera diferencias de espacios en el QName. ⚠ Discrepancia menor: el docstring del runner todavía menciona el nombre viejo y el tema del doble espacio (el código funciona igual, porque el nombre ahora es exacto).
 > - `scheduler.py` — job `asignaciones_repuestos` (3600s/prio3, `python scripts/asignaciones_repuestos_runner.py` → `cron_asignaciones_repuestos.log`), insertado tras `pendientes_repuestos` (SCHEDULE real 52; ver §1 y §2.1).
 > - `logrotate.conf` — bloque `/srv/etl/cron_asignaciones_repuestos.log` (daily, rotate 7, compress, missingok, notifempty).
 > - `cron_asignaciones_repuestos.log` — log del runner (sin watcher de monitoreo).
-> - Corrida 2026-11-11 (manual + 1ª del scheduler): 7.892 filas (LESA 5.372 + RUTA6 807 + MMSA 1.713), exit=0, ~8-9s; JSON creado en el Shared Drive "Repuestos". `scheduler_state.json` ya tiene la clave `asignaciones_repuestos`.
+> - Corrida 2026-11-24 (manual, nombre nuevo): 6.445 filas (LESA 4.008 + RUTA6 974 + MMSA 1.463), exit=0, ~8.5s; JSON actualizado en el Shared Drive "Repuestos" (file ID 1PV5O3a5gC8kVnOjpYWx5frzwzmhEC4bt; el viejo 1t8u4QKPDmkBJgj9BsZmqpj8cc830CVIz quedó en papelera). Referencia previa (2026-11-11): 7.892 filas (LESA 5.372 + RUTA6 807 + MMSA 1.713). `scheduler_state.json` ya tiene la clave `asignaciones_repuestos`.
+> - ⚠ `python main.py asignaciones_repuestos` NO ejecuta el pipeline (export-only sin `queries`): el entrypoint es el runner o el scheduler.
 
-> **NUEVO 2026-11-05 / AMPLIADO 2026-11-20 — tablero `ameller`:**
-> - `tableros/ameller/config.json` — configuración SAP-only full load con **4 queries** (2026-11-20): "Historia de Cta. Cte." → `historia_de_cta_cte` (4 empresas) e "Ingreso de cheques" → `ingreso_de_cheques` (2026-11-16; solo LESA, RUTA6/MELL/MMSA se omiten sin error) + "BANCOS - Universo cobranzas (Agrupado - Créditos)" → `bancos_universo_cobranzas_agrupado_creditos` (4 empresas; 19 columnas con CompanyDB; params `[%0]/[%1]` sobre `DocDate`; 69.972 filas) y "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL." → `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` (4 empresas; 59 columnas con CompanyDB; params sobre `DocDate`; 446.310 filas). `use_checkpoint: true`; sin incremental ni transformer local. Tablas en DB `ameller` (carga 2026-11-20): `historia_de_cta_cte` (368.879 filas), `ingreso_de_cheques` (81.235 filas, 4 columnas: CheckNum/CheckDate/CheckSum/CompanyDB), `bancos_universo_cobranzas_agrupado_creditos` (69.972 filas) y `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` (446.310 filas).
+> **NUEVO 2026-11-05 / AMPLIADO 2026-11-20 / HÍBRIDO 2026-11-26 — tablero `ameller`:**
+> - `tableros/ameller/config.json` — configuración SAP-only full load con **4 queries** (2026-11-20; 5 desde 2026-11-27): "Historia de Cta. Cte." → `historia_de_cta_cte` (4 empresas) e "Ingreso de cheques" → `ingreso_de_cheques` (2026-11-16; solo LESA, RUTA6/MELL/MMSA se omiten sin error) + "BANCOS - Universo cobranzas (Agrupado - Créditos)" → `bancos_universo_cobranzas_agrupado_creditos` (4 empresas; 19 columnas con CompanyDB; params `[%0]/[%1]` sobre `DocDate`; 69.972 filas) y "Reporte de Gestión - Ventas (-Consolidado-) V. BAULERAS Y PUBL." → `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` (4 empresas; 59 columnas con CompanyDB; params sobre `DocDate`; 446.310 filas). `use_checkpoint: true`; sin incremental (sin transformer local hasta 2026-11-26). Tablas en DB `ameller` (carga 2026-11-20): `historia_de_cta_cte` (368.879 filas), `ingreso_de_cheques` (81.235 filas, 4 columnas: CheckNum/CheckDate/CheckSum/CompanyDB), `bancos_universo_cobranzas_agrupado_creditos` (69.972 filas) y `ReportedeGestinVentasConsolidadoVBAULERASYPUBL` (446.310 filas). **2026-11-26:** el tablero pasa a HÍBRIDO; el config suma `sqlserver_queries` (1 driver SQL Server `"Programa de Producción por Línea"`, `connection: "imrp"`, `sql` sobre `dbo.SECTORES`, `table_name: "programa_produccion_linea"`, `validate: false`) → 4 SAP + 1 SQL Server (hoy 5 SAP + 1 SQL Server).
+> - `tableros/ameller/transformer.py` (NUEVO 2026-11-26) — pass-through para SAP; si el df trae exactamente `{SECTORESID, SECTORESNOM}` calcula el Programa de Producción por sector (cola de lotes + takts + feriados + paradas + puestos + motos en línea; simulación portada de `ReciboProd`) → 27 columnas. Filtros opcionales `SECTOR_IDS`/`EXCLUDE_SECTOR_IDS` desde `conf/programa_produccion.env` (NO creado).
 > - `monitor/watchers/ameller.py` — `AmellerWatcher(_NuevoSapBase)`, `FUENTE="ameller"`, label `AMELLER`.
 > - `monitor/watchers/__init__.py` — import + registro `"ameller": AmellerWatcher` (34 watchers).
-> - `lib/etl_cli.py` — `LOCK_MAP['ameller'] = .locks/etl_sap.lock` (comparte el lock genérico SAP; 21 entradas).
-> - `scheduler.py` — job `ameller` (3600s/prio3, `main.py ameller sap` → `cron_ameller.log`), insertado tras `control_stock` (SCHEDULE 49→50).
+> - `lib/etl_cli.py` — `LOCK_MAP['ameller'] = .locks/etl_sap.lock` (comparte el lock genérico SAP). **2026-11-27:** LOCK_MAP suma `programa_produccion` (lock propio) → **23 entradas**; `ameller` SAP sigue en `etl_sap.lock`.
+> - `scheduler.py` — job `ameller` (3600s/prio3, `main.py ameller sap` → `cron_ameller.log`), insertado tras `control_stock` (SCHEDULE 49→50). **2026-11-26:** + job `programa_produccion` (600s/prio2/`timeout: 900`, `main.py ameller sqlserver` → mismo `cron_ameller.log`), contiguo a `ameller`; SCHEDULE 54→55.
 > - `logrotate.conf` — bloque `/srv/etl/cron_ameller.log` (daily, rotate 7, compress, missingok, notifempty).
 > - `monitor/start_watchers.bat` — `start_watcher ameller "/srv/etl/cron_ameller.log"` (33→34 watchers).
 > - `cron_ameller.log` — log del pipeline (logrotate: daily, rotate 7, compress, missingok, notifempty; `logrotate.conf:171`).
@@ -3326,7 +3604,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 > - `tableros/dario_gomez/config.json` — `use_checkpoint: true`; **6 queries SAP** + **1 `siomaa_query`**; UTF-8. SAP (todas existen SOLO en LESA/RUTA6; MELL/MMSA skip silencioso): "PENDIENTES DE ENTREGA" → `PENDIENTES_DE_ENTREGA` (full), "INFORME DE VENTAS" → `informe_de_ventas` (incremental lookback 2 / `DocDate`), "Qy Asignaciones (OV + Ofertas)" → `qy_asignaciones_ov_ofertas` (full), "INFORME DE FACTURACION" → `informe_de_facturacion` (full), "Detalle de VINES Entregados" → `detalle_de_vines_entregados` (incremental lookback 2 / `dlvryDate`), "Stock x Almacén Motos" → `Stock_x_Almacen_Motos` (full). Siomaa: `Patentamientos` → `patentamientos` (`source_table: patentamientos`, `source_db: siomaa`, sin incremental → copia full).
 > - DB `dario_gomez` — **7 tablas** (carga 2026-11-24): `PENDIENTES_DE_ENTREGA` (3.344), `informe_de_ventas` (159.554), `qy_asignaciones_ov_ofertas` (2.110), `informe_de_facturacion` (132.757), `detalle_de_vines_entregados` (549.820), `Stock_x_Almacen_Motos` (1.805) y `patentamientos` (3.268.420; = `siomaa.patentamientos`).
 > - `scheduler.py` — job `dario_gomez` (86400s/prio3, ventana 02:00-06:00, `timeout: 900`, `main.py dario_gomez` → `cron_dario_gomez.log`), insertado tras `siomaa`; SCHEDULE 53→54. Se eligió 02-06 para correr después de `siomaa` (~01:03-01:06) y `siomaa_full` (~00:10-00:40); el timeout 900 está alineado con la expiración de lock de 15 min de `etl_cli.py`. `scheduler_state.json` tiene `dario_gomez` en 0.0 (primera corrida en la próxima ventana 02-06).
-> - `lib/etl_cli.py` — `LOCK_MAP['dario_gomez'] = .locks/etl_dario_gomez.lock` (22 entradas). Como el primer arg del CLI es el tablero (no un `source_filter`), el lock cubre `main.py dario_gomez`, `... sap` y `... siomaa`, manual y scheduler. Los jobs genéricos `sap_full`/`siomaa` usan `etl_sap.lock`/`etl_siomal.lock`, no este.
+> - `lib/etl_cli.py` — `LOCK_MAP['dario_gomez'] = .locks/etl_dario_gomez.lock` (22 entradas al agregarse; 23 desde 2026-11-27 con `programa_produccion`). Como el primer arg del CLI es el tablero (no un `source_filter`), el lock cubre `main.py dario_gomez`, `... sap` y `... siomaa`, manual y scheduler. Los jobs genéricos `sap_full`/`siomaa` usan `etl_sap.lock`/`etl_siomal.lock`, no este.
 > - `logrotate.conf` — bloque `/srv/etl/cron_dario_gomez.log` (daily, rotate 7, compress, missingok, notifempty; `logrotate.conf:179`). El log todavía no existe: se crea en la 1ª corrida.
 > - `monitor/watchers/dario_gomez.py` — `DarioGomezWatcher(_NuevoSapBase)`, `FUENTE="dario_gomez"`, label `DARIO GOMEZ`; registrado en `monitor/watchers/__init__.py` (34→35 watchers) y en `monitor/start_watchers.bat` (`start_watcher dario_gomez "/srv/etl/cron_dario_gomez.log"`). Emite SYNC_START/INICIO/EXTRAYENDO_SAP/CARGANDO_PG/FIN_EXITO; la copia Siomaa aparece como EXTRAYENDO_SAP con `[FUENTE: Siomaa]`. ⚠ El proceso del watcher NO está corriendo todavía: hay que relanzar `start_watchers` o iniciarlo a mano.
 > - `docs/AGENTS.md` — §8.1 SCHEDULE 53→54, fila `dario_gomez` y nota de historial 2026-11-24.
@@ -3370,12 +3648,15 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                              fetch_siomaa_df() usa requests.get(url, params=...) y redacta        │
 │                              password en errores (str(e).replace(pwd,'***')) → sin leak de        │
 │                              secrets a logs (hallazgo code-guardian, Regla 5).                     │
+│                              (2026-11-26) validate_sqlserver respeta `validate: false`: loguea    │
+│                              "[SKIP - validate=false]" y suma a no validadas (ameller/            │
+│                              programa_produccion_linea, tabla calculada por el transformer).       │
 │                              (2026-10-27) FALSO POSITIVO carros: validate_depc() usa DEFAULT_      │
 │                              BASE_URL (solo LESA) mientras PG tiene LESA+MAGNY → DIF reportado no  │
 │                              es real; pendiente iterar dq["companies"] (ver Sección 8).            │
-│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 54 pipelines (2026-11-24: + dario_gomez main.py dario_gomez FULL diario 86400s/prio3/ventana 02:00-06:00/timeout900 → cron_dario_gomez.log — 6 SAP LESA/RUTA6 + copia full Siomaa; insertado tras siomaa; 53→54; 2026-11-17: + calidad_series main.py calidad sap "Series" FULL 1800s/prio2/timeout900 (desde 2026-11-18; antes 3600s/prio3) → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full — refresca cada 30 min solo las 2 tablas de Series, no toca transferencias; insertado tras calidad_full; 2026-11-05: + contables_aging main.py contables sap "Aging" FULL 3600s/prio3 → cron_contables_aging.log — 2 queries "Aging de clientes LG"/"Aging de proveedores LG" en 4 empresas (11.231 / 6.469 filas), snapshot a hoy, sin params → full DROP + recarga, insertado tras contables_balance; ⚠ conteo previo real 51 (doc decía 50: faltaba asignaciones_repuestos); + ameller main.py ameller sap FULL 3600s/prio3 → cron_ameller.log — SAP-only, query "Historia de Cta. Cte." en 4 empresas, sin params [%0]/[%1], 366.196 filas / 15 columnas; insertado tras control_stock; 2026-11-04: + control_stock main.py control_stock sap FULL 3600s/prio3 → cron_control_stock.log — SAP-only, query "Stock x almacén motos" (2026-11-05, ex "Almacenes de Tránsito: control de stock"), SOLO LESA/RUTA6 (MELL/MMSA sin la query → skip silencioso), sin params [%0]/[%1], 1.814 filas / 15 columnas; 2026-11-02: + contables_balance main.py contables sap "Balance Provisional" FULL 3600s/prio3 → cron_contables_balance.log — 4 empresas, params [%0]/[%1], salida agregada por cuenta SIN columna de fecha → full DROP + recarga, 2.673 filas; 2026-10-31: - finanzas_sheets por baja del tablero finanzas — 48→47, estado 47, DB finanzas huérfana sin borrar; 2026-10-30: + calidad_full main.py calidad sap FULL 86400s/prio3 → cron_calidad.log COMPARTIDO con calidad_inc — un solo watcher; + imrp main.py imrp sqlserver FULL REPLACE 3600s/prio3 → cron_imrp.log — fuente SQL Server IMRP, tabla takt_time, sin incremental, insertado tras transportes_sqlite; + contables_precios main.py contables sap "Lista de precios" FULL 3600s/prio3 → cron_contables_precios.log — 2 queries de listas de precios sin incremental; + contables_tiposcambio main.py contables sap "Tipos de cambio" FULL 3600s/prio3 → cron_contables_tiposcambio.log — query pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY), SOLO LESA, sin incremental; 2026-10-27: + ventas_pendientes main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" full 3600s/prio3 → cron_ventas_pendientes.log; + ventas_facturacion main.py ventas sap "INFORME DE FACTURACION" full 3600s/prio3 → cron_ventas_facturacion.log — pedido de Agustín: tablas Metabase 8h→1h y Pedidos_Detalle cada 30 min (⚠ el "carros_inc" documentado NO existe en el código: carros/contables_depc pasaron de 14400s a 1800s — drift corregido 2026-10-30); 2026-10-08: + pendientes_repuestos NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV+REM" (query renombrada 2026-11-04; antes "OV+OFV") 3600s/prio3 → cron_pendientes_repuestos.log; NO confundir con repuestos_inc SAP→PG; + auditoria 86400s→3600s / prio4→3, 18 queries SAP full → cron_auditoria.log; + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos; 2026-10-30: sap_full max_delay=7200 (deadline duro); selección window vencida → max_delay vencido → overdue guard → prioridad; tick budget no corta urgencias; last_run al INICIO para tareas con ventana y al FIN para el resto; orden (priority, window.end, span))          │
+│  scheduler.py              ← Orquestador vía cron; run_shell con timeout por pipeline (3600s default, 7200s sap_full) + killpg del grupo; log() sin duplicar; check_lock PID-vivo; dry-run no contamina estado; SCHEDULE = 56 pipelines (2026-11-27: + bicicletas_datos — export-only 10 querygsheet_sap → pestañas del Sheet "Bicicletas-Control Carga de Pedidos", 3600s/prio3 → cron_bicicletas_datos.log; 55→56; 2026-11-26: + programa_produccion main.py ameller sqlserver 600s/prio2/timeout900 → cron_ameller.log compartido con ameller SAP; 54→55; 2026-11-24: + dario_gomez main.py dario_gomez FULL diario 86400s/prio3/ventana 02:00-06:00/timeout900 → cron_dario_gomez.log — 6 SAP LESA/RUTA6 + copia full Siomaa; insertado tras siomaa; 53→54; 2026-11-17: + calidad_series main.py calidad sap "Series" FULL 1800s/prio2/timeout900 (desde 2026-11-18; antes 3600s/prio3) → cron_calidad.log COMPARTIDO con calidad_inc/calidad_full — refresca cada 30 min solo las 2 tablas de Series, no toca transferencias; insertado tras calidad_full; 2026-11-05: + contables_aging main.py contables sap "Aging" FULL 3600s/prio3 → cron_contables_aging.log — 2 queries "Aging de clientes LG"/"Aging de proveedores LG" en 4 empresas (11.231 / 6.469 filas), snapshot a hoy, sin params → full DROP + recarga, insertado tras contables_balance; ⚠ conteo previo real 51 (doc decía 50: faltaba asignaciones_repuestos); + ameller main.py ameller sap FULL 3600s/prio3 → cron_ameller.log — SAP-only, query "Historia de Cta. Cte." en 4 empresas, sin params [%0]/[%1], 366.196 filas / 15 columnas; insertado tras control_stock; 2026-11-04: + control_stock main.py control_stock sap FULL 3600s/prio3 → cron_control_stock.log — SAP-only, query "Stock x almacén motos" (2026-11-05, ex "Almacenes de Tránsito: control de stock"), SOLO LESA/RUTA6 (MELL/MMSA sin la query → skip silencioso), sin params [%0]/[%1], 1.814 filas / 15 columnas; 2026-11-02: + contables_balance main.py contables sap "Balance Provisional" FULL 3600s/prio3 → cron_contables_balance.log — 4 empresas, params [%0]/[%1], salida agregada por cuenta SIN columna de fecha → full DROP + recarga, 2.673 filas; 2026-10-31: - finanzas_sheets por baja del tablero finanzas — 48→47, estado 47, DB finanzas huérfana sin borrar; 2026-10-30: + calidad_full main.py calidad sap FULL 86400s/prio3 → cron_calidad.log COMPARTIDO con calidad_inc — un solo watcher; + imrp main.py imrp sqlserver FULL REPLACE 3600s/prio3 → cron_imrp.log — fuente SQL Server IMRP, tabla takt_time, sin incremental, insertado tras transportes_sqlite; + contables_precios main.py contables sap "Lista de precios" FULL 3600s/prio3 → cron_contables_precios.log — 2 queries de listas de precios sin incremental; + contables_tiposcambio main.py contables sap "Tipos de cambio" FULL 3600s/prio3 → cron_contables_tiposcambio.log — query pivote cotizaciones desde 2023-01-01 (Fecha + USD/EUR/CNY/BRL/DIR/JPY), SOLO LESA, sin incremental; 2026-10-27: + ventas_pendientes main.py ventas sap "PENDIENTES DE ENTREGA MOTOS" full 3600s/prio3 → cron_ventas_pendientes.log; + ventas_facturacion main.py ventas sap "INFORME DE FACTURACION" full 3600s/prio3 → cron_ventas_facturacion.log — pedido de Agustín: tablas Metabase 8h→1h y Pedidos_Detalle cada 30 min (⚠ el "carros_inc" documentado NO existe en el código: carros/contables_depc pasaron de 14400s a 1800s — drift corregido 2026-10-30); 2026-10-08: + pendientes_repuestos NUEVO runner export-only JSON "Pendientes Repuestos - OV+OFV+REM" (query renombrada 2026-11-04; antes "OV+OFV") 3600s/prio3 → cron_pendientes_repuestos.log; NO confundir con repuestos_inc SAP→PG; + auditoria 86400s→3600s / prio4→3, 18 queries SAP full → cron_auditoria.log; + contables_gastosfijos SAP incremental "Gastos Fijos" run_separate 3600s/prio3 → cron_contables_gastosfijos.log; 2026-10-01: + siomaa_full runner semanal 604800s/prio4/00-06 → cron_siomaa_full.log; bicicletas_inc 3600s→86400s 1/día prio 3 → cron_bicicletas.log; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos; 2026-10-30: sap_full max_delay=7200 (deadline duro); selección window vencida → max_delay vencido → overdue guard → prioridad; tick budget no corta urgencias; last_run al INICIO para tareas con ventana y al FIN para el resto; orden (priority, window.end, span))          │
 │                                                                                                   │
-│  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 22 entradas incl. biciscargapedidos, cifs, auditoria, imrp, carros, contables, transportes, calidad, ameller y dario_gomez), check_lock PID-vivo, filtro de fuentes incluye sqlite; soporte de filtro de query en modo incremental (args[3], 2026-10-08); (2026-10-30) LOCK_MAP['imrp'] = .locks/etl_imrp.lock; LOCK_MAP['calidad'] = .locks/etl_calidad.lock (compartido por calidad_inc, calidad_full y calidad_series); (2026-11-05) LOCK_MAP['ameller'] = .locks/etl_sap.lock (compartido con sap/sap_full); (2026-11-24) LOCK_MAP['dario_gomez'] = .locks/etl_dario_gomez.lock (lock propio del tablero, cubre sap+siomaa)            │
+│  lib/etl_cli.py            ← Orquestador: parsea args, locks (LOCK_MAP 24 entradas incl. biciscargapedidos, bicicletas_datos, cifs, auditoria, imrp, carros, contables, transportes, calidad, ameller, programa_produccion y dario_gomez), check_lock PID-vivo, filtro de fuentes incluye sqlite; soporte de filtro de query en modo incremental (args[3], 2026-10-08); (2026-10-30) LOCK_MAP['imrp'] = .locks/etl_imrp.lock; LOCK_MAP['calidad'] = .locks/etl_calidad.lock (compartido por calidad_inc, calidad_full y calidad_series); (2026-11-05) LOCK_MAP['ameller'] = .locks/etl_sap.lock (compartido con sap/sap_full); (2026-11-24) LOCK_MAP['dario_gomez'] = .locks/etl_dario_gomez.lock (lock propio del tablero, cubre sap+siomaa); (2026-11-27) LOCK_MAP['programa_produccion'] = .locks/etl_programa_produccion.lock (ameller sqlserver); (2026-11-27) LOCK_MAP['bicicletas_datos'] = .locks/etl_bicicletas_datos.lock (lock propio; no comparte el de biciscargapedidos)            │
 │  lib/etl_config.py         ← Carga config.json de tableros, filtra por fuente                   │
 │  lib/etl_shared.py         ← Constantes compartidas (EMPRESAS, clean_name). (2026-11-24)        │
 │                              load_local_transformer_module(tablero_name) carga el MÓDULO         │
@@ -3396,7 +3677,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                              [%3]→"999999" (rangos de cuentas; FIX 2026-10-06: [%2] era        │
 │                              "100000" y excluía cuentas punteadas tipo 1.1.01.x → Gastos       │
 │                              Fijos de contables no traía cuentas iniciadas en "1")             │
-│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); en modo incremental SIN query_filter una query con incremental.run_separate se salta con log "programada por separado (run_separate)" (2026-10-08); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); CSV EXPORT a Drive (2026-10-08): csv_drive_folder puede ser GLOBAL (config.json del tablero) o PER-QUERY — resolución q.get('csv_drive_folder', config.get('csv_drive_folder')); si resulta no-None acumula chunks (csv_frames) y tras la carga PG sube CSV concatenado vía upload_csv_to_drive (tablero auditoria: 14 queries "(Tablero A)" → global 15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT; 4 queries "(Tablero INV)" → 1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla); ATOMIC REFRESH (2026-11-18): flag "atomic_refresh" por-query o config (default false), SOLO en FULL → staging "<table_name[:58]>__stg" con to_sql(replace), chunks con psql_insert_copy y swap atómico en UNA transacción (DROP final CASCADE + DROP TYPE final + ALTER stg RENAME TO final); guard 0 filas (conserva el snapshot si no hubo datos) y limpieza de staging si falla; incremental y full sin flag sin cambios; POST-EXPORT HOOK (2026-11-24): carga local_module con load_local_transformer_module y, tras el upload exitoso de querygsheet_sap, invoca si existe post_export_sheets(final_df, folder_id=..., spreadsheet_name=..., query_config=q) con try/except (False → "[POST-EXPORT] error"); no afecta tableros sin hook  │
+│  lib/etl_sap.py            ← Pipeline SAP principal: orquesta extracción, transformación, carga; expected_tables incluye sqlserver/depc/cifs (fix 2026-08-03); en modo incremental SIN query_filter una query con incremental.run_separate se salta con log "programada por separado (run_separate)" (2026-10-08); querygsheet_sap: exporta a Sheets con sheet_name=q.get("tab") y JSON a Drive si "save_json": true con q.get("json_file_name", file_name) (2026-08-05/2026-08-18); JSON COMBINADO (2026-08-31): si "json_combined": true acumula (query_name, df) por (folder_id, json_name) y tras el loop sube UN solo "<json_name>.json" con df['Query']=query_name por query (sin pd.concat) vía upload_json_to_drive (acepta lista de records); CSV EXPORT a Drive (2026-10-08): csv_drive_folder puede ser GLOBAL (config.json del tablero) o PER-QUERY — resolución q.get('csv_drive_folder', config.get('csv_drive_folder')); si resulta no-None acumula chunks (csv_frames) y tras la carga PG sube CSV concatenado vía upload_csv_to_drive (tablero auditoria: 14 queries "(Tablero A)" → global 15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT; 4 queries "(Tablero INV)" → 1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK); tabla especial "sincro_date" (2026-08-10): intercept + pre-scan + finally con CREATE/DELETE/INSERT CURRENT_TIMESTAMP (1 fila por corrida, aun si falla); ATOMIC REFRESH (2026-11-18): flag "atomic_refresh" por-query o config (default false), SOLO en FULL → staging "<table_name[:58]>__stg" con to_sql(replace), chunks con psql_insert_copy y swap atómico en UNA transacción (DROP final CASCADE + DROP TYPE final + ALTER stg RENAME TO final); guard 0 filas (conserva el snapshot si no hubo datos) y limpieza de staging si falla; incremental y full sin flag sin cambios; QUERY ALIASES (2026-11-27): soporte opcional query_aliases (dict empresa→QName) en querygsheet_sap → source_query = query_aliases.get(empresa, query_name) antes de get_query_from_manager + log "[ALIAS]" (default {}; no afecta tableros sin la clave; uso: bicicletas_datos); POST-EXPORT HOOK (2026-11-24): carga local_module con load_local_transformer_module y, tras el upload exitoso de querygsheet_sap, invoca si existe post_export_sheets(final_df, folder_id=..., spreadsheet_name=..., query_config=q) con try/except (False → "[POST-EXPORT] error"); no afecta tableros sin hook  │
 │  (2026-09-10 REVERTIDO) single_run/companydb_tag eliminados: etiqueta = empresa del loop      │
 │  (código original, sin break; verificado grep 0 referencias en lib/ y tableros/)              │
 │  lib/sap_a_dataframe.py    ← Script legacy (no usado) para extraer SAP a SQLite                 │
@@ -3498,6 +3779,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                             a PG con FULL replace (psql_insert_copy); si el entry es dict con    │
 │                             clave "gsheet" exporta df_batch a Google Sheets vía lib/gsheet_write.│
 │                             upload_dataframe_to_gsheet (folder/file_name/tab); log import/ok     │
+│                             (2026-08-24). (2026-11-26) aplica local_transform si existe y,       │
+│                             DESPUÉS del transformer, si df None/vacío → [WARN] "se conserva la   │
+│                             tabla" y NO ejecuta to_sql (no wipe; usado por ameller).              │
 │                             (2026-08-24)                                                          │
 │                                                                                                   │
 │  lib/etl_sqlite.py         ← Pipeline SQLite: lee archivos .db locales y carga a PG             │
@@ -3573,17 +3857,24 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    runners export-only). NOTA naming (2026-10-08): NO es                                        │
 │    duplicación de repuestos_inc (SAP→PG) ni de pendientes_entrega_motos_jt (My Drive             │
 │    "Asignaciones"); es un export-only JSON nuevo en el Shared Drive "Repuestos".                 │
-│  ⚠ tableros/asignaciones_repuestos/config.json (2026-11-11, NUEVO): tablero runner export-only     │
-│    JSON, clon del patrón pendientes_repuestos / gestion_ventas_repuestos. Claves SOLO              │
-│    query = "Qy Asignaciones (OV + Ofertas) -  REPUESTOS" (DOBLE espacio en LESA/MMSA; la copia de  │
-│    RUTA6 lo tiene con UN solo espacio, por eso el runner usa get_query_variants() con              │
-│    normalización de espacios), drive_folder_id = 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y (carpeta       │
-│    "Repuestos", MISMO Shared Drive que gestion_ventas_repuestos/pendientes_repuestos),            │
-│    file_name = Qy_Asignaciones_OV_Ofertas_REPUESTOS (genera el JSON homónimo).                     │
+│  ⚠ tableros/asignaciones_repuestos/config.json (2026-11-11; query renombrada 2026-11-24):          │
+│    tablero runner export-only JSON, clon del patrón pendientes_repuestos y                        │
+│    gestion_ventas_repuestos. Claves SOLO query = "Qy Asignaciones (OV + Ofertas) - REPUESTOS      │
+│    (json)" (DESDE 2026-11-24; antes "-  REPUESTOS" con DOBLE espacio en LESA/MMSA y uno solo en   │
+│    RUTA6, lo que dejaba el config desalineado → [SKIP] en MMSA y RUTA6; el runner mantiene        │
+│    get_query_variants() con normalización de espacios como red de seguridad), drive_folder_id =   │
+│    1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y (carpeta "Repuestos", MISMO Shared Drive que                 │
+│    gestion_ventas_repuestos/pendientes_repuestos), file_name =                                    │
+│    Qy_Asignaciones_OV_Ofertas_REPUESTOS (genera el JSON homónimo).                                │
 │    SIN table_name, SIN PostgreSQL, SIN transformer local. EMPRESAS = LESA/RUTA6/MMSA               │
-│    (MELL no tiene la query en su Query Manager → no se consulta). Corrida 2026-11-11: 7.892 filas  │
-│    (LESA 5.372 + RUTA6 807 + MMSA 1.713), exit=0, ~8-9s; JSON creado en Drive. No se valida       │
-│    (main_validador.py excluye runners export-only).                                                │
+│    (MELL no tiene la query en su Query Manager → no se consulta). Corrida 2026-11-24 (nombre       │
+│    nuevo): 6.445 filas (LESA 4.008 + RUTA6 974 + MMSA 1.463), exit=0, ~8.5s; JSON actualizado en   │
+│    Drive (file ID 1PV5O3a5gC8kVnOjpYWx5frzwzmhEC4bt; el viejo 1t8u4QKP... a papelera). MATIZ LESA: │
+│    el nombre nuevo resuelve a la query de la carpeta REPUESTOS (QCategory 37, filtra              │
+│    T90."SeriesName"='VTA REP', menos columnas) → LESA 4.008 (antes ~4.754 con la query vieja de     │
+│    "Sistemas Motomel"/QCategory 30, que sigue existiendo con el nombre viejo y SQL distinto).      │
+│    No se valida (main_validador.py excluye runners export-only). `python main.py                  │
+│    asignaciones_repuestos` NO ejecuta nada: usar el runner o el scheduler.                        │
 │  ⚠ contables: "Trazabilidad Entregas / FC - Motos" (TrazabilidadEntregasFCMotos) incremental     │
 │    lookback 1, date_column "Fecha Entrega" (corregido 2026-08-13; la query filtra por            │
 │    T4."TaxDate" = "Fecha Entrega"; ver Sección 7) — query solo en LESA y RUTA6                   │
@@ -3688,6 +3979,19 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    429/5xx/401 con Retry-After; idempotente y con guard de 10M celdas. Hoja real: 57.395 filas  │
 │    × 20 columnas, fechas ISO en "FECHA DE LA OFERTA", 0 nulos. Job scheduler                    │
 │    biciscargapedidos_inc (3600s/prio3) → cron_biciscargapedidos.log.                           │
+│  ▲ bicicletas_datos (2026-11-27): tablero export-only SAP→Google Sheets (SIN tablas PG, SIN     │
+│    validador) que escribe 10 pestañas en el MISMO spreadsheet de biciscargapedidos ("Bicicletas-│
+│    Control Carga de Pedidos", folder 1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo / ID 1mlqr7mogne9Qt5dhch│
+│    s8x9qUH9pLOsHID9YPlAhEFKc). config.json: 10 entries `querygsheet_sap`, cada una con `tab`    │
+│    distinto, sin `save_json`. CONDICIÓN ESPECIAL: la 3ª ("Entrega por series BICICLETAS") trae   │
+│    `query_aliases: {"MMSA": "Entregas por Series BICICLETAS"}` → en MMSA se busca ese QName en   │
+│    OUQR/OWTR y se loguea `[ALIAS]`; el resto de empresas usa el QName de la entry. Las empresas  │
+│    sin la query se saltean en silencio. Corrida real 2026-11-27: 215.109 filas, 2m58s, exit 0;   │
+│    el sheet quedó con 77 pestañas (DATA 0 + 66 YYYY-MM 1-66 intactas + 10 nuevas 67-76), ~6,1M   │
+│    celdas (<10M). ⚠ Duplicación intencional: la pestaña "Carga de Pedidos Bicis - data" repite    │
+│    la data de DATA/meses de biciscargapedidos. Job scheduler bicicletas_datos (3600s/prio3) →     │
+│    cron_bicicletas_datos.log; lock propio etl_bicicletas_datos.lock (NO comparte el de           │
+│    biciscargapedidos).                                                                           │
 │  ⚠ bicicletas (2026-08-14): incremental CAÍDO → TICKET (no arreglado). date_column "TaxDate"      │
 │     pero el SELECT de 'Informe de Facturación - UN Bicicletas' emite DocDate → PG sin TaxDate →    │
 │     DELETE dedup UndefinedColumn desde 2026-07-28; fix en OUQR imposible (usuario SAP sin UPDATE   │
@@ -3808,6 +4112,10 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                                       espacios del QName, CompanyDB por chunk + transform_global,  │
 │                                       upload_json_to_drive() al Shared Drive "Repuestos"; lock     │
 │                                       propio .locks/etl_asignaciones_repuestos.lock (15 min).     │
+│                                       2026-11-24: query renombrada "- REPUESTOS (json)" (6.445     │
+│                                       filas: LESA 4.008 / RUTA6 974 / MMSA 1.463; LESA usa ahora   │
+│                                       la query de la carpeta REPUESTOS/QCategory 37, filtro       │
+│                                       SeriesName='VTA REP'). El docstring aún dice el nombre viejo.│
 │  scripts/ad_activity_backfill.py    ← Backfill AD one-shot (2026-11-03): CLI --check/--dry-run/    │
 │                                       --from/--to/--servers/--include-all/--sample/--validate;     │
 │                                       lock propio .locks/etl_ad_activity.lock (O_EXCL + PID);       │
@@ -3815,7 +4123,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                                       PostgreSQL EXTERNO DB activity-user; NO cron_*.log.           │
 │  docs/*.md                         ← Documentación del sistema
 │  ════════════════════════════════════════════════════════════════════════════════════════════╗ │
-│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 54 (2026-11-24: + dario_gomez — 86400s/prio3/ventana 02-06/timeout900 → cron_dario_gomez.log, lock propio etl_dario_gomez.lock; 2026-11-17: + calidad_series — "Series" full 1800s/prio2/timeout900 desde 2026-11-18 (antes 3600s/prio3) → cron_calidad.log, refresca las 2 tablas de Series cada 30 min (antes cada hora); 2026-11-05: + contables_aging — "Aging" (clientes/proveedores) full 3600s/prio3 → cron_contables_aging.log; ⚠ conteo previo real 51, la doc decía 50: faltaba asignaciones_repuestos; + ameller — "Historia de Cta. Cte." full 3600s/prio3 → cron_ameller.log; 2026-11-04: + control_stock — "Stock x almacén motos" full 3600s/prio3 → cron_control_stock.log; 2026-11-02: + contables_balance — "Balance Provisional" full 3600s/prio3 → cron_contables_balance.log; 2026-10-31: - finanzas_sheets por baja del tablero finanzas, DB finanzas huérfana; 2026-10-30: + calidad_full; + imrp; + contables_precios; + contables_tiposcambio; 2026-10-27: + ventas_pendientes; + ventas_facturacion (⚠ carros_inc NO existe — drift corregido, carros/contables_depc a 1800s); 2026-10-08: + pendientes_repuestos; + auditoria (+18 queries); + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
+│  ║ NOTA (2026-08-03): el diagrama decía ~18 pipelines; verificado: el código tiene 58 (2026-12-04: + contables_planeamiento — "Modelo y Codigo Planeamiento" full 3600s/prio3 → cron_contables_planeamiento.log (solo LESA) y + contables_control_fletes — "Motos_Control Fletes" full 3600s/prio3 → cron_contables_control_fletes.log (LESA+RUTA6); maestros OITM sin fecha → no entran en contables_inc; 56→58; 2026-11-26: + programa_produccion — main.py ameller sqlserver, 600s/prio2/timeout900 → cron_ameller.log compartido, 54→55; 2026-11-24: + dario_gomez — 86400s/prio3/ventana 02-06/timeout900 → cron_dario_gomez.log, lock propio etl_dario_gomez.lock; 2026-11-17: + calidad_series — "Series" full 1800s/prio2/timeout900 desde 2026-11-18 (antes 3600s/prio3) → cron_calidad.log, refresca las 2 tablas de Series cada 30 min (antes cada hora); 2026-11-05: + contables_aging — "Aging" (clientes/proveedores) full 3600s/prio3 → cron_contables_aging.log; ⚠ conteo previo real 51, la doc decía 50: faltaba asignaciones_repuestos; + ameller — "Historia de Cta. Cte." full 3600s/prio3 → cron_ameller.log; 2026-11-04: + control_stock — "Stock x almacén motos" full 3600s/prio3 → cron_control_stock.log; 2026-11-02: + contables_balance — "Balance Provisional" full 3600s/prio3 → cron_contables_balance.log; 2026-10-31: - finanzas_sheets por baja del tablero finanzas, DB finanzas huérfana; 2026-10-30: + calidad_full; + imrp; + contables_precios; + contables_tiposcambio; 2026-10-27: + ventas_pendientes; + ventas_facturacion (⚠ carros_inc NO existe — drift corregido, carros/contables_depc a 1800s); 2026-10-08: + pendientes_repuestos; + auditoria (+18 queries); + contables_gastosfijos; 2026-10-01: + siomaa_full; 2026-09-30: + maestros; 2026-09-28: + pendientes_entrega_motos_jt; 2026-09-10: + gestion_ventas_repuestos)          ║ │
 │  ║ entradas en scheduler.py::SCHEDULE (ya reflejadas en la Sección 2.1). El código manda.       ║ │
 │  ╚═══════════════════════════════════════════════════════════════════════════════════════════╝                                   │
 │                                                                                                   │
@@ -3829,9 +4137,15 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 > **ACTUALIZADO 2026-11-24:** se agregó el watcher `dario_gomez` (35 fuentes). `monitor/watchers/__init__.py` registra 35 watchers y `monitor/start_watchers.bat` arranca 35. Es `DarioGomezWatcher(_NuevoSapBase)` con `FUENTE="dario_gomez"` y label `DARIO GOMEZ`; lee `cron_dario_gomez.log` y emite SYNC_START/INICIO/EXTRAYENDO_SAP/CARGANDO_PG/FIN_EXITO (la copia Siomaa se ve como EXTRAYENDO_SAP con `[FUENTE: Siomaa]`). ⚠ **El proceso NO está corriendo todavía:** hay que relanzar `start_watchers.bat` o iniciar el watcher a mano para que el backend :8002 reciba sus eventos.
 > **ACTUALIZADO 2026-11-05:** se agregó el watcher `ameller` (34 fuentes). `monitor/watchers/__init__.py` registraba 34 watchers; `monitor/start_watchers.bat` arrancaba 34. El watcher es `AmellerWatcher(_NuevoSapBase)` con `FUENTE="ameller"` y label `AMELLER`. (2026-11-04: watcher `control_stock`, 33 fuentes; `ControlStockWatcher(_NuevoSapBase)`, `FUENTE="control_stock"`, label `CONTROL STOCK`.)
 >
+> **NOTA 2026-11-26 (programa_produccion):** el nuevo job `programa_produccion` (`main.py ameller sqlserver`) escribe en `cron_ameller.log`, **compartido** con `ameller` SAP. El `AmellerWatcher` (FUENTE `ameller`) por lo tanto **atribuye las corridas del Programa de Producción a `ameller`** y aparecerán cada ~10 min en `sync_history.db` como si fueran del tablero ameller. No se creó watcher nuevo. ⚠ WARN: evaluar log propio (`cron_programa_produccion.log`) + `ProgramaProduccionWatcher` para separar las métricas; mientras tanto el monitoreo existente no distingue ambas corridas.
+
+> **ACTUALIZADO 2026-11-27 (ameller / programa_produccion):** el `AmellerWatcher` sigue leyendo el `cron_ameller.log` COMPARTIDO y ahora cubre también las corridas del job `ameller` SAP con la **5ª query** ("Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas") sin cambios en `monitor/`: el entrypoint del tablero no cambió (mismo `main.py ameller sap`). El lock propio `etl_programa_produccion.lock` **no cambia el monitoreo**: `programa_produccion` sigue escribiendo en el mismo log y el watcher lo sigue atribuyendo a `ameller` (WARN vigente; falta log/watcher propio). Ese cambio no agregó watchers (seguían 35); luego, el mismo 2026-11-27, `bicicletas_datos` los llevó a 36.
+
 > **NOTA 2026-11-11 (revalidada 2026-11-24):** el runner `asignaciones_repuestos` **NO tiene watcher** (igual que `gestion_ventas_repuestos`, `pendientes_repuestos` y `pendientes_entrega_motos_jt`). Escribe `cron_asignaciones_repuestos.log`, que sí tiene bloque logrotate, pero no está registrado en `monitor/watchers/__init__.py` ni en `start_watchers.bat` (los watchers pasaron a 35 el 2026-11-24 con `dario_gomez`). Si se quiere monitorear en el backend :8002, generarlo con el subagente `monitor-config`. **El incidente del 2026-11-24 (query renombrada en SAP vs config desalineado → [SKIP] de MMSA/RUTA6 y JSON sin datos) NO cambió el monitoreo:** al no haber watcher, el fallo solo se detectaba mirando el JSON/`cron_asignaciones_repuestos.log`; sigue pendiente agregarlo.
 
 > **NOTA 2026-11-24 (biciscargapedidos):** el nuevo hook `post_export_sheets` NO cambia el monitoreo: el watcher `biciscargapedidos` sigue leyendo `cron_biciscargapedidos.log` y el pipeline mantiene el mismo entrypoint (`main.py biciscargapedidos`, job `biciscargapedidos_inc`). No requiere cambios en `monitor/`.
+
+> **ACTUALIZADO 2026-11-27 (bicicletas_datos):** nuevo watcher `monitor/watchers/bicicletas_datos.py` → `BicicletasDatosWatcher(GsheetExportBaseWatcher)` con `FUENTE="bicicletas_datos"` y label `BICICLETAS DATOS`, registrado en `monitor/watchers/__init__.py` (`WATCHERS["bicicletas_datos"]`) y en `monitor/start_watchers.bat` (`cron_bicicletas_datos.log`): **35 → 36 watchers**. Reutiliza los `PATTERNS` de `crediticios.py` (`[EXPORT GSHEET] Procesando:` / `[GSHEET EXPORT] OK ... actualizado con N filas` / `[EXPORT GSHEET] OK ... - N filas` / `[ERROR]`) porque el log export-only SAP → Google Sheets tiene el mismo formato que `biciscargapedidos`. Sin cambios en el backend FastAPI. **El pipeline ya corrió en producción (2026-11-27: 215.109 filas, 2m58s, exit 0) y `cron_bicicletas_datos.log` YA existe**, por lo que el watcher podrá parsearlo en cuanto se levante. ⚠ El proceso del watcher NO queda corriendo: hay que relanzar `start_watchers.bat` (o iniciar el watcher a mano) para que el backend :8002 reciba sus eventos.
 
 ```text
 ┌─────────────────────────────────────────────────────────────────────────────────────────────────┐
@@ -3888,8 +4202,10 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
-│  │  WATCHERS (2026-11-24): monitor/watchers/__init__.py registra 35 watchers en WATCHERS        │
-│  │  (2026-11-24: + dario_gomez — DarioGomezWatcher(_NuevoSapBase), FUENTE "dario_gomez",        │
+│  │  WATCHERS (2026-11-27): monitor/watchers/__init__.py registra 36 watchers en WATCHERS        │
+│  │  (2026-11-27: + bicicletas_datos — BicicletasDatosWatcher(GsheetExportBaseWatcher),          │
+│  │  FUENTE "bicicletas_datos", label "BICICLETAS DATOS" → cron_bicicletas_datos.log;            │
+│  │  2026-11-24: + dario_gomez — DarioGomezWatcher(_NuevoSapBase), FUENTE "dario_gomez",        │
 │  │  label "DARIO GOMEZ" → cron_dario_gomez.log; 2026-11-05: + ameller; 2026-11-04: +            │
 │  │  control_stock; 2026-10-31: se quitaron finanzas.py y finanzas_sheets.py al dar de baja el    │
 │  │  tablero finanzas; antes eran 33 porque imrp había sumado 1 el 2026-10-30).                    │
@@ -3902,7 +4218,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │  ⚠ calidad_full (2026-10-30) y calidad_series (2026-11-17): NO tienen watcher nuevo; escriben   │
 │  │  en cron_calidad.log (COMPARTIDO con calidad_inc) → el watcher de calidad existente monitorea   │
 │  │  los 3 jobs con un solo archivo.                                                              │    │
-│  │  monitor/start_watchers.bat arranca 35 watchers (2026-11-24: + dario_gomez; 2026-11-05: + ameller; 2026-11-04: 32→33 con control_stock; 2026-10-31: 33→32 al quitar finanzas y    │    │
+│  │  monitor/start_watchers.bat arranca 36 watchers (2026-11-27: + bicicletas_datos → 36; 2026-11-24: + dario_gomez; 2026-11-05: + ameller; 2026-11-04: 32→33 con control_stock; 2026-10-31: 33→32 al quitar finanzas y    │    │
 │  │  finanzas_sheets; imrp sigue registrado desde 2026-10-30).                                    │    │
 │  │  ⚠ (2026-10-08) auditoria: PENDIENTE — falta crear monitor/watchers/auditoria.py              │    │
 │  │     (hereda _NuevoSapBase, FUENTE "auditoria", label "AUDITORIA", cron_auditoria.log),        │    │

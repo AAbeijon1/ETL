@@ -15,7 +15,11 @@ from lib.etl_cifs import process_cifs_tablero
 
 
 LOCK_DIR = pathlib.Path("/srv/etl/.locks")
-LOCK_EXPIRATION_MINUTES = 15
+# TTL de lock por EDAD. 2026-12-04: 15 -> 90. sap_full tarda 51-60 min y el full
+# de contables ~26 min: con 15 el lock expiraba a mitad de corrida y el scheduler
+# podía lanzar otro pipeline en paralelo sobre las mismas tablas. Un PID muerto
+# se libera igual al instante (check_lock verifica os.kill(pid, 0)).
+LOCK_EXPIRATION_MINUTES = 90
 
 LOCK_MAP = {
     'sap': LOCK_DIR / "etl_sap.lock",
@@ -35,10 +39,12 @@ LOCK_MAP = {
     'gestioncompras': LOCK_DIR / "etl_gestioncompras.lock",
     'asignaciones': LOCK_DIR / "etl_asignaciones.lock",
     'biciscargapedidos': LOCK_DIR / "etl_biciscargapedidos.lock",
+    'bicicletas_datos': LOCK_DIR / "etl_bicicletas_datos.lock",
     'cifs': LOCK_DIR / "etl_cifs.lock",
     'transportes': LOCK_DIR / "etl_transportes.lock",
     'auditoria': LOCK_DIR / "etl_auditoria.lock",
     'ameller': LOCK_DIR / "etl_sap.lock",
+    'programa_produccion': LOCK_DIR / "etl_programa_produccion.lock",
     'dario_gomez': LOCK_DIR / "etl_dario_gomez.lock",
 }
 
@@ -97,8 +103,11 @@ def run(args=None):
         incremental_mode = True
         print(f">>> MODO INCREMENTAL ACTIVADO <<<")
     
-    if filter_arg in LOCK_MAP:
-        lock_file = LOCK_MAP[filter_arg]
+    lock_key = filter_arg
+    if filter_arg == 'ameller' and len(args) >= 2 and args[1].lower() == 'sqlserver':
+        lock_key = 'programa_produccion'
+    if lock_key in LOCK_MAP:
+        lock_file = LOCK_MAP[lock_key]
         if not check_lock(lock_file):
             print(f"[SKIP] Proceso en curso ({lock_file.name}). Saliendo.")
             sys.exit(0)

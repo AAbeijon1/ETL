@@ -2572,6 +2572,39 @@ Cerrar la puesta en producción del tablero `dario_gomez` (config validado con 6
 
 ---
 
+## [2026-11-24] asignaciones_repuestos: query renombrada a "- REPUESTOS (json)" → MMSA/RUTA6 vuelven a traer datos
+
+### Objetivo
+Corregir que el JSON "Qy Asignaciones (OV + Ofertas) - REPUESTOS" (tablero runner export-only `asignaciones_repuestos`, Shared Drive "Repuestos") no traía datos de MMSA ni RUTA6, y dejar documentado que `python main.py asignaciones_repuestos` no ejecuta el pipeline.
+
+### Descubrimientos
+- CAUSA RAÍZ: el usuario renombró las queries en SAP Query Manager a "Qy Asignaciones (OV + Ofertas) - REPUESTOS (json)" (LESA, RUTA6, MMSA) mientras el `config.json` seguía apuntando al nombre viejo "Qy Asignaciones (OV + Ofertas) -  REPUESTOS" (DOBLE espacio antes de REPUESTOS). El runner no encontraba la query → `[SKIP]` en MMSA y también en RUTA6; solo LESA traía filas.
+- Confusión operativa: el usuario intentó `python main.py asignaciones_repuestos` y "no hacía nada". `lib/etl_cli.py` recorre las claves del config (`queries`, `google_sheets`, `siomaa_queries`, ...) y este config es export-only (`query`/`drive_folder_id`/`file_name`, sin `queries` ni `table_name`) → no ejecuta nada, exit=0. Renombrar el JSON o la query en SAP tampoco cambia el entrypoint; el entrypoint correcto es `python scripts/asignaciones_repuestos_runner.py` o el scheduler (job `asignaciones_repuestos`, 3600s/prio3).
+- MATIZ LESA: el nombre nuevo resuelve a la query de la carpeta REPUESTOS (QCategory 37), que filtra `T90."SeriesName" = 'VTA REP'` y trae menos columnas (sin Series, U_UN, Cantidad Vendida, Comments, ItmsGrpCod/Nam, Almacén; agrega Provincia/Ciudad/Venta Neta) → LESA bajó de ~4.754 a 4.008 filas. La query vieja de LESA sigue existiendo en la carpeta "Sistemas Motomel" (QCategory 30) con el nombre viejo y SQL distinto (5.663 vs 6.396 caracteres), pero ya no se usa.
+- El runner no necesitó cambios: `get_query_variants()` (normalización de espacios) sigue funcionando como red de seguridad, aunque con el nombre nuevo el QName es idéntico en las 3 empresas.
+- Discrepancia menor: el docstring de `scripts/asignaciones_repuestos_runner.py` todavía menciona el nombre viejo y el tema del doble espacio.
+
+### Logrado
+- `tableros/asignaciones_repuestos/config.json` con `"query": "Qy Asignaciones (OV + Ofertas) - REPUESTOS (json)"` (resto de claves igual: `drive_folder_id` 1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y, `file_name` Qy_Asignaciones_OV_Ofertas_REPUESTOS).
+- Corrida manual del runner con el nombre nuevo: OK, 6.445 filas → LESA 4.008 + RUTA6 974 + MMSA 1.463, ~8.5s, exit=0.
+- JSON subido/actualizado en el Shared Drive "Repuestos": file ID nuevo `1PV5O3a5gC8kVnOjpYWx5frzwzmhEC4bt`; el archivo viejo `1t8u4QKPDmkBJgj9BsZmqpj8cc830CVIz` quedó en la papelera.
+- Documentación actualizada: §1 (nota tableros export-only / main.py no corre runners), §2.1 (pipeline 42), §3.8 (bloque específico + matiz LESA + entrypoint), §5 (config y log con el nombre nuevo), §8 (condiciones del runner), §9 (config/runner/scripts), §10 (sin watcher; el incidente no cambió el monitoreo).
+
+### Próximos pasos
+- (Opcional) Actualizar el docstring de `scripts/asignaciones_repuestos_runner.py` al nombre nuevo.
+- (Opcional) Evaluar agregar watcher `asignaciones_repuestos` (`monitor-config`) para detectar JSONs vacíos sin mirar a mano el log.
+- Confirmar con el negocio si la LESA de REPUESTOS (filtro VTA REP, ~750 filas menos y menos columnas) es la versión correcta del reporte frente a la de "Sistemas Motomel".
+
+### Archivos relevantes
+- /srv/etl/tableros/asignaciones_repuestos/config.json — `query` actualizada a "Qy Asignaciones (OV + Ofertas) - REPUESTOS (json)" (editado por el usuario).
+- /srv/etl/scripts/asignaciones_repuestos_runner.py — sin cambios; docstring desactualizado (nombre viejo / doble espacio).
+- /srv/etl/tableros/asignaciones_repuestos/ — tablero export-only (sin `table_name`, sin PG, sin transformer).
+- Drive Shared "Repuestos" (1-mgvDyxW-3psmO-NRl4cc3Qo0HgS519y) — Qy_Asignaciones_OV_Ofertas_REPUESTOS.json (ID 1PV5O3a5gC8kVnOjpYWx5frzwzmhEC4bt).
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §3.8, §5, §8, §9 y §10 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-24].
+
+---
+
 ## [2026-11-24] biciscargapedidos: hook post-export y pestañas mensuales en Google Sheets
 
 ### Objetivo
@@ -2633,5 +2666,175 @@ crear tablas PostgreSQL ni cambiar el scheduler/monitoreo.
 - /srv/etl/tableros/biciscargapedidos/config.json — `"tab": "DATA"` en la query export-only.
 - /srv/etl/docs/diagrama_de_entendimiento.md — §2.1, §3.1, §5, §6, §8, §9 y §10 actualizadas.
 - /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-24].
+
+---
+
+## [2026-11-26] Programa de Producción integrado en el tablero `ameller` (híbrido SAP + SQL Server)
+
+### Objetivo
+Integrar el Programa de Producción por Línea en el tablero `ameller`, que hasta ahora era SAP-only (4 queries), convirtiéndolo en un tablero **híbrido**: 4 queries SAP + 1 query driver SQL Server (IMRP) cuya salida se transforma localmente en una simulación de Takt / pérdida por diseño / calendario (portada de `ReciboProd`) y se carga en la tabla `programa_produccion_linea`.
+
+### Descubrimientos
+- `config.json` de `ameller` admitía `sqlserver_queries` sin tocar `etl_cli.py`: el orden de fuentes ya incluye SQL Server antes de SAP.
+- `etl_sap.py` ya suma `sqlserver_queries` a `expected_tables` (fix 2026-08-03), por lo que el job SAP no dropea `programa_produccion_linea`; verificado con `main.py ameller sap` posterior (2m35s, tabla intacta con 5.146 filas).
+- El pipeline SQL Server no tenía protección ante un DataFrame vacío después del transformer: `to_sql(if_exists='replace')` podía dejar la tabla vacía. Se agregó un guard post-transformer.
+- Los sectores se toman del driver SQL `dbo.SECTORES WHERE SectoresHorIni <> '00:00:00'` (todos con turno). C1 (sector 33) se incluyó por decisión del usuario y concentra 4.923 de las 5.146 filas.
+- `main.py ameller sqlserver` usa `LOCK_MAP['ameller']` → `.locks/etl_sap.lock`, compartido con `ameller` SAP y `sap_full`; el scheduler es mono-instancia pero corridas manuales pueden saltearse mutuamente.
+- `cron_ameller.log` es compartido: el `AmellerWatcher` atribuye las corridas del programa al tablero `ameller` (aparecerán cada ~10 min en `sync_history.db`).
+- `to_sql(if_exists='replace')` recrea la tabla con tipos inferidos por pandas (TEXT/DOUBLE PRECISION/TIMESTAMP/BOOLEAN), no DDL exacto, y con una ventana breve sin tabla (no atómica).
+
+### Logrado
+- `tableros/ameller/config.json`: + `sqlserver_queries` (1 driver `"Programa de Producción por Línea"`, `connection: "imrp"`, `sql` sobre `dbo.SECTORES`, `table_name: "programa_produccion_linea"`, `validate: false`). Total 4 SAP + 1 SQL Server.
+- `tableros/ameller/transformer.py` (NUEVO): pass-through salvo df con exactamente `{SECTORESID, SECTORESNOM}`; en ese caso `get_sqlserver_engine("imrp")` + por sector `QUERY_COLA_LOTES` + takts + feriados + paradas + puestos + motos en línea, simulación de Takt/pérdida y salida de 27 columnas. Filtros opcionales `SECTOR_IDS`/`EXCLUDE_SECTOR_IDS` vía `conf/programa_produccion.env` (archivo NO creado → todos los sectores con turno, incluido C1).
+- `lib/etl_sqlserver.py`: guard DESPUÉS del transformer (df `None`/vacío → `[WARN]` y continúa SIN dropear/recrear; evita wipe).
+- `main_validador.py`: soporte `validate: false` en `sqlserver_queries` (skip + suma a no validadas).
+- `scheduler.py`: job `programa_produccion` (interval 600s, priority 2, timeout 900, `main.py ameller sqlserver` → `cron_ameller.log` compartido con `ameller` SAP). SCHEDULE 54→55.
+- Verificación real: `main.py ameller sqlserver` → 5.146 filas / 27 columnas / 16.6s / exit 0; `main.py ameller sap` → 2m35s / exit 0 y `programa_produccion_linea` sobrevivió; `main_validador.py ameller` → 49 columnas validadas + 1 no validada, TODO COINCIDE; 1ª corrida automática del scheduler 10:36:34→10:36:54, exit 0, 19s.
+- QA: `config-guardian` PASS; `code-guardian` OK tras el fix del wipe; `scheduler-auditor` OK con WARN.
+- Documentación: §1, §2.1 (job 55), §3.12 (híbrido + transformer + tabla), §4 (lock compartido), §5 (log compartido), §8 (config + job + guard + validate:false), §9 (archivos), §10 (watcher) del diagrama; `docs/AGENTS.md` §8.1 (55 entradas + fila `programa_produccion`).
+
+### Próximos pasos
+- Lock propio para `programa_produccion` (p.ej. `.locks/etl_programa_produccion.lock`) para no serializar con el full SAP y evitar que corridas manuales se salteen.
+- Log y watcher propios (`cron_programa_produccion.log` + `ProgramaProduccionWatcher`) para separar sus métricas de las de `ameller` en el backend :8002.
+- Evaluar refresh atómico para `programa_produccion_linea` (hoy `to_sql(replace)` con tipos pandas y ventana sin tabla); posible staging + swap como en `atomic_refresh` de `etl_sap.py`.
+- Revisar si C1 debe seguir incluido (4.923/5.146 filas) o excluirse vía `EXCLUDE_SECTOR_IDS`.
+- Si se crea `conf/programa_produccion.env`, cuidar que `SECTOR_IDS` no quede vacío (el guard evita el wipe, pero la corrida no aportaría filas).
+- Commit/push a Gitea (`origin/master`, repo `aabeijon/ETL`) **PENDIENTE de aprobación humana explícita**: no se hizo commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/ameller/config.json — 4 queries SAP + 1 `sqlserver_queries` driver (`programa_produccion_linea`, `validate: false`).
+- /srv/etl/tableros/ameller/transformer.py — NUEVO: simulación Programa de Producción (27 columnas) + filtros de sector por env.
+- /srv/etl/lib/etl_sqlserver.py — guard post-transformer que conserva la tabla si el df queda vacío.
+- /srv/etl/main_validador.py — soporte `validate: false` en `sqlserver_queries`.
+- /srv/etl/scheduler.py — job `programa_produccion` (600s/prio2/timeout900) → `cron_ameller.log`; SCHEDULE 54→55.
+- /srv/etl/lib/etl_sap.py — sin cambios; ya suma `sqlserver_queries` a `expected_tables` (protege la tabla).
+- /srv/etl/conf/programa_produccion.env — NO existe; filtros `SECTOR_IDS`/`EXCLUDE_SECTOR_IDS` inactivos.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §3.12, §4, §5, §8, §9 y §10 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 con 55 entradas + fila `programa_produccion`; §6 mención de ameller híbrido.
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-26].
+
+---
+
+## [2026-11-27] ameller: 5ª query SAP + lock propio de programa_produccion
+
+### Objetivo
+Ampliar el tablero `ameller` con una 5ª query SAP ("Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas") y resolver el WARN del 2026-11-26 dando a `programa_produccion` (`main.py ameller sqlserver`) un lock propio, separándolo de `etl_sap.lock`.
+
+### Descubrimientos
+- La query existe en las 4 empresas (LESA/RUTA6/MELL/MMSA), usa `[%0]/[%1]` sobre `DocDate` (full 20210601 → hoy) y cada query de empresa tiene el schema hardcodeado (LESA/RUTA6/MELL/MMSA) → no mezcla empresas. Columnas: 16 + CompanyDB = 17.
+- Carga manual filtrada (`python main.py ameller sap "Universo de Cobranzas"` vía `process_sap_tablero`): 146.167 filas en 18,6s — LESA 96.853 · MMSA 35.611 · RUTA6 8.582 · MELL 5.121. Tabla creada en la DB `ameller`.
+- Validación filtrada (`python main_validador.py ameller "Universo de Cobranzas"`): ROW COUNT 146.167 = 146.167; 7 columnas OK (N° de Pago Recibido, CheckNum, Importe Cheques, Transferencias, Efectivo, Total Retenciones, Ofertas Imputadas); DocDate y Fecha Vto. Cheque SKIP (date); 0 no validadas → TODO COINCIDE.
+- `programa_produccion_linea` sobrevivió al `sync_database_tables` de la carga SAP (5.146 filas) por la protección de `expected_tables`.
+- El lock compartido era el problema: como el primer arg de `main.py ameller sqlserver` es `ameller`, tomaba `etl_sap.lock` (el mismo de `ameller` SAP y `sap_full`). Se resolvió con `LOCK_MAP['programa_produccion']` + una regla por `args[1] == 'sqlserver'`.
+- ⚠ El scheduler es mono-instancia y **sincrónico** (`run_shell` = Popen + `wait`): el lock propio NO permite que `programa_produccion` corra mientras el scheduler está bloqueado esperando otro pipeline largo (ej. `sap_full`, ~51 min). Solo beneficia corridas manuales y habilita a futuro un cron/runner independiente.
+
+### Logrado
+- `tableros/ameller/config.json`: + 5ª query SAP → `universo_cobranzas_apertura_valores_retenciones_ofertas` (full, sin incremental). El tablero queda con **5 SAP + 1 SQL Server** (`programa_produccion_linea`).
+- `lib/etl_cli.py`: `LOCK_MAP['programa_produccion'] = .locks/etl_programa_produccion.lock` (LOCK_MAP 22→23) + `lock_key` especial si `filter_arg == 'ameller'` y `args[1] == 'sqlserver'`; `LOCK_MAP['ameller']` sigue en `.locks/etl_sap.lock` para SAP.
+- Prueba del lock: con `etl_sap.lock` tomado por `main.py sap` (sap_full), el job SQL Server corrió igual (15-30s) usando `etl_programa_produccion.lock`.
+- QA: `config-guardian` PASS (6 entradas, tablas únicas); `code-guardian` OK (lock correcto, query SAP sin cambios de código, bulk COPY, CompanyDB, pass-through del transformer); `scheduler-auditor` OK del cambio de lock pero marcó que el objetivo de concurrencia no se cumple por el scheduler sincrónico.
+- Documentación: §1, §2.1, §3.12, §4, §5, §8, §9 y §10 del diagrama; `docs/AGENTS.md` §6 (ameller 5 SAP) y §8.1 (historial + fila `programa_produccion` con lock propio; SCHEDULE sigue 55).
+
+### Próximos pasos
+- Decidir qué hacer con el bloqueo del scheduler sincrónico: aceptar la demora de `programa_produccion` durante `sap_full` (~51 min) o sacar `programa_produccion` a un cron/runner independiente (el lock propio ya lo habilita).
+- Evaluar log y watcher propios (`cron_programa_produccion.log` + `ProgramaProduccionWatcher`) para dejar de atribuir las corridas del programa a `ameller` en `sync_history.db`.
+- Revisar si C1 (sector 33, 4.923/5.146 filas) debe seguir incluido o excluirse vía `EXCLUDE_SECTOR_IDS`.
+- Evaluar refresh atómico para `programa_produccion_linea` (hoy `to_sql(replace)` con tipos pandas y ventana sin tabla).
+- Commit/push a Gitea (`origin/master`, repo `aabeijon/ETL`) **PENDIENTE de aprobación humana explícita**: no se hizo commit/push.
+
+### Archivos relevantes
+- /srv/etl/tableros/ameller/config.json — 5 queries SAP (nueva `universo_cobranzas_apertura_valores_retenciones_ofertas`) + 1 `sqlserver_queries` (`programa_produccion_linea`).
+- /srv/etl/lib/etl_cli.py — `LOCK_MAP['programa_produccion']` = `.locks/etl_programa_produccion.lock` (23 entradas) + regla ameller+sqlserver.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §3.12, §4, §5, §8, §9 y §10 actualizadas.
+- /srv/etl/docs/AGENTS.md — §6 (ameller 5 SAP + 1 SQL Server) y §8.1 (historial 2026-11-27 + lock propio; SCHEDULE 55).
+- /srv/etl/docs/MEMORIA.md — esta entrada [2026-11-27].
+
+---
+
+## [2026-11-27] Tablero `bicicletas_datos`: export-only SAP→Sheets (10 pestañas) + scheduler + lock + watcher
+
+> Entrada consolidada: absorbe y amplía la entrada corta previa "Monitor: watcher `bicicletas_datos`" (misma tarea, sin duplicar).
+
+### Objetivo
+Crear y poner en producción el tablero export-only `bicicletas_datos`: 10 queries SAP (`querygsheet_sap`) que escriben pestañas en el MISMO spreadsheet `Bicicletas-Control Carga de Pedidos` que usa `biciscargapedidos`, sin PostgreSQL. Agregar soporte de alias de query por empresa, job de scheduler, lock, logrotate y watcher de monitoreo.
+
+### Descubrimientos
+- El spreadsheet `Bicicletas-Control Carga de Pedidos` vive en la carpeta Drive `1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo`, spreadsheet ID `1mlqr7mogne9Qt5dhchs8x9qUH9pLOsHID9YPlAhEFKc`, y ya lo usa `biciscargapedidos` (DATA + 66 pestañas `YYYY-MM`).
+- MMSA publica la query de entregas con OTRO QName: "Entregas por Series BICICLETAS" en vez de "Entrega por series BICICLETAS" → hacía falta un alias por empresa.
+- `python main.py bicicletas_datos` SÍ ejecuta el pipeline (a diferencia de los runners export-only JSON) porque el config tiene `queries` con `querygsheet_sap`.
+- El log export-only SAP→Sheets tiene el mismo formato que `biciscargapedidos` (`[EXPORT GSHEET] Procesando:` / `[GSHEET EXPORT] OK ... actualizado con N filas` / `[EXPORT GSHEET] OK ... - N filas` / `[ERROR]`).
+- `monitor/backend/watchers/__init__.py` mantiene un `PIPELINES` reducido que no se consume en `backend/main.py`; el backend crea `sync_run` con cualquier `fuente` recibida → no hubo que tocarlo.
+- `monitor/start_watchers.bat` tenía hardcodeados 35 watchers en varios lugares (mensajes y umbral de verificación).
+
+### Logrado
+- **`tableros/bicicletas_datos/config.json` (NUEVO):** 10 entradas `querygsheet_sap`, todas al Sheet `Bicicletas-Control Carga de Pedidos`, una pestaña `tab` cada una. `use_checkpoint: true`. Sin `save_json`, sin `table_name`.
+- **Producción 2026-11-27:** 10 pestañas, **215.109 filas**, 2m58s, exit 0. Conteos por pestaña/empresa: Clientes UN Bicicletas_Atributos (LESA 9 + MELL 5 + MMSA 8), Control OV_Zona y Subzona Bicicletas (LESA 626 + RUTA6 331 + MMSA 10.065), Entrega por series BICICLETAS (MELL 1.263 + MMSA 81.546), Informe de Facturación - UN Bicicletas (LESA 1.722 + MELL 16.485 + MMSA 35.474), STOCK x Almacén BICIS (LESA 161 + MELL 161 + MMSA 737), Stock x Almacén REP y ACC (LESA 186 + MELL 947 + MMSA 3.335), Carga de Pedidos Bicis - data (MELL 21.086 + MMSA 36.662; duplica intencionalmente DATA+66 meses), STOCK x Almacén UN Bicicletas (MELL 1.446 + MMSA 2.380), Stock x Almacén Cubiertas Pirelli (MELL 421), Stock x Almacén DT SWISS - MELL (MELL 53).
+- Todas las pestañas incluyen `CompanyDB`. El spreadsheet quedó con **77 pestañas**: DATA (índice 0) + 66 `YYYY-MM` (1-66, intactas) + 10 nuevas (67-76). Estimado ~6,1M celdas (< 10M).
+- **`lib/etl_sap.py`:** nuevo soporte OPCIONAL `query_aliases` (dict empresa→QName) en el branch `querygsheet_sap`; `source_query = query_aliases.get(empresa, query_name)` + log `[ALIAS]`. Default `{}` → no afecta tableros sin la clave. Uso: MMSA→"Entregas por Series BICICLETAS".
+- **`scheduler.py`:** job `bicicletas_datos` (3600s, prio 3, 24/7, `main.py bicicletas_datos` → `cron_bicicletas_datos.log`), insertado tras `biciscargapedidos_inc`. **SCHEDULE 55→56**; `scheduler_state.json` quedó en 0.0 (el scheduler relanza en el próximo tick).
+- **`lib/etl_cli.py`:** `LOCK_MAP['bicicletas_datos'] = .locks/etl_bicicletas_datos.lock` (**24 entradas**). Lock propio; NO comparte el de `biciscargapedidos` pese al mismo spreadsheet.
+- **`logrotate.conf`:** bloque `cron_bicicletas_datos.log` (daily, rotate 7, compress, missingok, notifempty; línea 147).
+- **`monitor/watchers/bicicletas_datos.py` (NUEVO):** `BicicletasDatosWatcher(GsheetExportBaseWatcher)`, `FUENTE="bicicletas_datos"`, label `BICICLETAS DATOS`; reutiliza `PATTERNS` de `crediticios.py` (no se tocó la base). Registrado en `monitor/watchers/__init__.py` (`WATCHERS["bicicletas_datos"]`) y en `monitor/start_watchers.bat` (`cron_bicicletas_datos.log`). **WATCHERS 35→36**. El watcher NO está corriendo aún (requiere relanzar `start_watchers`).
+- **`docs/AGENTS.md`:** §4 (log `cron_bicicletas_datos.log`) y §8.1 (SCHEDULE 56, fila y nota del job).
+- **Prueba previa:** spreadsheet temporal con 10 tabs OK, idempotencia y CompanyDB; el temporal se envió a la papelera. Luego corrida real en producción con los conteos de arriba.
+- **QA:** code-guardian PASS (WARN: duplicación intencional de Control Carga, guard 10M por spreadsheet a monitorear, label PG cosmético del watcher), config-guardian PASS, scheduler-auditor PASS (sin locks/zombies).
+
+### Próximos pasos
+- Relanzar `start_watchers.bat` (o `python monitor/run_watcher.py --fuente bicicletas_datos --log-file /srv/etl/cron_bicicletas_datos.log --webhook-url http://localhost:8002/webhook/etl-status`) para que el backend :8002 reciba eventos; el log ya existe (corrida real 2026-11-27) y verificar eventos en `sync_history.db`.
+- Confirmar que el log respeta el formato esperado (si cambia, ajustar `PATTERNS` en `bicicletas_datos.py`, nunca en `base.py`).
+- Monitorear el tamaño total del spreadsheet (compartido con las 67 pestañas de `biciscargapedidos`; ~6,1M celdas hoy, límite 10M).
+- Commit/push a Gitea **PENDIENTE de aprobación humana explícita**.
+
+### Archivos relevantes
+- /srv/etl/tableros/bicicletas_datos/config.json — NUEVO; 10 `querygsheet_sap` a pestañas del Sheet compartido + `query_aliases` MMSA.
+- /srv/etl/lib/etl_sap.py — soporte opcional `query_aliases` + log `[ALIAS]` en `querygsheet_sap`.
+- /srv/etl/scheduler.py — job `bicicletas_datos` (3600s/prio3 → `cron_bicicletas_datos.log`); SCHEDULE 56.
+- /srv/etl/lib/etl_cli.py — `LOCK_MAP['bicicletas_datos']` (24 entradas).
+- /srv/etl/logrotate.conf — bloque `cron_bicicletas_datos.log`.
+- /srv/etl/monitor/watchers/bicicletas_datos.py — NUEVO watcher.
+- /srv/etl/monitor/watchers/__init__.py — import + WATCHERS (36).
+- /srv/etl/monitor/start_watchers.bat — línea nueva + contadores 36.
+- /srv/etl/docs/AGENTS.md — §4 y §8.1 actualizados.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §3.1, §3.14 (nueva), §4, §5, §8, §9 y §10 actualizadas.
+
+---
+
+## [2026-12-04] contables: 2 queries maestras nuevas + jobs horarios propios
+
+### Objetivo
+Explicar por qué `python main.py contables` "no traía" la tabla de la query nueva del tablero `contables` y dejarla refrescándose periódicamente (opción elegida por el usuario: jobs horarios, como `contables_precios`).
+
+### Descubrimientos
+- Las 2 entradas nuevas del config (sin commitear, archivo guardado 2026-12-03 23:11) son: "Modelo y Codigo Planeamiento" → `Modelo_y_Codigo_Planeamiento` y "Motos_Control Fletes" → `Motos_Control_Fletes`.
+- Ambas tablas YA existían en la DB `contables` (creadas por el `sap_full` del 2026-12-03 23:29). Una corrida completa `python main.py contables` hoy (09:57→10:23, **25m46s**, exit 0, sin errores) las volvió a cargar: 2.139 y 3.638 filas.
+- Causa de la confusión: (1) el job de 5 min `contables_inc` corre `main.py contables sap incremental` y **saltea toda query sin bloque `incremental`** (`lib/etl_sap.py:247-250`) → estas 2 queries (maestros `OITM` sin columna de fecha) nunca entran por ahí; (2) el lock `etl_contables.lock` es compartido con `contables_inc`/`contables_siomaa`: si coincide, `python main.py contables` termina al instante con `[SKIP] Proceso en curso (etl_contables.lock). Saliendo.` y exit 0 (reproducido 10:09:02 desde el scheduler).
+- Verificado en `OUQR`: "Modelo y Codigo Planeamiento" existe SOLO en LESA; "Motos_Control Fletes" en LESA+RUTA6 (no en MELL ni MMSA).
+- Bug/drift CORREGIDO: la corrida full de contables (~26 min) y `sap_full` (51-60 min) superaban `LOCK_EXPIRATION_MINUTES=15` (`lib/etl_cli.py`) → el lock expiraba a mitad de corrida y el scheduler podía borrarlo y lanzar otro pipeline en paralelo sobre las mismas tablas.
+- `tableros/contables/config.json` estaba guardado en **latin-1/ANSI** (utf-8 fallaba, `load_tablero_config` caía a latin-1 y funcionaba). Re-guardado en UTF-8 sin cambios de contenido.
+- El scheduler es sincrónico: durante `sap_full` (10:16→~11:15) los jobs nuevos no se ejecutan.
+
+### Logrado
+- `scheduler.py`: + `contables_planeamiento` y `contables_control_fletes` (3600s/prio3, 24/7, `main.py contables sap "<filtro>"` → `cron_contables_planeamiento.log` / `cron_contables_control_fletes.log`), insertados tras `contables_aging`; **SCHEDULE 56→58** (verificado: 58 entradas, sin nombres duplicados).
+- `logrotate.conf`: + 2 bloques (daily, rotate 7, compress, missingok, notifempty).
+- Comandos verificados: `main.py contables sap "Modelo y Codigo Planeamiento"` → 2.139 filas (1.4 s); `... "Motos_Control Fletes"` → 3.638 filas (2.4 s).
+- `lib/etl_cli.py`: `LOCK_EXPIRATION_MINUTES` **15→90** (cubre `sap_full` 51-60 min y el full de contables ~26 min; un PID muerto se libera igual al instante). Los 6 runners export-only conservan 15 min.
+- `tableros/contables/config.json`: re-guardado en **UTF-8** (el diff ahora son solo las 2 queries nuevas, sin ruido de acentos). Verificado: JSON válido, 19 queries, tablas/queries únicas, nombres con acentos matchean en `OUQR` (LESA).
+- QA: los subagentes `scheduler-auditor`/`code-guardian` no están expuestos en este harness → checklist aplicada por el agente principal. scheduler-auditor OK (estado JSON válido, sin ventanas nuevas, prioridades coherentes, locks con PID vivo, 1 sola instancia de `scheduler.py`); code-guardian OK (sin cambios de carga/bulk/CompanyDB; sin secrets; lock vía `LOCK_MAP['contables']`).
+- Docs: §1, §2.1 (SCHEDULE 58 + lista), §5 (logs), §8 (contables 19 SAP + 2 queries) y §9 (bloque 2026-12-04) del diagrama; `docs/AGENTS.md` §8.1 (58 entradas, historial y 2 filas).
+
+### Próximos pasos
+- Esperar el fin de `sap_full` (~11:15) para ver la 1ª corrida real de los 2 jobs y confirmar los logs.
+- Evaluar watchers (`monitor-config`) para los 2 logs nuevos (hoy sin watcher).
+- Commit/push a Gitea (`origin/master`) — aprobado por el humano el 2026-12-04; ejecutado al cierre de la sesión.
+
+### Archivos relevantes
+- /srv/etl/scheduler.py — 2 jobs nuevos; SCHEDULE 56→58.
+- /srv/etl/logrotate.conf — 2 bloques nuevos.
+- /srv/etl/tableros/contables/config.json — 2 queries nuevas (guardado en latin-1).
+- /srv/etl/lib/etl_sap.py — sin cambios; el skip incremental explica el "no trae".
+- /srv/etl/lib/etl_cli.py — `LOCK_EXPIRATION_MINUTES` 15→90 (evita que el lock expire a mitad de corridas largas).
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §5, §8 y §9 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 actualizado.
+- /srv/etl/docs/MEMORIA.md — esta entrada.
 
 ---

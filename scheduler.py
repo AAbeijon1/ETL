@@ -84,6 +84,24 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_contables_aging.log"),
     },
     {
+        # Maestro de artículos: modelo/código de planeamiento (solo LESA).
+        # Sin columna de fecha -> no puede ir en contables_inc (incremental); corre full.
+        "name": "contables_planeamiento",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "Modelo y Codigo Planeamiento"],
+        "log": os.path.join(BASE_DIR, "cron_contables_planeamiento.log"),
+    },
+    {
+        # Maestro de artículos para control de fletes (LESA + RUTA6).
+        # Sin columna de fecha -> no puede ir en contables_inc (incremental); corre full.
+        "name": "contables_control_fletes",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "Motos_Control Fletes"],
+        "log": os.path.join(BASE_DIR, "cron_contables_control_fletes.log"),
+    },
+    {
         "name": "stockmotos",
         "interval": 600,
         "priority": 2,
@@ -109,6 +127,14 @@ SCHEDULE = [
         "interval": 3600,
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "ameller", "sap"],
+        "log": os.path.join(BASE_DIR, "cron_ameller.log"),
+    },
+    {
+        "name": "programa_produccion",
+        "interval": 600,
+        "priority": 2,
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "ameller", "sqlserver"],
         "log": os.path.join(BASE_DIR, "cron_ameller.log"),
     },
     {
@@ -349,6 +375,13 @@ SCHEDULE = [
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "biciscargapedidos"],
         "log": os.path.join(BASE_DIR, "cron_biciscargapedidos.log"),
+    },
+    {
+        "name": "bicicletas_datos",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "bicicletas_datos"],
+        "log": os.path.join(BASE_DIR, "cron_bicicletas_datos.log"),
     },
     {
         "name": "bicicletas_inc",

@@ -18,6 +18,10 @@
       "query": "Informe de Auditoria de Stocks",
       "table_name": "Informe_de_Auditoria_de_Stocks"
     },
+        {
+      "query": "Modelo y Codigo Planeamiento",
+      "table_name": "Modelo_y_Codigo_Planeamiento"
+    },
     {
       "query": "Stock Valorizado por Almacén",
       "table_name": "Stock_Valorizado_por_Almacen"
@@ -34,6 +38,11 @@
     {
       "query": "PENDIENTES DE ENTREGA MOTOS",
       "table_name": "pendientesdeentrega"
+    },
+
+    {
+      "query": "Motos_Control Fletes",
+      "table_name": "Motos_Control_Fletes"
     },
 	{
       "query": "Reporte para Valuación de Inventario_Historia de Movimientos",
