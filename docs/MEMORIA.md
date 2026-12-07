@@ -2906,3 +2906,37 @@ Agregar al tablero `contables` la query SAP "Pendientes de entrega LG" a pedido 
 - /srv/etl/docs/MEMORIA.md — esta entrada.
 
 ---
+
+## [2026-12-07] contables: 2 queries de conciliaciones bancarias (no conciliados)
+
+### Objetivo
+Agregar al tablero `contables` las queries "Conciliaciones Bancarias: movimientos No Conciliados Extractos" y "Conciliaciones Bancarias: movimientos No Conciliados Mayores Contables" a pedido del humano.
+
+### Descubrimientos
+- Ambas existen con el nombre exacto en `OUQR` en las **4 empresas**. "Extractos": SQL idéntico en las 4 (238 chars). "Mayores Contables": LESA/RUTA6 idénticos (487 chars) y MELL/MMSA idénticos (520), difieren solo en el `ORDER BY` final.
+- Extractos: `OBNK WHERE BankMatch='0'` → columnas `AcctCode`, `AcctName`, `DueDate`, `Sequence`, `Ref`, `Memo`, `Memo2`, `DebAmount`, `CredAmnt`, `BankMatch`, `CreateDate`. 29.912 filas (LESA 19.560 · RUTA6 1.398 · MELL 1.280 · MMSA 7.674).
+- Mayores Contables: `JDT1+OACT` + subquery de cuentas de `OBNK` + `LEFT JOIN OUSR`, `WHERE ExtrMatch='0'` → columnas `Account`, `AcctName`, `TransId`, `RefDate`, `DueDate`, `Debit`, `Credit`, `BaseRef`, `Ref1`, `Ref2`, `Ref3Line`, `LineMemo`, `ExtrMatch`, `Usuario` (+ `CompanyDB`). 127.815 filas (LESA 83.636 · RUTA6 921 · MELL 2.594 · MMSA 40.664).
+- Sin `[%0]/[%1]` → snapshot full. No admite incremental: los ítems **desaparecen al conciliarse**, así que un append con `DELETE ... BETWEEN` por fecha dejaría filas obsoletas.
+- En LESA/RUTA6 `OUQR` tiene 2 filas con el mismo `QName` "…Mayores Contables" (duplicado); `get_query_from_manager` toma la primera.
+
+### Logrado
+- `tableros/contables/config.json`: +2 `queries` con `table_name` `conciliaciones_no_conciliados_extractos` y `conciliaciones_no_conciliados_mayores_contables` (config con **23 queries SAP / 28 tablas**; JSON válido, tablas únicas).
+- Cargas reales (`main.py contables sap "<filtro>"`): extractos **29.912 filas** (7,0 s) y mayores **127.815 filas** (17,9 s), exit 0.
+- Validador (`main_validador.py contables "<filtro>"`): extractos ROW COUNT 29.912 = 29.912 (5 columnas OK, DueDate/CreateDate SKIP por date) y mayores 127.815 = 127.815 (7 columnas OK, RefDate/DueDate SKIP) → **TODO COINCIDE** en ambas.
+- `scheduler.py`: + jobs `contables_conciliaciones_extractos` y `contables_conciliaciones_mayores` (3600s/prio3, 24/7, `main.py contables sap "<filtro>"` → `cron_contables_conciliaciones_extractos.log` / `cron_contables_conciliaciones_mayores.log`), insertados tras `contables_pendientes_lg`; **SCHEDULE 60→62**.
+- `logrotate.conf`: + bloques de los 2 logs nuevos.
+- Documentación: §1/§2.1 (SCHEDULE 62 + lista), §5 (logs), §8 (contables 21→23 SAP, 16→18 full, 26→28 tablas + detalle) y §9 del diagrama; AGENTS §8.1 (62 entradas, historial y 2 filas); esta entrada.
+
+### Próximos pasos
+- Primera corrida automática de ambos jobs: si coincide con `contables_inc` u otro proceso con `etl_contables.lock`, sale `[SKIP]` y reintenta en la hora siguiente. El de mayores tarda ~25-30 s (127.815 filas) y el de extractos ~10 s.
+- Commit/push a Gitea (`origin/master`) — aprobado por el humano el 2026-12-07; ejecutado al cierre de la sesión.
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — +2 queries de conciliaciones bancarias.
+- /srv/etl/scheduler.py — jobs `contables_conciliaciones_extractos` y `contables_conciliaciones_mayores`; SCHEDULE 62.
+- /srv/etl/logrotate.conf — bloques de los 2 logs nuevos.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §5, §8 y §9 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 actualizado (62 entradas).
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---

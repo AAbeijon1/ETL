@@ -120,6 +120,22 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_contables_pendientes_lg.log"),
     },
     {
+        # Conciliaciones bancarias: extractos no conciliados (4 empresas), snapshot sin fecha.
+        "name": "contables_conciliaciones_extractos",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "movimientos No Conciliados Extractos"],
+        "log": os.path.join(BASE_DIR, "cron_contables_conciliaciones_extractos.log"),
+    },
+    {
+        # Conciliaciones bancarias: mayores contables no conciliados (4 empresas), snapshot sin fecha.
+        "name": "contables_conciliaciones_mayores",
+        "interval": 3600,
+        "priority": 3,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "movimientos No Conciliados Mayores Contables"],
+        "log": os.path.join(BASE_DIR, "cron_contables_conciliaciones_mayores.log"),
+    },
+    {
         "name": "stockmotos",
         "interval": 600,
         "priority": 2,

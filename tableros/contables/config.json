@@ -112,6 +112,14 @@
     {
       "query": "Aging de proveedores LG",
       "table_name": "aging_proveedores"
+    },
+    {
+      "query": "Conciliaciones Bancarias: movimientos No Conciliados Extractos",
+      "table_name": "conciliaciones_no_conciliados_extractos"
+    },
+    {
+      "query": "Conciliaciones Bancarias: movimientos No Conciliados Mayores Contables",
+      "table_name": "conciliaciones_no_conciliados_mayores_contables"
     }
   ],
   "depc_queries": [
