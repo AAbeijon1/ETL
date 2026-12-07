@@ -120,6 +120,11 @@
     {
       "query": "Conciliaciones Bancarias: movimientos No Conciliados Mayores Contables",
       "table_name": "conciliaciones_no_conciliados_mayores_contables"
+    },
+    {
+      "query": "Iva compras LG",
+      "table_name": "iva_compras_lg",
+      "atomic_refresh": true
     }
   ],
   "depc_queries": [

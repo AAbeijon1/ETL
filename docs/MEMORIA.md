@@ -2835,8 +2835,8 @@ Explicar por qué `python main.py contables` "no traía" la tabla de la query nu
 - /srv/etl/lib/etl_cli.py — `LOCK_EXPIRATION_MINUTES` 15→90 (evita que el lock expire a mitad de corridas largas).
 - /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §5, §8 y §9 actualizadas.
 - /srv/etl/docs/AGENTS.md — §8.1 actualizado.
-- /srv/etl/docs/MEMORIA.md — esta entrada.
 
+---
 ---
 
 ## [2026-12-04] contables: nueva query SAP "Stock por LOTES / SERIES"
@@ -2872,6 +2872,7 @@ Agregar al tablero `contables` la query SAP "Stock por LOTES / SERIES" y dejarla
 - /srv/etl/docs/MEMORIA.md — esta entrada.
 
 ---
+---
 
 ## [2026-12-04] contables: nueva query SAP "Pendientes de entrega LG"
 
@@ -2906,6 +2907,7 @@ Agregar al tablero `contables` la query SAP "Pendientes de entrega LG" a pedido 
 - /srv/etl/docs/MEMORIA.md — esta entrada.
 
 ---
+---
 
 ## [2026-12-07] contables: 2 queries de conciliaciones bancarias (no conciliados)
 
@@ -2937,6 +2939,45 @@ Agregar al tablero `contables` las queries "Conciliaciones Bancarias: movimiento
 - /srv/etl/logrotate.conf — bloques de los 2 logs nuevos.
 - /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §5, §8 y §9 actualizadas.
 - /srv/etl/docs/AGENTS.md — §8.1 actualizado (62 entradas).
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+
+---
+---
+
+## [2026-12-07] contables: query "Iva compras LG" con 3 bajadas diarias (06/12/15)
+
+### Objetivo
+Dejar disponible en PostgreSQL la data SAP de "Iva compras LG" para que Carlos la concilie con los comprobantes de ARCA desde su app web. El usuario aclaró el alcance: **solo el pipeline estándar** (config + scheduler + PG); la app, el cruce y el sync manual a Metabase son responsabilidad suya. Nada de tabla de marcas, vista, API ni grants.
+
+### Descubrimientos
+- La query existe en las 4 empresas con SQL idéntico (1.870 chars). En RUTA6 el QName está en mayúsculas ("IVA COMPRAS LG"); `get_query_from_manager` lo resuelve case-insensitive.
+- SQL: `UNION ALL` de `OPCH` (FC/ND; `DocSubType='DM'` → ND) y `ORPC` (NC), ambos `CANCELED='N'`, con `[%0]/[%1]` sobre `DocDate` (full 2021-06-01 → hoy) y `ORDER BY DocDate`.
+- Volumen: **98.038 filas** (LESA 76.462 · RUTA6 7.293 · MELL 2.381 · MMSA 11.902); `COUNT(*)` en 0,1 s por empresa y carga completa en **12,9 s** → el full 3x/día es despreciable.
+- Columnas reales (conservan nombre SAP, todas TEXT en PG + `CompanyDB`): `Tipo Doc`, `Nro. Interno`, `Fecha Contab.`, `Fecha Comprobante`, `Cód. Proveedor`, `Razón Social`, `CUIT`, `Letra`, `Comprobante`, `Importe Bruto sin Impuestos`, `Impuestos / Perc.`, `Retenciones`, `Total Comprobante`.
+- ⚠ Para cruces externos: la clave única es `(CompanyDB, "Tipo Doc", "Nro. Interno")`. `Comprobante` (= `LPAD(PTICode,5)-LPAD(FolNumFrom,8)`) **no es único**: 1.200 filas (1,2%) tienen `-00000000` (facturas de importación) y hay 1.079 colisiones de CUIT+Tipo+Comprobante+Letra. Eso lo debe manejar la app de Carlos; no afecta la carga.
+- Riesgo de scheduling analizado: `interval` corto + ventana dispara la alerta de "2x intervalo" todo el día. Se usó `interval: 86400` con ventanas de **2 h** (06-08 / 12-14 / 15-17): el scheduler es mono-instancia y secuencial (no se auto-pisa el lock) y la ventana amplia absorbe demoras de pipelines largos.
+- Sin `sync_database_tables` en contables (tiene `google_sheets`), así que no hay riesgo de limpieza global.
+
+### Logrado
+- `tableros/contables/config.json`: + `{"query": "Iva compras LG", "table_name": "iva_compras_lg", "atomic_refresh": true}` (config con **24 queries SAP / 29 tablas**; JSON válido, tablas únicas).
+- `scheduler.py`: + `contables_iva_compras_06`, `_12`, `_15` (`interval: 86400`, `priority: 3`, ventanas 06-08/12-14/15-17, `timeout: 900`, log compartido `cron_contables_iva_compras.log`); **SCHEDULE 62→65**.
+- `logrotate.conf`: + bloque del log compartido.
+- **Verificación real:** `main.py contables sap "Iva compras LG"` → 98.038 filas, 12,9 s, swap atómico OK (staging `iva_compras_lg__stg` eliminado; tabla disponible durante todo el refresh). `main_validador.py contables "Iva compras LG"` → ROW COUNT 98.038 = 98.038, 6 columnas OK, **TODO COINCIDE**.
+- Manual documentado: `python main.py contables sap "Iva compras LG"` (mismo comando que el job; lock `etl_contables.lock` compartido).
+- Docs: §1/§2.1 (SCHEDULE 65 + 3 entradas), §5 (log), §8 (contables 24 SAP / 19 full / 29 tablas + detalle y advertencia de clave) y §9 del diagrama; `docs/AGENTS.md` §8.1 (65 entradas, historial y 3 filas); esta entrada.
+- QA: `py_compile` OK, 65 entradas sin duplicados, logrotate OK, corrida real + validador OK.
+
+### Próximos pasos
+- Ver la primera corrida automática en la ventana 06-08 (mañana 2026-12-08) y confirmar el log compartido.
+- Si Carlos necesita un botón de descarga manual desde la app, evaluar una API mínima (no incluida).
+- Commit/push a Gitea (`origin/master`) — aprobado por el humano el 2026-12-07 ("ejecutá el plan"); ejecutado al cierre de la sesión.
+
+### Archivos relevantes
+- /srv/etl/tableros/contables/config.json — + "Iva compras LG" → `iva_compras_lg` (atomic_refresh).
+- /srv/etl/scheduler.py — 3 jobs `contables_iva_compras_*`; SCHEDULE 65.
+- /srv/etl/logrotate.conf — bloque `cron_contables_iva_compras.log`.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §1, §2.1, §5, §8 y §9 actualizadas.
+- /srv/etl/docs/AGENTS.md — §8.1 actualizado (65 entradas).
 - /srv/etl/docs/MEMORIA.md — esta entrada.
 
 ---

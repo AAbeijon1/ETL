@@ -136,6 +136,38 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_contables_conciliaciones_mayores.log"),
     },
     {
+        # Iva compras LG (comprobantes de proveedores contabilizados, 4 empresas).
+        # Bajada 3x/dia: ventana 6-8. Ventana amplia = tolera demoras del scheduler
+        # sincronico sin alertas falsas (interval 86400) ni corridas duplicadas.
+        "name": "contables_iva_compras_06",
+        "interval": 86400,
+        "priority": 3,
+        "window": {"start": 6, "end": 8},
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "Iva compras LG"],
+        "log": os.path.join(BASE_DIR, "cron_contables_iva_compras.log"),
+    },
+    {
+        # Iva compras LG - franja mediodia (ventana 12-14).
+        "name": "contables_iva_compras_12",
+        "interval": 86400,
+        "priority": 3,
+        "window": {"start": 12, "end": 14},
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "Iva compras LG"],
+        "log": os.path.join(BASE_DIR, "cron_contables_iva_compras.log"),
+    },
+    {
+        # Iva compras LG - franja tarde (ventana 15-17).
+        "name": "contables_iva_compras_15",
+        "interval": 86400,
+        "priority": 3,
+        "window": {"start": 15, "end": 17},
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "contables", "sap", "Iva compras LG"],
+        "log": os.path.join(BASE_DIR, "cron_contables_iva_compras.log"),
+    },
+    {
         "name": "stockmotos",
         "interval": 600,
         "priority": 2,
