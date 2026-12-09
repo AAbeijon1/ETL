@@ -1,4 +1,5 @@
 {
+  "freshness_class": "maestro",
   "use_checkpoint": true,
   "queries": [
     {

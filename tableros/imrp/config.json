@@ -1,4 +1,5 @@
 {
+  "freshness_class": "gerencial",
   "sqlserver_queries": [
     {
       "query": "Takt time",

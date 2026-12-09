@@ -241,8 +241,11 @@ Cada carga (SAP, Sheets, Siomaa, DEPC, SQL Server, SQLite) registra en la DB del
 `last_attempt_at`, `last_success_at` (no se pisa con errores), `last_status`, `rows_last`, `max_date`
 (fecha máxima del dato, cuando la query tiene `incremental.date_column`) y `error`.
 `etl_freshness` está protegida de `sync_database_tables()` (no se dropea como tabla obsoleta).
-El job `freshness_check` corre cada hora y compara contra el SLO (26h de proceso / 3d de dato),
-saliendo con `exit 1` para que el monitor lo detecte. Es la métrica que distingue "el proceso
+El job `freshness_check` corre cada hora y compara contra el SLO, saliendo con `exit 1` para que el
+monitor lo detecte. El SLO se define por clase en el `config.json` del tablero:
+`"freshness_class": "operativo"` (6h proceso / 3d dato), `"gerencial"` (26h / 3d, default) o
+`"maestro"` (72h / 7d); se puede afinar por tablero con `"freshness": {"max_age_hours": N,
+"max_data_days": M}`. Precedencia: CLI > `freshness` > `freshness_class` > default. Es la métrica que distingue "el proceso
 corrió" de "el dato está fresco" (caso `repuestos`, que corría en 0s sin cargar nada).
 
 ## 10. Actualización de Dependientes (Siomaa → Tiers → Siomaavs)

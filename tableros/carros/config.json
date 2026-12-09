@@ -1,4 +1,5 @@
 {
+  "freshness_class": "operativo",
   "use_checkpoint": true,
   "depc_queries": [
     {

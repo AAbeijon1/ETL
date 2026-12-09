@@ -26,6 +26,34 @@ from lib.pg_conn import get_pg_engine
 
 FRESHNESS_TABLE = "etl_freshness"
 
+# SLO por clase de tablero. Se puede fijar en config.json con
+# "freshness_class": "operativo|gerencial|maestro" y afinar con
+# "freshness": {"max_age_hours": N, "max_data_days": M}.
+SLO_CLASSES = {
+    "operativo": {"max_age_hours": 6, "max_data_days": 3},
+    "gerencial": {"max_age_hours": 26, "max_data_days": 3},
+    "maestro":   {"max_age_hours": 72, "max_data_days": 7},
+}
+DEFAULT_SLO = SLO_CLASSES["gerencial"]
+
+
+def resolve_slo(config, args):
+    """CLI > config['freshness'] > config['freshness_class'] > default."""
+    slo = dict(DEFAULT_SLO)
+    cls = config.get("freshness_class") if config.get("freshness_class") in SLO_CLASSES else "default"
+    if cls != "default":
+        slo.update(SLO_CLASSES[cls])
+    cfg_slo = config.get("freshness")
+    if isinstance(cfg_slo, dict):
+        for key in ("max_age_hours", "max_data_days"):
+            if cfg_slo.get(key) is not None:
+                slo[key] = cfg_slo[key]
+    if args.max_age_hours is not None:
+        slo["max_age_hours"] = args.max_age_hours
+    if args.max_data_days is not None:
+        slo["max_data_days"] = args.max_data_days
+    return slo, cls
+
 
 def expected_tables(config):
     """Tablas que el ETL debería cargar desde cualquier fuente configurada.
@@ -53,25 +81,29 @@ def expected_tables(config):
     return out
 
 
-def check_db(name, max_age_hours, max_data_days):
+def check_db(name, args):
     config = load_tablero_config(name)
     if not config:
-        return [], 0
+        return [], 0, DEFAULT_SLO, "default"
 
     expected = expected_tables(config)
     if not expected:
-        return [], 0
+        return [], 0, DEFAULT_SLO, "default"
+
+    slo, cls = resolve_slo(config, args)
+    max_age_hours = slo["max_age_hours"]
+    max_data_days = slo["max_data_days"]
 
     engine = get_pg_engine(name)
     if engine is None:
-        return [f"(general): no se pudo crear el engine de la DB '{name}'"], len(expected)
+        return [f"(general): no se pudo crear el engine de la DB '{name}'"], len(expected), slo, cls
 
     alerts = []
     try:
         if FRESHNESS_TABLE not in inspect(engine).get_table_names():
             for table in expected:
                 alerts.append(f"{table}: sin registro de carga (¿nunca se cargó?)")
-            return alerts, len(expected)
+            return alerts, len(expected), slo, cls
 
         registry = {}
         with engine.connect() as conn:
@@ -123,16 +155,16 @@ def check_db(name, max_age_hours, max_data_days):
         except Exception:
             pass
 
-    return alerts, len(expected)
+    return alerts, len(expected), slo, cls
 
 
 def main():
     parser = argparse.ArgumentParser(description="Reporte de frescura por tabla")
     parser.add_argument("--db", help="chequear un solo tablero/DB")
-    parser.add_argument("--max-age-hours", type=float, default=26.0,
-                        help="horas máximas desde la última carga OK (default 26)")
-    parser.add_argument("--max-data-days", type=int, default=3,
-                        help="días máximos de antigüedad del dato (MAX fecha, default 3)")
+    parser.add_argument("--max-age-hours", type=float, default=None,
+                        help="override: horas máximas desde la última carga OK")
+    parser.add_argument("--max-data-days", type=int, default=None,
+                        help="override: días máximos de antigüedad del dato (MAX fecha)")
     args = parser.parse_args()
 
     if args.db:
@@ -145,21 +177,25 @@ def main():
     checked_dbs = 0
     total_tables = 0
     all_alerts = {}
+    db_slo = {}
     for name in tableros:
-        alerts, n_tables = check_db(name, args.max_age_hours, args.max_data_days)
+        alerts, n_tables, slo, cls = check_db(name, args)
         if n_tables == 0:
             continue
         checked_dbs += 1
         total_tables += n_tables
+        db_slo[name] = (cls, slo)
         if alerts:
             all_alerts[name] = alerts
 
     print(f"=== FRESCURA: {checked_dbs} DBs / {total_tables} tablas "
-          f"(SLO proceso {args.max_age_hours:g}h, dato {args.max_data_days}d) ===")
+          f"(SLO por clase: operativo 6h, gerencial 26h, maestro 72h) ===")
 
     for name in sorted(all_alerts):
         alerts = all_alerts[name]
-        print(f"[ALERTA] {name}: {len(alerts)} problema(s)")
+        cls, slo = db_slo.get(name, ("default", DEFAULT_SLO))
+        print(f"[ALERTA] {name} [{cls}: {slo['max_age_hours']:g}h/"
+              f"{slo['max_data_days']}d]: {len(alerts)} problema(s)")
         for a in alerts:
             print(f"    - {a}")
 

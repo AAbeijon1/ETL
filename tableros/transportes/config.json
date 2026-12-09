@@ -1,4 +1,5 @@
 {
+  "freshness_class": "operativo",
   "use_checkpoint": true,
   "google_sheets": [
     {
@@ -68,7 +69,9 @@
     {
       "querygsheet_sap": "Informe de Remitos generados",
       "gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107",
-      "file_name": "Informe de Remitos generados"
+      "file_name": "Informe de Remitos generados",
+      "spreadsheet_id": "1taYSAXZZsYFKb0JPZmqLHlQisgselIMtzPewJsTmyNU",
+      "start_date": "20260101"
     }
   ],
   "sqlserver_queries": [

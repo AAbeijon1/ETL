@@ -3115,3 +3115,9 @@ Medir "¿el dato está fresco?" y no solo "¿el proceso corrió?", para que las 
 - `scripts/freshness_check.py`: `expected_tables()` incluye `siomaa_queries`/`depc_queries`/`sqlserver_queries`/`sqlite_queries` (SAP ya estaba); las tablas de `google_sheets` son dinámicas y se controlan en cuanto aparecen en `etl_freshness`. El chequeo recorre `expected ∪ registro`.
 - Validado: `main.py transportes sqlite` (9 tablas) y `main.py contables sheets` (5 hojas) registran `source=sqlite`/`sheets`; el checker las evalúa.
 - Queda: SLO por clase de tablero y notificación del exit 1.
+
+### [2026-12-09] SLO de frescura por clase de tablero
+- `scripts/freshness_check.py`: presets `operativo` (6h proceso / 3d dato), `gerencial` (26h/3d, default) y `maestro` (72h/7d). Precedencia: CLI > `freshness` (valores finos por tablero) > `freshness_class` > default.
+- `config.json` de 35 tableros: `freshness_class` operativo (contables, ventas, calidad, transportes, carros, repuestos, compras, control_stock, ameller), maestro (maestros, tiers) y gerencial para el resto.
+- El reporte muestra la clase y el SLO aplicado: `[ALERTA] contables [operativo: 6h/3d]`.
+- Validado con `--db contables` (operativo), `--db maestros` (maestro) y override `--max-age-hours 1`.

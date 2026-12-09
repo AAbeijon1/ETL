@@ -1,4 +1,5 @@
 {
+  "freshness_class": "gerencial",
   "use_checkpoint": true,
   "queries": [
     {
