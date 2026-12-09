@@ -1,7 +1,7 @@
 {
   "queries": [
     {
-      "query": "Stock x almacén motos",
+      "query": "Stock x almacÃ©n motos",
       "table_name": "control_stock"
     }
   ]

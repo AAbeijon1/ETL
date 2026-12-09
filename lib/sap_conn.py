@@ -80,14 +80,20 @@ def get_sap_connection():
         print(f"[ERROR] No se pudo conectar a SAP HANA: {e}")
         return None
 
-def get_query_from_manager(schema, query_name):
+def get_query_from_manager(schema, query_name, raise_on_error=False):
     """Obtiene la consulta SQL del Query Manager para un esquema específico.
-    
+
     Busca primero en OUQR (queries compartidas/globales), luego en OWTR (queries personales).
     OWTR contiene queries de usuarios individuales que pueden perderse si el propietario cambia.
+
+    raise_on_error=True distingue "la query no existe" (devuelve None) de "no se
+    pudo conectar/consultar SAP" (levanta SapQueryError). Sin eso, una caida de
+    SAP se veia igual que una query ausente y el pipeline la salteaba en silencio.
     """
     conn = get_sap_connection()
     if not conn:
+        if raise_on_error:
+            raise SapQueryError(f"{schema}: no se pudo conectar a SAP HANA")
         return None
     try:
         cursor = conn.cursor()
@@ -121,24 +127,37 @@ def get_query_from_manager(schema, query_name):
         
         return None
     except Exception as e:
+        if raise_on_error:
+            raise SapQueryError(f"{schema}: error buscando query '{query_name}': {e}") from e
         print(f"[ERROR] Error buscando query '{query_name}' en {schema}: {e}")
         return None
     finally:
         conn.close()
 
-def execute_query_to_df_chunks(schema, query_sql, chunk_size=5000, start_date=None, end_date=None):
+class SapQueryError(RuntimeError):
+    """Falla al ejecutar una query en HANA (conexión, timeout o error SQL)."""
+
+
+def execute_query_to_df_chunks(schema, query_sql, chunk_size=5000, start_date=None, end_date=None,
+                               raise_on_error=False):
     """Ejecuta una consulta SQL en HANA y genera DataFrames en trozos (chunks)
-    
+
     Args:
         schema: Esquema SAP
         query_sql: Consulta SQL
         chunk_size: Tamaño de chunk
         start_date: Fecha inicio para parámetros (formato YYYYMMDD)
         end_date: Fecha fin para parámetros (formato YYYYMMDD)
+        raise_on_error: si True, propaga la falla como SapQueryError en vez de
+            imprimirla y terminar el generador como si no hubiera datos. Los
+            pipelines que borran/reemplazan datos DEBEN usar True para no
+            commitear un borrado sin recarga (ver MEMORIA 2026-12-09).
     """
     import gc
     conn = get_sap_connection()
     if not conn:
+        if raise_on_error:
+            raise SapQueryError(f"{schema}: no se pudo conectar a SAP HANA")
         return
     try:
         cursor = conn.cursor()
@@ -162,14 +181,16 @@ def execute_query_to_df_chunks(schema, query_sql, chunk_size=5000, start_date=No
             gc.collect()
             
     except Exception as e:
+        if raise_on_error:
+            raise SapQueryError(f"{schema}: {e}") from e
         print(f"[ERROR] Ejecutando consulta en {schema} por trozos: {e}")
     finally:
         conn.close()
         gc.collect()
 
-def get_all_columns(schema, query_name):
+def get_all_columns(schema, query_name, raise_on_error=False):
     """Obtiene solo los nombres de las columnas de una query en SAP."""
-    query_sql = get_query_from_manager(schema, query_name)
+    query_sql = get_query_from_manager(schema, query_name, raise_on_error=raise_on_error)
     if not query_sql: return set()
     
     query_sql = replace_sap_parameters(query_sql)
@@ -178,7 +199,10 @@ def get_all_columns(schema, query_name):
         query_sql = query_sql.rstrip()[:-1].rstrip()
     
     conn = get_sap_connection()
-    if not conn: return set()
+    if not conn:
+        if raise_on_error:
+            raise SapQueryError(f"{schema}: no se pudo conectar a SAP HANA")
+        return set()
     try:
         cursor = conn.cursor()
         cursor.execute(f"SET SCHEMA {schema}")
@@ -190,6 +214,8 @@ def get_all_columns(schema, query_name):
             cursor.fetchone()
             return {desc[0] for desc in cursor.description}
     except Exception as e:
+        if raise_on_error:
+            raise SapQueryError(f"{schema}: error obteniendo columnas de '{query_name}': {e}") from e
         print(f"[ERROR] get_all_columns para '{query_name}': {e}")
         return set()
     finally:

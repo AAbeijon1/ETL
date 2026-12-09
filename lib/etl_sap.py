@@ -6,7 +6,7 @@ import pandas as pd
 from datetime import datetime
 from sqlalchemy import inspect, text
 from lib.etl_shared import EMPRESAS, clean_name, _format_elapsed, load_local_transformer_module
-from lib.etl_pg import psql_insert_copy, sync_database_tables
+from lib.etl_pg import psql_insert_copy, sync_database_tables, post_load_maintenance
 from lib.sap_conn import get_query_from_manager, execute_query_to_df_chunks, get_all_columns, get_incremental_dates
 from lib.transformer import transform_global
 from lib.etl_drive_export import upload_to_drive, upload_csv_to_drive, upload_json_to_drive
@@ -129,25 +129,33 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     continue
                 log_export_start("GSHEET", query_name)
                 df_full = []
-                for empresa in EMPRESAS:
-                    source_query = query_aliases.get(empresa, query_name)
-                    if source_query != query_name:
-                        log_info(f"[ALIAS] {empresa}: '{query_name}' -> '{source_query}'")
-                    query_sql = get_query_from_manager(empresa, source_query)
-                    if not query_sql:
-                        log_info(f"[SKIP] {empresa}: la query '{source_query}' no existe en el Query Manager")
-                        continue
-                    empresa_total = 0
-                    for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):
-                        if df_chunk is not None and not df_chunk.empty:
-                            df_chunk['CompanyDB'] = empresa
-                            df_chunk = transform_global(df_chunk, empresa)
-                            if local_transform:
-                                df_chunk = local_transform(df_chunk)
-                            df_full.append(df_chunk)
-                            empresa_total += len(df_chunk)
-                    log_source_progress(empresa, empresa_total)
-                if df_full:
+                export_failed = False
+                try:
+                    for empresa in EMPRESAS:
+                        source_query = query_aliases.get(empresa, query_name)
+                        if source_query != query_name:
+                            log_info(f"[ALIAS] {empresa}: '{query_name}' -> '{source_query}'")
+                        query_sql = get_query_from_manager(empresa, source_query, raise_on_error=True)
+                        if not query_sql:
+                            log_info(f"[SKIP] {empresa}: la query '{source_query}' no existe en el Query Manager")
+                            continue
+                        empresa_total = 0
+                        for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000,
+                                                                   raise_on_error=True):
+                            if df_chunk is not None and not df_chunk.empty:
+                                df_chunk['CompanyDB'] = empresa
+                                df_chunk = transform_global(df_chunk, empresa)
+                                if local_transform:
+                                    df_chunk = local_transform(df_chunk)
+                                df_full.append(df_chunk)
+                                empresa_total += len(df_chunk)
+                        log_source_progress(empresa, empresa_total)
+                except Exception as e:
+                    msg = f"EXPORT GSHEET abortado: '{file_name}' (query '{query_name}'): {e}"
+                    log_info(f"[ERROR] {msg}")
+                    errors.append(msg)
+                    export_failed = True
+                if df_full and not export_failed:
                     for i, df in enumerate(df_full):
                         df.columns = df.columns.str.upper()
                         df_full[i] = df.loc[:, ~df.columns.duplicated()]
@@ -198,22 +206,30 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     continue
                 log_export_start("EXCEL", query_name)
                 df_full = []
-                for empresa in EMPRESAS:
-                    query_sql = get_query_from_manager(empresa, query_name)
-                    if not query_sql:
-                        log_info(f"[SKIP] {empresa}: la query '{query_name}' no existe en el Query Manager")
-                        continue
-                    empresa_total = 0
-                    for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):
-                        if df_chunk is not None and not df_chunk.empty:
-                            df_chunk['CompanyDB'] = empresa
-                            df_chunk = transform_global(df_chunk, empresa)
-                            if local_transform:
-                                df_chunk = local_transform(df_chunk)
-                            df_full.append(df_chunk)
-                            empresa_total += len(df_chunk)
-                    log_source_progress(empresa, empresa_total)
-                if df_full:
+                export_failed = False
+                try:
+                    for empresa in EMPRESAS:
+                        query_sql = get_query_from_manager(empresa, query_name, raise_on_error=True)
+                        if not query_sql:
+                            log_info(f"[SKIP] {empresa}: la query '{query_name}' no existe en el Query Manager")
+                            continue
+                        empresa_total = 0
+                        for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000,
+                                                                   raise_on_error=True):
+                            if df_chunk is not None and not df_chunk.empty:
+                                df_chunk['CompanyDB'] = empresa
+                                df_chunk = transform_global(df_chunk, empresa)
+                                if local_transform:
+                                    df_chunk = local_transform(df_chunk)
+                                df_full.append(df_chunk)
+                                empresa_total += len(df_chunk)
+                        log_source_progress(empresa, empresa_total)
+                except Exception as e:
+                    msg = f"EXPORT EXCEL abortado: '{file_name}' (query '{query_name}'): {e}"
+                    log_info(f"[ERROR] {msg}")
+                    errors.append(msg)
+                    export_failed = True
+                if df_full and not export_failed:
                     for i, df in enumerate(df_full):
                         df.columns = df.columns.str.upper()
                         df_full[i] = df.loc[:, ~df.columns.duplicated()]
@@ -266,13 +282,31 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                 continue
 
             all_cols = {"CompanyDB"}
+            query_found = False
+            cols_error = False
             for empresa in EMPRESAS:
-                cols = get_all_columns(empresa, query_name)
+                try:
+                    cols = get_all_columns(empresa, query_name, raise_on_error=True)
+                except Exception as e:
+                    msg = f"No se pudieron obtener columnas de '{query_name}' en {empresa}: {e}"
+                    log_info(f"[ERROR] {msg}")
+                    errors.append(f"{tablero_name}: {msg}")
+                    cols_error = True
+                    break
                 if cols:
+                    query_found = True
                     all_cols.update(cols)
 
+            if cols_error:
+                continue
+
             if len(all_cols) <= 1:
-                log_info(f"No se encontraron columnas para {query_name}.")
+                if query_found:
+                    msg = f"Sin columnas para la query '{query_name}' (posible error de SAP)"
+                    log_info(f"[ERROR] {msg}")
+                    errors.append(f"{tablero_name}: {msg}")
+                else:
+                    log_info(f"[WARN] La query '{query_name}' no existe en ninguna empresa")
                 continue
 
             atomic_refresh = bool(
@@ -331,13 +365,15 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                         log_info(f"[DEDUP] Limpiadas {rows_deleted} filas entre {dedup_start} y {dedup_end}")
 
                     for empresa in EMPRESAS:
-                        query_sql = get_query_from_manager(empresa, query_name)
+                        query_sql = get_query_from_manager(empresa, query_name, raise_on_error=True)
                         if not query_sql:
                             log_info(f"[SKIP] {empresa}: la query '{query_name}' no existe en el Query Manager")
                             continue
 
                         empresa_total = 0
-                        for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000, start_date=inc_start_date, end_date=inc_end_date):
+                        for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000,
+                                                                   start_date=inc_start_date, end_date=inc_end_date,
+                                                                   raise_on_error=True):
                             if df_chunk is not None and not df_chunk.empty:
                                 has_data = True
                                 df_chunk['CompanyDB'] = empresa
@@ -373,14 +409,28 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                             conn.execute(text(f'DROP TABLE IF EXISTS "{load_table}" CASCADE'))
                         log_info(f"[ATOMIC] Sin datos: se conserva la tabla vigente '{table_name}'")
             except Exception as e:
-                logger.error(f"[ERROR] Fallo carga transaccional para {table_name}: {e}")
+                msg = f"Fallo carga de '{table_name}': {e}"
+                logger.error(f"[ERROR] {msg}")
                 if not incremental_mode and atomic_refresh:
                     try:
                         with engine.begin() as conn:
                             conn.execute(text(f'DROP TABLE IF EXISTS "{load_table}" CASCADE'))
                     except Exception:
                         pass
-                raise
+                # No re-lanzar: el contexto 'engine.begin()' ya hizo rollback (el
+                # DELETE del incremental no se commitea y los datos viejos quedan
+                # intactos). Se acumula el error para que la corrida termine con
+                # exit 1 en vez de dar por buena una carga parcial.
+                errors.append(f"{tablero_name}: {msg}")
+                continue
+
+            # ANALYZE + índice (CompanyDB, fecha) para el planner y para el
+            # DELETE BETWEEN del incremental. No fatal si falla.
+            extra_indexes = q.get("indexes") if isinstance(q, dict) else None
+            if extra_indexes is None:
+                extra_indexes = config.get("indexes")
+            post_load_maintenance(engine, table_name, date_column=dedup_col,
+                                  extra_indexes=extra_indexes)
 
             if empresa_rows:
                 total = sum(empresa_rows.values())

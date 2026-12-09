@@ -532,8 +532,12 @@ def load_state():
 
 
 def save_state(state):
+    # Escritura atómica: si el proceso muere a mitad del write, el JSON queda
+    # truncado y load_state() resetea TODO a 0.0 (estampida de los 65 jobs).
     LOCK_DIR.mkdir(parents=True, exist_ok=True)
-    STATE_FILE.write_text(json.dumps(state, indent=2))
+    tmp = STATE_FILE.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(state, indent=2))
+    os.replace(tmp, STATE_FILE)
 
 
 def check_lock():
@@ -569,9 +573,20 @@ def check_lock():
 
 
 def acquire_lock():
+    # O_EXCL es atómico: evita que dos schedulers pasen el check_lock() a la vez
+    # y ejecuten el mismo pipeline en paralelo (TOCTOU del write_text).
     if DRY_RUN:
-        return
-    LOCK_FILE.write_text(f"{os.getpid()}|{datetime.now().isoformat()}")
+        return True
+    LOCK_DIR.mkdir(parents=True, exist_ok=True)
+    try:
+        fd = os.open(LOCK_FILE, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+    except FileExistsError:
+        return False
+    try:
+        os.write(fd, f"{os.getpid()}|{datetime.now().isoformat()}".encode())
+    finally:
+        os.close(fd)
+    return True
 
 
 def release_lock():
@@ -651,7 +666,9 @@ def run_shell(cmd, logfile, timeout=DEFAULT_TASK_TIMEOUT):
 def main():
     if not check_lock():
         sys.exit(0)
-    acquire_lock()
+    if not acquire_lock():
+        print("[LOCK] Otro scheduler tomó el lock en paralelo. Saliendo.")
+        sys.exit(0)
 
     def cleanup(signum=None, frame=None):
         release_lock()

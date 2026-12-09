@@ -91,6 +91,7 @@ def check_lock(lock_file):
 
 
 def run(args=None):
+    _TABLERO_ERRORS.clear()
     if args is None:
         args = sys.argv[1:]
 
@@ -116,7 +117,18 @@ def run(args=None):
         if not check_lock(lock_file):
             print(f"[SKIP] Proceso en curso ({lock_file.name}). Saliendo.")
             sys.exit(0)
-        lock_file.write_text(f"{os.getpid()}|{datetime.now().isoformat()}")
+        try:
+            # O_EXCL cierra la carrera entre check_lock() y el write: si otro
+            # proceso tomó el lock en ese instante, este sale en vez de correr
+            # en paralelo sobre las mismas tablas.
+            fd = os.open(lock_file, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+        except FileExistsError:
+            print(f"[SKIP] Otro proceso tomó {lock_file.name} en paralelo. Saliendo.")
+            sys.exit(0)
+        try:
+            os.write(fd, f"{os.getpid()}|{datetime.now().isoformat()}".encode())
+        finally:
+            os.close(fd)
 
     source_filter = None
     if filter_arg in ['cifs', 'sap', 'sheets', 'siomaa', 'depc', 'sqlserver', 'sqlite', 'sap_incremental']:
@@ -165,7 +177,14 @@ def run(args=None):
             print(f"Error: Tablero '{tb}' no existe")
             sys.exit(1)
         print(f"\n>>> {tb}")
-        _run_tablero(tb, source_filter, query_filter, incremental_mode)
+        try:
+            _run_tablero(tb, source_filter, query_filter, incremental_mode)
+        except Exception as e:
+            # Un tablero que falla no debe abortar el resto del barrido
+            # (ej: 'main.py sap' procesa decenas de tableros).
+            msg = f"{tb}: excepción no controlada: {e}"
+            print(f"    - [ERROR] {msg}")
+            _TABLERO_ERRORS.append(msg)
 
     end_time = datetime.now()
     end_ts = end_time.strftime('%Y-%m-%d %H:%M')
@@ -190,7 +209,10 @@ def _run_tablero(tablero_name, source_filter=None, query_filter=None, incrementa
     print(f"[{ts}] >>> Iniciando proceso para tablero: {tablero_name}")
 
     config = load_tablero_config(tablero_name)
-    if not config:
+    if config is None:
+        msg = f"No se pudo cargar tableros/{tablero_name}/config.json (JSON invalido o ilegible)"
+        print(f"    - [ERROR] {msg}")
+        _TABLERO_ERRORS.append(f"{tablero_name}: {msg}")
         return
 
     cifs_queries = config.get("cifs_queries", [])

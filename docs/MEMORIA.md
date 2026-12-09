@@ -3031,3 +3031,46 @@ Atender el reclamo del negocio ("no se está actualizando el control de carga de
 - /srv/etl/docs/diagrama_de_entendimiento.md — §3.14 (ID canónico, riesgo de rename, 78 pestañas).
 - /srv/etl/docs/AGENTS.md — §2, regla de oro 8 (no renombrar archivos gestionados por el ETL).
 - Google Drive (carpeta `1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo`): `1mlqr7...` canónico restaurado; `1WIEsz...` duplicado a borrar por un humano.
+
+---
+---
+
+## [2026-12-09] P0/P1: fin de las fallas silenciosas + ANALYZE/índices + locks atómicos
+
+### Objetivo
+Cerrar los riesgos detectados al revisar el ETL contra el objetivo "información fresca y confiable para el usuario": cargas incrementales que podían borrar datos sin recargarlos, tableros que corrían sin hacer nada y un planner sin estadísticas ni índices en las DBs que consume Metabase.
+
+### Descubrimientos
+- `execute_query_to_df_chunks` (`lib/sap_conn.py`) atrapaba **todas** las excepciones y terminaba el generador como si no hubiera datos. En incremental el `DELETE ... BETWEEN` ya estaba dentro de la transacción: si SAP fallaba en una empresa, el commit dejaba el rango borrado sin recarga (exit 0).
+- `tableros/repuestos/config.json` tenía basura después del JSON (`Qy Asignaciones (OV + Ofertas) -  REPUESTOS`). `load_tablero_config` devolvía `None` por el `except: continue` y `_run_tablero` hacía `return` mudo: `repuestos_inc` corría cada hora con `Duracion: 0m 0s` y `exit=0` sin cargar nada.
+- 4 configs estaban en latin-1 (`control_stock`, `crediticios`, `compras`, `repuestos`).
+- `contables` tenía **0 índices y 0 PK** (455 columnas TEXT) y las tablas se recrean en cada full sin `ANALYZE`: el planner vive sin estadísticas. `QueryparaBasedeDatosGastosFijos` (1,4 GB / 4,4M filas) recibía un `DELETE` por rango cada hora sin índice.
+- `check_lock()` + `write_text()` no era atómico (TOCTOU) en `scheduler.py` y `etl_cli.py`; `save_state()` tampoco, y un JSON truncado reseteaba los 65 jobs a 0.0.
+
+### Logrado
+- **`lib/sap_conn.py`**: `SapQueryError` y `raise_on_error` en `get_query_from_manager`, `get_all_columns` y `execute_query_to_df_chunks`. Ahora "la query no existe" (None/set) se distingue de "no pude conectar/consultar" (excepción).
+- **`lib/etl_sap.py`**: los 3 caminos (GSHEET, EXCEL, carga PG) usan `raise_on_error=True`; una falla hace rollback del bloque (el DELETE del incremental no se commitea), se agrega a `errors[]` y los exports no suben datos parciales. Log `[SKIP]` por empresa sin query y `[WARN]` si la query no existe en ninguna.
+- **`lib/etl_config.py` / `lib/etl_cli.py`**: config inválido → `[ERROR]` + `_TABLERO_ERRORS` → `exit 1`; try/except por tablero (uno que falla ya no aborta `main.py sap`).
+- **`tableros/repuestos/config.json`**: recortada la basura; 4 configs normalizados a UTF-8. `repuestos` volvió a cargar (STOCK_ALMACEN: 45.373 filas LESA+MMSA en 6s).
+- **`lib/etl_pg.py`**: `post_load_maintenance()` = `ANALYZE` + `CREATE INDEX IF NOT EXISTS (CompanyDB, date_column)` después de cada carga; automático para queries incrementales (por `date_column`) y opt-in con la clave `indexes` en el config. Errores de índice/ANALYZE no fatales.
+- **`scheduler.py`**: `save_state()` atómico (tmp + `os.replace`) y `acquire_lock()` con `O_CREAT|O_EXCL`; `etl_cli.py` idem para el lock del tablero.
+- Verificación Gitea: el blindaje de `biciscargapedidos` (commit `7b18348`) quedó pusheado a `origin/master`.
+
+### Validaciones
+- `py_compile` OK en los 5 módulos + `scheduler.py`.
+- Config inválido simulado → `exit 1` con `[ERROR]`.
+- Conexión SAP simulada caída → `SapQueryError` en las 3 funciones; query inexistente → `None`/`set()` sin excepción.
+- `main.py repuestos sap "STOCK x Almacén UN Repuestos"` → 45.373 filas, exit 0.
+- `main.py ventas sap incremental` → índice `ix_informe_de_ventas_motos_CompanyDB_DocDate` creado y `ANALYZE` ejecutado.
+- `main.py contables sap incremental "Tipos de cambio"` → lock tomado/liberado sin dejar archivo.
+
+### Próximos pasos
+- Índices en tablas **full** grandes (ej. `Informe_de_Auditoria_de_Stocks`, 3,4M filas) vía clave `indexes`, evaluando el costo de recrearlos en cada recarga.
+- Frescura medida por tabla (lag de dato vs SLO) y validador programado.
+- Evaluar `atomic_refresh` por defecto en full para eliminar la ventana de tabla ausente en Metabase.
+- Commit/push de esta tanda — **pendiente de aprobación explícita del humano**.
+
+### Archivos relevantes
+- /srv/etl/lib/sap_conn.py, lib/etl_sap.py, lib/etl_pg.py, lib/etl_config.py, lib/etl_cli.py, scheduler.py
+- /srv/etl/tableros/{repuestos,control_stock,crediticios,compras}/config.json
+- /srv/etl/docs/AGENTS.md (regla 9), docs/diagrama_de_entendimiento.md (§4, §7, §9), docs/MEMORIA.md
