@@ -109,11 +109,12 @@ def _read_export_config():
         with open(CONFIG_PATH, "r", encoding="utf-8") as handle:
             config = json.load(handle)
     except (OSError, json.JSONDecodeError):
-        return None, None
+        return None, None, None
+    root_id = config.get("spreadsheet_id")
     for query in config.get("queries", []):
         if isinstance(query, dict) and query.get("querygsheet_sap"):
-            return query.get("gsheet"), query.get("file_name")
-    return None, None
+            return query.get("gsheet"), query.get("file_name"), query.get("spreadsheet_id") or root_id
+    return None, None, root_id
 
 
 def _escape_drive_name(value):
@@ -216,7 +217,21 @@ def _headers():
     }
 
 
-def _resolve_spreadsheet_id(folder_id, spreadsheet_name, headers):
+def _resolve_spreadsheet_id(folder_id, spreadsheet_name, headers, spreadsheet_id=None):
+    if spreadsheet_id:
+        response = _request_with_retry(
+            "GET",
+            f"{DRIVE_API}/{spreadsheet_id}",
+            headers,
+            params={"fields": "id,name,mimeType", "supportsAllDrives": "true"},
+        )
+        if response.status_code != 200:
+            log_info(f"[GSHEET MES] spreadsheet_id '{spreadsheet_id}' no se pudo leer ({response.status_code})")
+            return None
+        if response.json().get("mimeType") != "application/vnd.google-apps.spreadsheet":
+            log_info(f"[GSHEET MES] spreadsheet_id '{spreadsheet_id}' no es un Google Sheet")
+            return None
+        return response.json().get("id")
     conditions = [
         f"name = '{_escape_drive_name(spreadsheet_name)}'",
         "mimeType = 'application/vnd.google-apps.spreadsheet'",
@@ -378,10 +393,14 @@ def _column_letter(number):
 def post_export_sheets(df, folder_id=None, spreadsheet_name=None, query_config=None):
     if df is None or df.empty:
         return True
-    if not folder_id or not spreadsheet_name:
-        config_folder, config_name = _read_export_config()
+    spreadsheet_id = None
+    if isinstance(query_config, dict):
+        spreadsheet_id = query_config.get("spreadsheet_id")
+    if not folder_id or not spreadsheet_name or not spreadsheet_id:
+        config_folder, config_name, config_id = _read_export_config()
         folder_id = folder_id or config_folder
         spreadsheet_name = spreadsheet_name or config_name
+        spreadsheet_id = spreadsheet_id or config_id
     if not spreadsheet_name:
         log_info("[GSHEET MES] Sin nombre de spreadsheet para particionar por mes")
         return False
@@ -405,7 +424,7 @@ def post_export_sheets(df, folder_id=None, spreadsheet_name=None, query_config=N
     except RuntimeError as exc:
         log_info(f"[ERROR] {exc}")
         return False
-    spreadsheet_id = _resolve_spreadsheet_id(folder_id, spreadsheet_name, headers)
+    spreadsheet_id = _resolve_spreadsheet_id(folder_id, spreadsheet_name, headers, spreadsheet_id)
     if not spreadsheet_id:
         log_info(f"[GSHEET MES] No se encontro el spreadsheet '{spreadsheet_name}'")
         return False

@@ -13,6 +13,11 @@ from lib.etl_sqlserver import process_sqlserver_tablero
 from lib.etl_sqlite import process_sqlite_tablero
 from lib.etl_cifs import process_cifs_tablero
 
+# Errores no fatales acumulados durante la corrida (ej. un export a Google Sheets que
+# devolvio False). Si queda algo aca, run() termina con exit 1 para que el scheduler
+# y el monitor se enteren (antes se perdian: el dict de retorno se descartaba).
+_TABLERO_ERRORS = []
+
 
 LOCK_DIR = pathlib.Path("/srv/etl/.locks")
 # TTL de lock por EDAD. 2026-12-04: 15 -> 90. sap_full tarda 51-60 min y el full
@@ -173,6 +178,12 @@ def run(args=None):
     if lock_file:
         lock_file.unlink(missing_ok=True)
 
+    if _TABLERO_ERRORS:
+        print(f"\n[ERROR] {len(_TABLERO_ERRORS)} error(es) en esta corrida → exit 1")
+        for err in _TABLERO_ERRORS:
+            print(f"    * {err}")
+        sys.exit(1)
+
 
 def _run_tablero(tablero_name, source_filter=None, query_filter=None, incremental_mode=False):
     ts = datetime.now().strftime('%Y-%m-%d %H:%M:%S')
@@ -239,4 +250,9 @@ def _run_tablero(tablero_name, source_filter=None, query_filter=None, incrementa
         return
 
     if queries and (source_filter is None or source_filter == 'sap'):
-        process_sap_tablero(engine, config, tablero_name, query_filter, incremental_mode=incremental_mode)
+        result = process_sap_tablero(engine, config, tablero_name, query_filter, incremental_mode=incremental_mode)
+        if isinstance(result, dict) and result.get("errors"):
+            print(f"    - [ERROR] {len(result['errors'])} fallo(s) en el pipeline SAP de '{tablero_name}':")
+            for err in result["errors"]:
+                print(f"        * {err}")
+            _TABLERO_ERRORS.extend(f"{tablero_name}: {err}" for err in result["errors"])

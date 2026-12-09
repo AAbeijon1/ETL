@@ -134,7 +134,9 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     if source_query != query_name:
                         log_info(f"[ALIAS] {empresa}: '{query_name}' -> '{source_query}'")
                     query_sql = get_query_from_manager(empresa, source_query)
-                    if not query_sql: continue
+                    if not query_sql:
+                        log_info(f"[SKIP] {empresa}: la query '{source_query}' no existe en el Query Manager")
+                        continue
                     empresa_total = 0
                     for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):
                         if df_chunk is not None and not df_chunk.empty:
@@ -164,11 +166,19 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     for i, df in enumerate(df_full):
                         df_full[i] = df.reindex(columns=all_cols)
                     final_df = pd.concat(df_full, ignore_index=True)
-                    if upload_dataframe_to_gsheet(final_df, folder_id, file_name, sheet_name=q.get("tab")):
+                    export_target_id = q.get("spreadsheet_id") or config.get("spreadsheet_id")
+                    create_missing = q.get("create_if_missing", config.get("create_if_missing", False))
+                    if upload_dataframe_to_gsheet(final_df, folder_id, file_name, sheet_name=q.get("tab"),
+                                                  spreadsheet_id=export_target_id,
+                                                  create_if_missing=create_missing):
                         total_queries += 1
                         total_rows += len(final_df)
                         log_export_ok("GSHEET", file_name, len(final_df))
                         _run_post_export_sheets(local_module, final_df, folder_id, file_name, q)
+                    else:
+                        msg = f"EXPORT GSHEET fallido: '{file_name}' (query '{query_name}')"
+                        log_info(f"[ERROR] {msg}")
+                        errors.append(msg)
                     if q.get("save_json"):
                         json_name = q.get("json_file_name", file_name)
                         if q.get("json_combined"):
@@ -190,7 +200,9 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                 df_full = []
                 for empresa in EMPRESAS:
                     query_sql = get_query_from_manager(empresa, query_name)
-                    if not query_sql: continue
+                    if not query_sql:
+                        log_info(f"[SKIP] {empresa}: la query '{query_name}' no existe en el Query Manager")
+                        continue
                     empresa_total = 0
                     for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000):
                         if df_chunk is not None and not df_chunk.empty:
@@ -321,6 +333,7 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     for empresa in EMPRESAS:
                         query_sql = get_query_from_manager(empresa, query_name)
                         if not query_sql:
+                            log_info(f"[SKIP] {empresa}: la query '{query_name}' no existe en el Query Manager")
                             continue
 
                         empresa_total = 0

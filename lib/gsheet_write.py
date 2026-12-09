@@ -7,7 +7,30 @@ from lib.gsheet_conn import get_access_token
 from lib.etl_logger import log_info
 
 
-def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name, sheet_name=None, chunk_size=10000, throttle_seconds=0):
+def _lookup_pinned_spreadsheet(spreadsheet_id, headers):
+    resp = requests.get(
+        f"https://www.googleapis.com/drive/v3/files/{spreadsheet_id}",
+        headers=headers,
+        params={"fields": "id,name,mimeType", "supportsAllDrives": "true"},
+    )
+    if resp.status_code != 200:
+        log_info(f"[ERROR] spreadsheet_id '{spreadsheet_id}' no se pudo leer ({resp.status_code}).")
+        return None
+    meta = resp.json()
+    if meta.get("mimeType") != "application/vnd.google-apps.spreadsheet":
+        log_info(f"[ERROR] spreadsheet_id '{spreadsheet_id}' no es un Google Sheet ({meta.get('mimeType')}).")
+        return None
+    return meta
+
+
+def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name, sheet_name=None, chunk_size=10000, throttle_seconds=0,
+                               spreadsheet_id=None, create_if_missing=True):
+    """Escribe df en un Google Sheet.
+
+    spreadsheet_id: si viene, el destino queda FIJADO y no se busca por nombre.
+    create_if_missing: si es False (default del path export SAP) y el archivo no
+    existe por nombre, falla con [ERROR] en vez de crear un duplicado silencioso.
+    """
     try:
         log_info(f"[GSHEET EXPORT] Preparando Google Sheet '{spreadsheet_name}'...")
 
@@ -18,24 +41,46 @@ def upload_dataframe_to_gsheet(df, folder_id, spreadsheet_name, sheet_name=None,
 
         headers = {"Authorization": f"Bearer {access_token}"}
 
-        search_url = "https://www.googleapis.com/drive/v3/files"
-        query = f"name = '{spreadsheet_name}' and '{folder_id}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
-        params = {
-            "q": query,
-            "fields": "files(id, name)",
-            "supportsAllDrives": "true",
-            "includeItemsFromAllDrives": "true"
-        }
+        if spreadsheet_id:
+            meta = _lookup_pinned_spreadsheet(spreadsheet_id, headers)
+            if not meta:
+                log_info(f"[ERROR] Export CANCELADO para '{spreadsheet_name}': no se escribe ni se crea nada.")
+                return False
+            log_info(
+                f"[GSHEET EXPORT] Destino fijado por spreadsheet_id={spreadsheet_id} "
+                f"('{meta.get('name')}')"
+            )
+        else:
+            search_url = "https://www.googleapis.com/drive/v3/files"
+            query = f"name = '{spreadsheet_name}' and '{folder_id}' in parents and mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false"
+            params = {
+                "q": query,
+                "fields": "files(id, name)",
+                "supportsAllDrives": "true",
+                "includeItemsFromAllDrives": "true"
+            }
 
-        resp = requests.get(search_url, headers=headers, params=params)
-        if resp.status_code != 200:
-            log_info(f"[ERROR] Error buscando spreadsheet: {resp.status_code}")
-            return False
+            resp = requests.get(search_url, headers=headers, params=params)
+            if resp.status_code != 200:
+                log_info(f"[ERROR] Error buscando spreadsheet: {resp.status_code}")
+                return False
 
-        files = resp.json().get('files', [])
-        spreadsheet_id = files[0]['id'] if files else None
+            files = resp.json().get('files', [])
+            if len(files) > 1:
+                log_info(
+                    f"[WARN] Hay {len(files)} spreadsheets llamados '{spreadsheet_name}' en la carpeta "
+                    f"'{folder_id}': se usa {files[0]['id']} (ambiguedad; conviene pinear spreadsheet_id)"
+                )
+            spreadsheet_id = files[0]['id'] if files else None
 
         if not spreadsheet_id:
+            if not create_if_missing:
+                log_info(
+                    f"[ERROR] No existe el spreadsheet '{spreadsheet_name}' en la carpeta '{folder_id}' "
+                    f"y create_if_missing=False: NO se crea ninguno. Si alguien renombro el archivo en "
+                    f"Drive, la busqueda por nombre ya no lo encuentra (ver MEMORIA 2026-12-09)."
+                )
+                return False
             log_info(f"[GSHEET EXPORT] Creando nuevo spreadsheet en folder '{folder_id}'...")
             metadata = {
                 "name": spreadsheet_name,
