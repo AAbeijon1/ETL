@@ -6,7 +6,7 @@ import pandas as pd
 from datetime import datetime
 from sqlalchemy import inspect, text
 from lib.etl_shared import EMPRESAS, clean_name, _format_elapsed, load_local_transformer_module
-from lib.etl_pg import psql_insert_copy, sync_database_tables, post_load_maintenance
+from lib.etl_pg import psql_insert_copy, sync_database_tables, post_load_maintenance, record_load
 from lib.sap_conn import get_query_from_manager, execute_query_to_df_chunks, get_all_columns, get_incremental_dates
 from lib.transformer import transform_global
 from lib.etl_drive_export import upload_to_drive, upload_csv_to_drive, upload_json_to_drive
@@ -422,6 +422,7 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                 # intactos). Se acumula el error para que la corrida termine con
                 # exit 1 en vez de dar por buena una carga parcial.
                 errors.append(f"{tablero_name}: {msg}")
+                record_load(engine, table_name, status="error", source="sap", error=str(e))
                 continue
 
             # ANALYZE + índice (CompanyDB, fecha) para el planner y para el
@@ -430,7 +431,8 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
             if extra_indexes is None:
                 extra_indexes = config.get("indexes")
             post_load_maintenance(engine, table_name, date_column=dedup_col,
-                                  extra_indexes=extra_indexes)
+                                  extra_indexes=extra_indexes,
+                                  rows=sum(empresa_rows.values()) if empresa_rows else 0)
 
             if empresa_rows:
                 total = sum(empresa_rows.values())

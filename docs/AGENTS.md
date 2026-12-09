@@ -179,7 +179,7 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 
 ### 8.1 Schedule de Pipelines
 
-> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **65 entradas**.
+> Tabla **parcial** de referencia. El `SCHEDULE` real de `scheduler.py` tiene **66 entradas** (2026-12-09: + freshness_check).
 > Historial: 2026-12-07 `contables_iva_compras_06` / `_12` / `_15` (misma query "Iva compras LG" → `iva_compras_lg`, 3 ventanas diarias 06-08 / 12-14 / 15-17, intervalo 86400, prio3, `timeout: 900`, log compartido `cron_contables_iva_compras.log`; full con `atomic_refresh`, 98.038 filas; 62→65); 2026-12-07 `contables_conciliaciones_extractos` y `contables_conciliaciones_mayores` (jobs horarios 3600s/prio3, 24/7, `main.py contables sap "<filtro>"` → `cron_contables_conciliaciones_extractos.log` / `cron_contables_conciliaciones_mayores.log`; snapshots de conciliaciones bancarias no conciliadas en las 4 empresas: extractos 29.912 filas (OBNK BankMatch='0') y mayores contables 127.815 filas (JDT1 ExtrMatch='0'); sin fecha → full; 60→62); 2026-12-04 `contables_pendientes_lg` (job horario 3600s/prio3, 24/7, `main.py contables sap "Pendientes de entrega LG"` → `cron_contables_pendientes_lg.log`; snapshot de OVs abiertas en las 4 empresas, 11.053 filas, sin columna de fecha → full; 59→60); 2026-12-04 `contables_stock_lotes` (job horario 3600s/prio3, 24/7, `main.py contables sap "Stock por LOTES / SERIES"` → `cron_contables_stock_lotes.log`; snapshot de stock por lote/serie, LESA 9.764 + RUTA6 3.041 = 12.805 filas, sin columna de fecha → full; 58→59); 2026-12-04 `contables_planeamiento` y `contables_control_fletes` (jobs horarios 3600s/prio3, 24/7, `main.py contables sap "<filtro>"` → `cron_contables_planeamiento.log` / `cron_contables_control_fletes.log`; queries maestras `OITM` sin columna de fecha → no pueden ir en `contables_inc` y solo se refrescaban en `sap_full`; "Modelo y Codigo Planeamiento" → `Modelo_y_Codigo_Planeamiento`, solo LESA, 2.139 filas; "Motos_Control Fletes" → `Motos_Control_Fletes`, LESA 3.265 + RUTA6 373 = 3.638 filas; 56→58); 2026-11-27 `bicicletas_datos` (tablero export-only nuevo: 10 queries SAP → pestañas del Sheet `Bicicletas-Control Carga de Pedidos`, 3600s/prio3 → `cron_bicicletas_datos.log`) 55→56; 2026-11-27 `ameller` suma una 5ª query SAP ("Universo de Cobranzas - Apertura de valores y Retenciones - Con N° de Ofertas" → `universo_cobranzas_apertura_valores_retenciones_ofertas`, full; 146.167 filas) **sin job nuevo (SCHEDULE sigue 55)** y `programa_produccion` pasa a lock propio `etl_programa_produccion.lock` (LOCK_MAP 22→23; `ameller` SAP sigue en `etl_sap.lock`; el scheduler sincrónico aún lo bloquea durante `sap_full`); 2026-11-26 `programa_produccion` (`main.py ameller sqlserver`, 600s/prio2/timeout 900 → `cron_ameller.log` COMPARTIDO con `ameller` SAP; Programa de Producción por Línea desde SQL Server IMRP, tabla `programa_produccion_linea`) 54→55; 2026-11-24 `dario_gomez` (full SAP 6 queries + copia full Siomaa, 86400s/prio3, ventana 02-06, timeout 900 → `cron_dario_gomez.log`) 53→54; 2026-11-18 `calidad_series` 3600s/prio3 → **1800s (30 min)/prio2 + `timeout: 900`** (jobs prio3 46→45) para bajar la divergencia del dashboard Metabase 532 (lee la DB `calidad`) con el tablero hermano `series_retenidas_y_en_proceso` (DB 246, misma query); 2026-11-17 `calidad_series` (SAP full "Series" 3600s/prio3 → `cron_calidad.log`) 52→53; 2026-11-11 se documentó `asignaciones_repuestos` (runner export-only JSON 3600s/prio3 → `cron_asignaciones_repuestos.log`); la lista/nota decía 50 pero el código real ya tenía 51 entradas (faltaba `asignaciones_repuestos`) y `contables_aging` llevó el total a 52. 2026-11-05: `contables_aging` (SAP full "Aging" 3600s/prio3 → `cron_contables_aging.log`) 51→52 y `ameller` 49→50; 2026-11-04: `control_stock` 48→49; 2026-11-02: `contables_balance` 47→48; 2026-10-31: baja de `finanzas_sheets` 48→47. Ante duda, el código manda.
 
 | Pipeline | Intervalo | Prioridad | Ventana | Log |
@@ -216,6 +216,7 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 | control_stock | 3600s (1 hora) | 3 | 24/7 | `cron_control_stock.log` |
 | ameller | 3600s (1 hora) | 3 | 24/7 | `cron_ameller.log` |
 | programa_produccion | 600s (10 min) | 2 | 24/7 | `cron_ameller.log` (compartido con `ameller`; `main.py ameller sqlserver`, timeout 900, lock propio `etl_programa_produccion.lock` desde 2026-11-27) |
+| freshness_check | 3600s (1 hora) | 3 | 24/7 | `cron_freshness.log` (`scripts/freshness_check.py`: lee `etl_freshness` de cada DB; exit 1 si una tabla supera 26h de proceso o 3d de dato) |
 
 ### 8.2 Mecanismo
 - **Lock único**: `etl_scheduler.lock` evita ejecuciones concurrentes
@@ -234,6 +235,15 @@ El directorio `monitor/` contiene un sistema de watchers en tiempo real:
 - `run_watcher.py`: Orquestador de watchers por pipeline
 - `backend/`: Backend FastAPI para recibir eventos vía webhook
 - `database.py`: SQLite con historial de sincronizaciones (`sync_run`, `tablero_run`, `query_run`)
+
+### 9.1 Frescura por tabla (`etl_freshness`)
+Cada carga SAP registra en la DB del tablero la tabla `etl_freshness` (`lib/etl_pg.py::record_load`):
+`last_attempt_at`, `last_success_at` (no se pisa con errores), `last_status`, `rows_last`, `max_date`
+(fecha máxima del dato, cuando la query tiene `incremental.date_column`) y `error`.
+`etl_freshness` está protegida de `sync_database_tables()` (no se dropea como tabla obsoleta).
+El job `freshness_check` corre cada hora y compara contra el SLO (26h de proceso / 3d de dato),
+saliendo con `exit 1` para que el monitor lo detecte. Es la métrica que distingue "el proceso
+corrió" de "el dato está fresco" (caso `repuestos`, que corría en 0s sin cargar nada).
 
 ## 10. Actualización de Dependientes (Siomaa → Tiers → Siomaavs)
 

@@ -3074,3 +3074,38 @@ Cerrar los riesgos detectados al revisar el ETL contra el objetivo "información
 - /srv/etl/lib/sap_conn.py, lib/etl_sap.py, lib/etl_pg.py, lib/etl_config.py, lib/etl_cli.py, scheduler.py
 - /srv/etl/tableros/{repuestos,control_stock,crediticios,compras}/config.json
 - /srv/etl/docs/AGENTS.md (regla 9), docs/diagrama_de_entendimiento.md (§4, §7, §9), docs/MEMORIA.md
+
+---
+---
+
+## [2026-12-09] Frescura por tabla: `etl_freshness` + job `freshness_check`
+
+### Objetivo
+Medir "¿el dato está fresco?" y no solo "¿el proceso corrió?", para que las alertas reflejen lo que ve el usuario en Metabase/planillas.
+
+### Logrado
+- **`lib/etl_pg.py`**:
+  - `FRESHNESS_TABLE = "etl_freshness"` + `PROTECTED_TABLES`: `sync_database_tables()` ya no la dropea como tabla obsoleta.
+  - `record_load(engine, table_name, status, rows, max_date, source, error)`: upsert por tabla con `last_attempt_at`, `last_success_at` (no se pisa con errores), `last_status`, `rows_last`, `max_date` y `error`.
+  - `post_load_maintenance()` ahora crea índices → `ANALYZE` → calcula `MAX(date_column)` → `record_load(...)`.
+- **`lib/etl_sap.py`**: pasa `rows` al mantenimiento y registra `status="error"` en el `except` de carga (sin perder el último `last_success_at`).
+- **`scripts/freshness_check.py`**: recorre las DBs de los tableros con queries, compara `last_success_at` (SLO 26h) y `max_date` (SLO 3d), detecta tablas configuradas sin registro y sale con `exit 1` si hay alertas. Flags: `--db`, `--max-age-hours`, `--max-data-days`.
+- **`scheduler.py`**: job `freshness_check` (3600s/prio3/timeout300) → `cron_freshness.log`; `SCHEDULE` 65→66.
+- **`logrotate.conf`**: bloque para `cron_freshness.log`.
+- **Docs**: `docs/AGENTS.md` §8.1/§9.1; diagrama §9/§10.
+
+### Validaciones
+- `repuestos` full: 5/5 tablas cargadas (301.923 filas totales) y `freshness_check --db repuestos` → `[OK]`.
+- `freshness_check` completo: 20 DBs / 122 tablas en pocos segundos; al no existir aún el registro en el resto de las DBs reporta "sin registro" (esperado hasta la próxima carga de cada pipeline).
+- `scheduler.py --dry-run` OK; `SCHEDULE` = 66 entradas.
+
+### Próximos pasos
+- Extender `record_load` a `etl_sheets`/`etl_siomal`/`etl_depc`/`etl_sqlserver`/`etl_sqlite` (hoy solo SAP).
+- SLO por clase de tablero (operativo/gerencial/maestro) en vez de 26h/3d global.
+- Evaluar watcher/notificación para `exit 1` de `freshness_check` (hoy queda en `cron_freshness.log`).
+- Commit/push de esta tanda — **pendiente de aprobación explícita del humano**.
+
+### Archivos relevantes
+- /srv/etl/lib/etl_pg.py, lib/etl_sap.py, scheduler.py, logrotate.conf
+- /srv/etl/scripts/freshness_check.py
+- /srv/etl/docs/AGENTS.md, docs/diagrama_de_entendimiento.md, docs/MEMORIA.md

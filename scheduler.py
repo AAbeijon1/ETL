@@ -392,6 +392,16 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_auditoria.log"),
     },
     {
+        # Frescura por tabla: lee etl_freshness de cada DB y sale con exit 1
+        # si alguna tabla supera el SLO de proceso (26h) o de dato (3d).
+        "name": "freshness_check",
+        "interval": 3600,
+        "priority": 3,
+        "timeout": 300,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "scripts", "freshness_check.py")],
+        "log": os.path.join(BASE_DIR, "cron_freshness.log"),
+    },
+    {
         "name": "siomaa_full",
         "interval": 604800,
         "priority": 4,
