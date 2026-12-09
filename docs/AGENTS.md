@@ -237,7 +237,7 @@ El directorio `monitor/` contiene un sistema de watchers en tiempo real:
 - `database.py`: SQLite con historial de sincronizaciones (`sync_run`, `tablero_run`, `query_run`)
 
 ### 9.1 Frescura por tabla (`etl_freshness`)
-Cada carga SAP registra en la DB del tablero la tabla `etl_freshness` (`lib/etl_pg.py::record_load`):
+Cada carga (SAP, Sheets, Siomaa, DEPC, SQL Server, SQLite) registra en la DB del tablero la tabla `etl_freshness` (`lib/etl_pg.py::record_load`):
 `last_attempt_at`, `last_success_at` (no se pisa con errores), `last_status`, `rows_last`, `max_date`
 (fecha máxima del dato, cuando la query tiene `incremental.date_column`) y `error`.
 `etl_freshness` está protegida de `sync_database_tables()` (no se dropea como tabla obsoleta).

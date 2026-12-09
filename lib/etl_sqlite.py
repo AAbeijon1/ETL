@@ -4,7 +4,7 @@ import time
 import sqlite3
 import pandas as pd
 from lib.etl_shared import clean_name, _format_elapsed, load_local_transformer
-from lib.etl_pg import psql_insert_copy
+from lib.etl_pg import psql_insert_copy, record_load
 from lib.etl_logger import (
     log_query_start, log_table_mapping, log_table_prepared,
     log_query_ok, log_info, log_source_progress
@@ -62,6 +62,7 @@ def process_sqlite_tablero(engine, config, tablero_name, incremental_mode=False)
                 with engine.begin() as conn:
                     df.to_sql(final_table, con=conn, if_exists='replace',
                               index=False, method=psql_insert_copy, chunksize=5000)
+                record_load(engine, final_table, status="ok", rows=len(df), source="sqlite")
 
                 total_rows += len(df)
                 log_source_progress("SQLite", len(df))

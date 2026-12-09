@@ -2,7 +2,7 @@ import time
 import logging
 import pandas as pd
 from lib.etl_shared import clean_name, _format_elapsed
-from lib.etl_pg import sync_database_tables, psql_insert_copy
+from lib.etl_pg import sync_database_tables, psql_insert_copy, record_load
 from lib.gsheet_conn import discover_all_hojas_from_spreadsheet, get_columns_direct, fetch_sheet_dataframe_direct
 from lib.etl_drive_export import upload_to_drive
 from lib.etl_logger import (
@@ -127,7 +127,9 @@ def process_sheets_tablero(engine, config, tablero_name):
                         df.to_sql(nombre_tabla, con=conn, if_exists='replace', index=False, method=psql_insert_copy)
                 except Exception as e:
                     logger.error(f"[ERROR] Fallo carga transaccional para {nombre_tabla}: {e}")
+                    record_load(engine, nombre_tabla, status="error", source="sheets", error=str(e))
                     raise
+                record_load(engine, nombre_tabla, status="ok", rows=len(df), source="sheets")
                 elapsed = time.time() - hoja_start
                 log_query_ok(hoja_name_display, len(df), _format_elapsed(elapsed))
                 total_hojas += 1
@@ -135,5 +137,6 @@ def process_sheets_tablero(engine, config, tablero_name):
             else:
                 elapsed = time.time() - hoja_start
                 log_info(f"Sin datos ({_format_elapsed(elapsed)})")
+                record_load(engine, nombre_tabla, status="ok", rows=0, source="sheets")
 
     return {'hojas': total_hojas, 'rows': total_rows, 'elapsed': '0s', 'errors': errors}

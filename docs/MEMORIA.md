@@ -3109,3 +3109,9 @@ Medir "¿el dato está fresco?" y no solo "¿el proceso corrió?", para que las 
 - /srv/etl/lib/etl_pg.py, lib/etl_sap.py, scheduler.py, logrotate.conf
 - /srv/etl/scripts/freshness_check.py
 - /srv/etl/docs/AGENTS.md, docs/diagrama_de_entendimiento.md, docs/MEMORIA.md
+
+### [2026-12-09] Frescura extendida a todas las fuentes
+- `record_load` ahora se invoca desde `etl_sheets` (Sheets), `etl_sqlite`, `etl_sqlserver`, `etl_siomal` (incluye patentamientos en la DB siomaa y derivados) y `etl_depc` (marca `error` si hubo bloques fallidos). `etl_cifs` no escribe en PG (exporta TXT a SMB), así que no registra.
+- `scripts/freshness_check.py`: `expected_tables()` incluye `siomaa_queries`/`depc_queries`/`sqlserver_queries`/`sqlite_queries` (SAP ya estaba); las tablas de `google_sheets` son dinámicas y se controlan en cuanto aparecen en `etl_freshness`. El chequeo recorre `expected ∪ registro`.
+- Validado: `main.py transportes sqlite` (9 tablas) y `main.py contables sheets` (5 hojas) registran `source=sqlite`/`sheets`; el checker las evalúa.
+- Queda: SLO por clase de tablero y notificación del exit 1.

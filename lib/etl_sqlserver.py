@@ -2,7 +2,7 @@ import gc
 import time
 import pandas as pd
 from lib.etl_shared import clean_name, _format_elapsed, load_local_transformer
-from lib.etl_pg import psql_insert_copy
+from lib.etl_pg import psql_insert_copy, record_load
 from lib.sqlserver_conn import get_sqlserver_engine, fetch_sqlserver_to_dataframe
 from lib.gsheet_write import upload_dataframe_to_gsheet
 from lib.etl_logger import (
@@ -69,6 +69,7 @@ def process_sqlserver_tablero(engine, config, tablero_name, incremental_mode=Fal
                     method=psql_insert_copy,
                     chunksize=5000
                 )
+            record_load(engine, table_name, status="ok", rows=len(df_batch), source="sqlserver")
 
             elapsed = time.time() - sqlserver_start
             log_source_progress("SQL Server", len(df_batch))

@@ -5,7 +5,7 @@ from datetime import date, timedelta
 from sqlalchemy import text, create_engine
 from dotenv import load_dotenv
 from lib.etl_shared import clean_name, _format_elapsed, load_local_transformer
-from lib.etl_pg import psql_insert_copy
+from lib.etl_pg import psql_insert_copy, record_load
 from lib.siomaa_conn import fetch_and_save_siomaa
 from lib.etl_drive_export import upload_to_drive
 from lib.gsheet_write import upload_dataframe_to_gsheet
@@ -297,6 +297,7 @@ def process_siomal_tablero(engine, config, tablero_name, incremental_mode=False)
 
         source_table = sq.get("source_table") if isinstance(sq, dict) else None
         source_db = sq.get("source_db", "siomaa") if isinstance(sq, dict) else "siomaa"
+        load_engine = engine
 
         log_query_start(query_name, "Siomaa")
         log_table_mapping(query_name, table_name)
@@ -341,6 +342,7 @@ def process_siomal_tablero(engine, config, tablero_name, incremental_mode=False)
             target_engine = engine
             if query_name.lower() == "patentamientos":
                 target_engine = get_sioma_engine()
+            load_engine = target_engine
 
             if use_incremental:
                 try:
@@ -357,6 +359,9 @@ def process_siomal_tablero(engine, config, tablero_name, incremental_mode=False)
                     target_engine, table_name, psql_insert_copy,
                     transform_func=local_transform
                 )
+
+        if row_count > 0 and load_engine is not None:
+            record_load(load_engine, table_name, status="ok", rows=row_count, source="siomaa")
 
         elapsed = time.time() - siomaa_start
         log_query_ok(query_name, row_count, _format_elapsed(elapsed))

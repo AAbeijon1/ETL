@@ -5,7 +5,7 @@ import pandas as pd
 from datetime import date, timedelta
 from sqlalchemy import text
 from lib.etl_shared import clean_name, _format_elapsed, load_local_transformer
-from lib.etl_pg import psql_insert_copy
+from lib.etl_pg import psql_insert_copy, record_load
 from lib.depc_conn import fetch_and_save_depc, atomic_swap_depc, rebuild_detalle_filtrado, STG_SUFFIX
 from lib.etl_logger import (
     log_query_start, log_table_mapping, log_table_prepared,
@@ -110,6 +110,14 @@ def process_depc_tablero(engine, config, tablero_name, incremental_mode=False):
                     with engine.begin() as conn:
                         conn.execute(text(f'DROP TABLE IF EXISTS "{stg_name}" CASCADE'))
                     log_info(f"[DEPC] Staging descartada (total={total_records}, bloques_fallidos={failed_blocks}): se conserva la tabla vigente {table_name}")
+
+        if engine:
+            if failed_blocks:
+                record_load(engine, table_name, status="error", source="depc",
+                            rows=total_records,
+                            error=f"{failed_blocks} bloque(s) fallidos")
+            else:
+                record_load(engine, table_name, status="ok", rows=total_records, source="depc")
 
         elapsed = time.time() - depc_start
         log_query_ok(query_name, total_records, _format_elapsed(elapsed))

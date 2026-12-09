@@ -28,14 +28,28 @@ FRESHNESS_TABLE = "etl_freshness"
 
 
 def expected_tables(config):
-    """tablas que el pipeline SAP debería cargar (excluye sincro_date)."""
+    """Tablas que el ETL debería cargar desde cualquier fuente configurada.
+
+    `google_sheets` no se puede predecir sin consultar Drive (las hojas son
+    dinámicas): esas tablas se controlan igual porque aparecen en el registro
+    `etl_freshness` una vez cargadas.
+    """
     out = []
-    for q in config.get("queries", []):
-        if not isinstance(q, dict) or not q.get("query"):
-            continue
-        if q["query"].strip().lower() == "sincro_date":
-            continue
-        out.append(q.get("table_name") or clean_name(q["query"]))
+    for section in ("queries", "siomaa_queries", "depc_queries",
+                    "sqlserver_queries", "sqlite_queries"):
+        for q in config.get(section) or []:
+            if not isinstance(q, dict):
+                continue
+            if section == "queries":
+                if not q.get("query"):
+                    continue
+                if q["query"].strip().lower() == "sincro_date":
+                    continue
+            if section == "sqlite_queries" and not q.get("table_name"):
+                continue  # nombre dinámico (una tabla por tabla de la DB sqlite)
+            name = q.get("table_name") or clean_name(q.get("query") or "")
+            if name and name not in out:
+                out.append(name)
     return out
 
 
@@ -69,7 +83,7 @@ def check_db(name, max_age_hours, max_data_days):
                 registry[row[0]] = row
 
         now = datetime.now(timezone.utc)
-        for table in expected:
+        for table in sorted(set(expected) | set(registry)):
             row = registry.get(table)
             if row is None:
                 alerts.append(f"{table}: sin registro de carga (¿nunca se cargó?)")
