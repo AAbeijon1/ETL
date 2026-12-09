@@ -248,6 +248,13 @@ monitor lo detecte. El SLO se define por clase en el `config.json` del tablero:
 "max_data_days": M}`. Precedencia: CLI > `freshness` > `freshness_class` > default. Es la métrica que distingue "el proceso
 corrió" de "el dato está fresco" (caso `repuestos`, que corría en 0s sin cargar nada).
 
+**Notificaciones (opcional, sin secretos en el repo):** `lib/notify.py` envía las alertas por
+webhook (`NOTIFY_WEBHOOK`) o SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`,
+`SMTP_STARTTLS`, `SMTP_SSL`, `ALERT_FROM`, `ALERT_TO`) leídas de `conf/notify.env` (gitignored).
+Hay throttle: la misma alerta no se repite antes de 6h; cuando vuelve a `[OK]` se envía un único
+mensaje de recuperación. Sin canal configurado, el job solo deja el reporte en `cron_freshness.log`
+(`--no-notify` fuerza ese modo).
+
 ## 10. Actualización de Dependientes (Siomaa → Tiers → Siomaavs)
 
 Cuando se cargan datos de `Patentamientos` desde la API Siomaa, los tableros dependientes se actualizan **vía filtro de fuente** (`main.py siomaa`), no mediante triggers automáticos:

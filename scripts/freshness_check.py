@@ -165,6 +165,8 @@ def main():
                         help="override: horas máximas desde la última carga OK")
     parser.add_argument("--max-data-days", type=int, default=None,
                         help="override: días máximos de antigüedad del dato (MAX fecha)")
+    parser.add_argument("--no-notify", action="store_true",
+                        help="no enviar alertas (dry-run local)")
     args = parser.parse_args()
 
     if args.db:
@@ -200,10 +202,39 @@ def main():
             print(f"    - {a}")
 
     if all_alerts:
+        body_lines = []
+        for name in sorted(all_alerts):
+            cls, slo = db_slo.get(name, ("default", DEFAULT_SLO))
+            body_lines.append(
+                f"[{name}] {cls} ({slo['max_age_hours']:g}h/{slo['max_data_days']}d)"
+            )
+            for a in all_alerts[name]:
+                body_lines.append(f"  - {a}")
+
         print(f"\n[RESUMEN] {len(all_alerts)} DB(s) con alertas")
+
+        if not args.no_notify:
+            try:
+                from lib.notify import send_alert
+                status = send_alert(
+                    f"ETL frescura: {len(all_alerts)} DB(s) con alertas",
+                    "\n".join(body_lines),
+                    key="freshness",
+                )
+                if status in ("sent", "error"):
+                    print(f"[NOTIFY] {status}")
+            except Exception as e:
+                print(f"[WARN] no se pudo notificar: {e}")
         return 1
 
     print("[OK] todas las tablas dentro del SLO")
+    if not args.no_notify:
+        try:
+            from lib.notify import send_alert
+            send_alert("ETL frescura: OK", "Todas las tablas dentro del SLO",
+                       key="freshness", change_only=True)
+        except Exception:
+            pass
     return 0
 
 

@@ -3169,3 +3169,9 @@ Que el spreadsheet `https://docs.google.com/spreadsheets/d/1taYSAXZZsYFKb0JPZmqL
 - /srv/etl/tableros/transportes/config.json
 - /srv/etl/.opencode/agents/config-guardian.md
 - /srv/etl/docs/diagrama_de_entendimiento.md (§3.1, §3.9, §5, §8, §9), docs/MEMORIA.md
+
+### [2026-12-09] Notificación de alertas de frescura
+- `lib/notify.py`: envío opcional por webhook (`NOTIFY_WEBHOOK`) o SMTP (`SMTP_*`, `ALERT_TO`), leyendo `conf/notify.env` (gitignored, sin secretos en el repo). Dedupe por hash + throttle de 6h; mensaje único de recuperación cuando vuelve a OK. Sin canal configurado devuelve `no_channel` sin romper el job.
+- `scripts/freshness_check.py`: envía el reporte cuando hay alertas (una línea por DB con clase/SLO y detalle por tabla); flag `--no-notify` para corridas manuales.
+- Validado con un webhook local: primer envío `sent`, repetición `throttled`, contenido nuevo `sent`; corrida real de `--db repuestos` en OK sin canal no crea estado ni falla.
+- Para activarlo: crear `conf/notify.env` con `NOTIFY_WEBHOOK=...` o los `SMTP_*` + `ALERT_TO=...`.
