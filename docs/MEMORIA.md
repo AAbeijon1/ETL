@@ -2981,3 +2981,45 @@ Dejar disponible en PostgreSQL la data SAP de "Iva compras LG" para que Carlos l
 - /srv/etl/docs/MEMORIA.md — esta entrada.
 
 ---
+---
+
+## [2026-12-09] biciscargapedidos: el Sheet quedó huérfano por un rename → duplicado silencioso (incidente y resolución)
+
+### Objetivo
+Atender el reclamo del negocio ("no se está actualizando el control de carga de pedidos") sobre el spreadsheet `Bicicletas-Control Carga de Pedidos`, que alimentan los tableros export-only `biciscargapedidos` y `bicicletas_datos` (SAP → Google Sheets, sin PostgreSQL).
+
+### Descubrimientos
+- **El ETL no estaba fallando.** `cron_biciscargapedidos.log` mostraba `exit=0` y 58.09x filas cada ~2 h: el problema era el **destino**, no el proceso.
+- **Causa raíz:** el 2026-12-07 ~12:33 alguien renombró en Drive el spreadsheet de `Bicicletas-Control Carga de Pedidos` a `Bicicletas - Control Carga de pedidos` (espacios alrededor del guion + "pedidos" en minúscula). `upload_dataframe_to_gsheet` resuelve el destino por `name` + carpeta (`parents`) y, si no lo encuentra, **crea un spreadsheet nuevo** (`lib/gsheet_write.py:39`) y el pipeline sigue con `exit=0`.
+- La prueba está en el log rotado `cron_biciscargapedidos.log.2.gz`, corrida del 2026-12-07 13:52:
+  `[GSHEET EXPORT] Creando nuevo spreadsheet en folder '1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo'... → Spreadsheet creado con ID: 1WIEszO6eqKjweQtxH9ta0xBZGv0gplFcyi32NMkpIPA`
+- **Consecuencia:** el original (`1mlqr7...`, el link que usa el negocio) quedó congelado en la corrida de las 11:43 del 12-07 (`DATA` 58.086 filas, MAX `FECHA DE LA OFERTA` = 2026-12-06); el duplicado nuevo se actualizaba cada hora (58.103 filas, MAX 2026-12-09). El negocio vio "no se actualiza" durante 2 días.
+- **Auditoría de los 4 archivos con nombre parecido** en la carpeta `1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo`:
+  - `1mlqr7mogne9Qt5dhchs8x9qUH9pLOsHID9YPlAhEFKc` — 78 pestañas (DATA + 67 `YYYY-MM` + 10 SAP), encabezados 78/78 idénticos a los del duplicado → **el del negocio, canónico**.
+  - `1WIEszO6eqKjweQtxH9ta0xBZGv0gplFcyi32NMkpIPA` — duplicado **real**, creado por el ETL el 12-07 (mismo contenido, 78 pestañas).
+  - `11rJhWdXa1S81nsQvHFh-4NQ1y4TdyvOqGcbf--Qu0hs` ("…DIARIO") — 66 pestañas mensuales + `Sheet1`, **sin** DATA y sin pestañas SAP; **no lo escribe ningún config** (grep 0 matches), último cambio 2026-11-24; encabezado de `2026-10` corrupto (arranca con una celda `F`). **No es duplicado**: quedó como resto del prototipo de pestañas mensuales.
+  - `1Xn-J7qXSmUJKnnzOOjuyQphxtXD5bbhAiMvz2PdtHfI` — en **otra** carpeta (`17HiwEy4kLM_hy_qcsscaTgXhW2su9K6s`), 1 pestaña `Sheet1` con el volcado completo; lo escribe `tableros/bicicletas/config.json` (entrada `querygsheet_sap` suelta) y se refresca a diario.
+- **Verificación SAP (read-only, `get_query_from_manager`):** la query `Control Carga de Pedidos Bicis` existe en **MELL y MMSA** (SQL 3.787 chars) y **NO existe en LESA ni RUTA6**. El `if not query_sql: continue` de `etl_sap.py` (3 sitios: líneas 137, 193, 323) las saltea sin dejar rastro. No es un bug nuevo; sí un log faltante.
+- **El plan de otro agente estaba mal diagnosticado:** comparaba "el Sheet" resolviéndolo por nombre (o sea, el duplicado) contra lo escrito, así que habría reportado OK; además citaba líneas y conteos inexactos (decía 4 `continue`, son 3) y afirmaba que propagar el error del hook cambiaba el exit code (falso: `etl_cli.py:242` descarta el dict con `errors[]`).
+
+### Logrado
+- **Remediación en Drive, sin cambios de código.** Se tomaron `etl_biciscargapedidos.lock` + `etl_bicicletas_datos.lock` durante el rename para que el scheduler no se cruzara en la ventana de ambigüedad de nombres:
+  - `1mlqr7...` renombrado al nombre exacto del config: **`Bicicletas-Control Carga de Pedidos`** (el link del negocio sigue siendo el mismo ID, no cambia accesos).
+  - `1WIEsz...` renombrado a `Bicicletas-Control Carga de Pedidos (DUPLICADO ETL 2026-12-07 - NO USAR)`. **Pendiente que un humano lo borre**: el service account tiene `canRename` pero **no** `canTrash`/`canDelete` sobre la Shared Drive.
+  - `11rJhW...` (DIARIO) y `1Xn-J7...` quedaron intactos.
+- **Resolución verificada** con la misma query de Drive que usa el código: 1 solo candidato, `id == 1mlqr7...`.
+- **Repoblado:** `main.py biciscargapedidos` (3m56, 58.103 filas, DATA + 67 mensuales) y `main.py bicicletas_datos` (2m28, 10 pestañas SAP). Verificación de contenido: `DATA` 58.103 filas, MAX `FECHA DE LA OFERTA` = **2026-12-09** (34 filas en 2026-12), y las 10 pestañas SAP con conteos frescos (Clientes 23 · Control OV 11.109 · Entrega por series 83.086 · Informe Facturación 53.968 · Stock REP/ACC 4.469 · Carga Bicis 58.104 · etc.).
+- Documentación: esta entrada + nota de ID canónico / riesgo de rename en §3.14 del diagrama + **regla de oro 8** en `docs/AGENTS.md`.
+- Verificación automática programada (one-shot, 2026-12-09 14:10) para confirmar que las corridas del scheduler caen en `1mlqr` y que no reaparece "Creando nuevo spreadsheet".
+
+### Próximos pasos
+- **Blindaje pendiente (NO implementado, requiere aprobación):** (a) `spreadsheet_id` opcional en las entradas `querygsheet_sap` de `biciscargapedidos` y `bicicletas_datos` para pinnear el destino; (b) que `upload_dataframe_to_gsheet` **no cree** un spreadsheet cuando no lo encuentra, sino `[ERROR]` + `return False`; (c) opcional, propagar ese fallo al exit code (hoy `etl_cli.py:242` ignora `errors[]`). Mientras no se haga, un rename vuelve a fabricar un duplicado.
+- Decidir qué se hace con `...DIARIO` y con la entrada `querygsheet_sap` suelta de `tableros/bicicletas/config.json` (copia completa diaria en otra carpeta).
+- Instrumentar `[SKIP]` + `[RESUMEN]` de empresas sin query (caso LESA/RUTA6) y confirmar con el negocio si esas empresas deberían tenerla.
+- Commit/push a Gitea (`origin/master`) — **pendiente de aprobación explícita del humano**.
+
+### Archivos relevantes
+- /srv/etl/docs/MEMORIA.md — esta entrada.
+- /srv/etl/docs/diagrama_de_entendimiento.md — §3.14 (ID canónico, riesgo de rename, 78 pestañas).
+- /srv/etl/docs/AGENTS.md — §2, regla de oro 8 (no renombrar archivos gestionados por el ETL).
+- Google Drive (carpeta `1RUd97UfXo7nEzMGAnq6OQwZ6MOlxPRHo`): `1mlqr7...` canónico restaurado; `1WIEsz...` duplicado a borrar por un humano.

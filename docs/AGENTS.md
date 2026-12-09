@@ -87,6 +87,7 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
     *   **Global**: `lib/transformer.py` (Normalización de fechas y CompanyDB).
     *   **Local**: `tableros/<nombre>/transformer.py` (Lógica de negocio específica).
 7.  **Versionado Git con aprobación humana**: NUNCA ejecutar `git commit`/`git push` sin aprobación explícita del humano. Tras cada cambio del proyecto se debe preguntar si se quiere subir a Gitea (`origin/master`). Aplica al agente principal y a todos los subagentes. Los secretos (`conf/`, `monitor/.env`, `*.env` reales), logs, `cache/`, `exports/`, `*.db`, `.venv/`, `__pycache__` nunca se versionan (ver `.gitignore`).
+8.  **Exports a Google Sheets: el destino se resuelve por NOMBRE, no por ID.** Las entradas `querygsheet_sap` / `queryexcel_sap` buscan el archivo por `name` + carpeta (`gsheet`) y, si no lo encuentran, `upload_dataframe_to_gsheet` **crea un spreadsheet nuevo** (`lib/gsheet_write.py`) y el pipeline termina con `exit=0`. Por eso **NUNCA se debe renombrar** un archivo gestionado por el ETL: agregar/quitar espacios o cambiar mayúsculas alcanza (Drive ignora mayúsculas, pero NO los espacios). Incidente 2026-12-09: un rename del Sheet de `biciscargapedidos` generó un duplicado silencioso y el negocio dejó de ver datos frescos durante 2 días (ver MEMORIA). Si hace falta renombrar, avisar y actualizar `file_name` en el mismo cambio.
 
 ## 3. Mapeo de Archivos Críticos
 
