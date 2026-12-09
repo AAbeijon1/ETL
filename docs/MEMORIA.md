@@ -3121,3 +3121,51 @@ Medir "¿el dato está fresco?" y no solo "¿el proceso corrió?", para que las 
 - `config.json` de 35 tableros: `freshness_class` operativo (contables, ventas, calidad, transportes, carros, repuestos, compras, control_stock, ameller), maestro (maestros, tiers) y gerencial para el resto.
 - El reporte muestra la clase y el SLO aplicado: `[ALERTA] contables [operativo: 6h/3d]`.
 - Validado con `--db contables` (operativo), `--db maestros` (maestro) y override `--max-age-hours 1`.
+
+### [2026-12-09] Atomic refresh por defecto en los FULL
+- `lib/etl_sap.py`: el full ahora usa staging + swap por defecto (`atomic_refresh = True`), con opt-out explícito `"atomic_refresh": false` por query o config. Antes solo `calidad` (2 queries) e `iva_compras_lg` lo tenían.
+- Efecto: Metabase no ve la tabla ausente/vacía durante la carga y, si el load falla, se conserva el snapshot vigente (la staging se descarta).
+- Validado con `repuestos` / "STOCK x Almacén UN Repuestos": log `[ATOMIC] Cargando en staging`, `[ATOMIC] Swap completado`, 45.373 filas y sin tablas `__stg` remanentes.
+
+---
+---
+
+## [2026-12-09] transportes: export "Informe de Remitos generados" solo desde 2026 (start_date override en etl_sap.py + spreadsheet_id pineado)
+
+### Objetivo
+Que el spreadsheet `https://docs.google.com/spreadsheets/d/1taYSAXZZsYFKb0JPZmqLHlQisgselIMtzPewJsTmyNU` (nombre "Informe de Remitos generados", carpeta 1OvBOPYIaRBZrb21GQdCck3P0A5FKt107 = "Transportes") empiece en **2026** y no en 2021, **SOLO ese sheet** (sin tocar la tabla PG INFOREMIGENE ni los otros exports del tablero).
+
+### Descubrimientos
+- La query SAP "Informe de Remitos generados" usa parámetros `[%0]`/`[%1]` sobre `DocDate`; el export `querygsheet_sap` corría con el default del pipeline (rango desde `20210601`), por eso el sheet tenía 439.732 filas desde 2021-06.
+- El rango del export se resuelve en `execute_query_to_df_chunks` → `replace_sap_parameters` (lib/sap_conn.py) reemplaza `[%0]`→start_date / `[%1]`→end_date.
+- Con el filtro 2026 el export bajó de **439.732 → 90.215 filas** (LESA 48.718 + RUTA6 14.141 + MELL 5.840 + MMSA 21.516).
+- Asimetría conocida: el branch `queryexcel_sap` de `lib/etl_sap.py` NO soporta el override (hoy sin configs que lo usen).
+
+### Logrado
+- **`lib/etl_sap.py`** (rama `querygsheet_sap`): override de rango del export — `export_start_date = q.get("start_date") or config.get("start_date")` y `export_end_date = q.get("end_date") or config.get("end_date")`, pasados como `start_date=`/`end_date=` a `execute_query_to_df_chunks`. Precedencia: entry `querygsheet_sap` > config raíz. Solo afecta el export gsheet; la carga PG y el branch `queryexcel_sap` no se tocan.
+- **`tableros/transportes/config.json`** (entry `querygsheet_sap` "Informe de Remitos generados"): `"spreadsheet_id": "1taYSAXZZsYFKb0JPZmqLHlQisgselIMtzPewJsTmyNU"` (pinned, práctica recomendada regla 8 AGENTS.md) y `"start_date": "20260101"` (YYYYMMDD, sin `end_date` → default hoy). El entry `"query"` → INFOREMIGENE (incremental lookback 2) quedó intacto.
+- **Verificación en runtime** (2026-12-09 ~15:14, `main.py transportes sap incremental "Informe de Remitos generados"`):
+  - Export con destino fijado por `spreadsheet_id` (log "[GSHEET EXPORT] Destino fijado por spreadsheet_id=1taYSAX...") y 90.215 filas.
+  - Verificado en el sheet: grid 90.216 × 15 (deleteDimension achicó de 439.733), MIN DocDate 2026-01-05, MAX 2026-12-09, 0 filas < 2026-01-01.
+  - Incremental PG de INFOREMIGENE normal (647 filas lookback 2); histórico intacto.
+  - Scheduler sin cambios: `transportes_inc` (cada 1h) y `sap_full` (cada 8h) corren el export ahora con el filtro 2026.
+
+### QA
+- `code-guardian` PASS (1 WARN: asimetría con branch EXCEL).
+- `config-guardian` PASS (spreadsheet_id verificado en Drive, start_date YYYYMMDD válido).
+- Se actualizó `.opencode/agents/config-guardian.md` (claves permitidas: querygsheet_sap/queryexcel_sap, spreadsheet_id, start_date/end_date, atomic_refresh, freshness_class, freshness, indexes).
+
+### Estado de git (IMPORTANTE)
+- El `tableros/transportes/config.json` quedó **COMMITEADO en HEAD por otra sesión concurrente** (commit `2e8f4bf` "feat(frescura): SLO por clase de tablero", 2026-12-09 15:14:49) — arrastró los cambios de transportes (AntiguedadLoteSKU + start_date + spreadsheet_id) sin pasar por este agente.
+- `lib/etl_sap.py` (que honra `start_date`) sigue **SIN commitear** en el working tree, junto a un hunk ajeno de `atomic_refresh` default True (2026-12-09) también sin commitear.
+
+### Próximos pasos
+- Commit/push de `lib/etl_sap.py` (+ el hunk de `atomic_refresh`) — **pendiente de aprobación explícita del humano**.
+- Replicar el override en el branch `queryexcel_sap` si alguna vez se necesita (asimetría conocida).
+- Monitorear `transportes_inc` / `sap_full` para confirmar el export 2026 en las corridas automáticas.
+
+### Archivos relevantes
+- /srv/etl/lib/etl_sap.py, lib/sap_conn.py
+- /srv/etl/tableros/transportes/config.json
+- /srv/etl/.opencode/agents/config-guardian.md
+- /srv/etl/docs/diagrama_de_entendimiento.md (§3.1, §3.9, §5, §8, §9), docs/MEMORIA.md

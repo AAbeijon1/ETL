@@ -127,6 +127,11 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     query_aliases = {}
                 if query_filter and query_filter.lower() not in query_name.lower():
                     continue
+                # Override opcional del rango de fechas del export (claves start_date/end_date,
+                # formato YYYYMMDD). Se aplica a [%0]/[%1] SOLO en este export, sin afectar la
+                # carga PG ni otros exports. Precedencia: entry querygsheet_sap > config raíz.
+                export_start_date = q.get("start_date") or config.get("start_date")
+                export_end_date = q.get("end_date") or config.get("end_date")
                 log_export_start("GSHEET", query_name)
                 df_full = []
                 export_failed = False
@@ -141,6 +146,8 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                             continue
                         empresa_total = 0
                         for df_chunk in execute_query_to_df_chunks(empresa, query_sql, chunk_size=5000,
+                                                                   start_date=export_start_date,
+                                                                   end_date=export_end_date,
                                                                    raise_on_error=True):
                             if df_chunk is not None and not df_chunk.empty:
                                 df_chunk['CompanyDB'] = empresa
@@ -309,9 +316,15 @@ def process_sap_tablero(engine, config, tablero_name, query_filter=None, increme
                     log_info(f"[WARN] La query '{query_name}' no existe en ninguna empresa")
                 continue
 
-            atomic_refresh = bool(
-                (isinstance(q, dict) and q.get("atomic_refresh")) or config.get("atomic_refresh")
-            )
+            # Desde 2026-12-09 el FULL es atómico por defecto: staging + swap
+            # para que Metabase nunca vea la tabla ausente/vacía durante la
+            # carga y para conservar el snapshot vigente si la carga falla.
+            # Opt-out explícito: "atomic_refresh": false (por query o config).
+            atomic_refresh = True
+            if isinstance(q, dict) and q.get("atomic_refresh") is not None:
+                atomic_refresh = bool(q["atomic_refresh"])
+            elif config.get("atomic_refresh") is not None:
+                atomic_refresh = bool(config["atomic_refresh"])
             staging_name = f"{table_name[:58]}__stg"
             load_table = staging_name if (not incremental_mode and atomic_refresh) else table_name
 
