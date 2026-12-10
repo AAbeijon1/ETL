@@ -9,7 +9,10 @@
     {
       "query": "Promedio días Circuito Compras - SOLPED",
       "table_name": "Promedio_dias_Circuito_Compras-SOLPED"
+    },
+    {
+      "query": "Entrada de mercadería + Pedido+ Solped",
+      "table_name": "Entrada_de_mercaderia_Pedido_Solped"
     }
-
   ]
 }

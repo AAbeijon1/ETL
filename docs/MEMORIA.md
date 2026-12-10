@@ -3175,3 +3175,41 @@ Que el spreadsheet `https://docs.google.com/spreadsheets/d/1taYSAXZZsYFKb0JPZmqL
 - `scripts/freshness_check.py`: envía el reporte cuando hay alertas (una línea por DB con clase/SLO y detalle por tabla); flag `--no-notify` para corridas manuales.
 - Validado con un webhook local: primer envío `sent`, repetición `throttled`, contenido nuevo `sent`; corrida real de `--db repuestos` en OK sin canal no crea estado ni falla.
 - Para activarlo: crear `conf/notify.env` con `NOTIFY_WEBHOOK=...` o los `SMTP_*` + `ALERT_TO=...`.
+
+---
+
+## [2026-12-10] compras: la 3ª query SAP (Entrada de mercadería + Pedido+ Solped) pasa a PostgreSQL cada 3 h
+
+### Objetivo
+Que los datasets que hoy se publican como JSON en Drive (`DATOS_METABASE.json` y `Entrada_de_mercaderia_Pedido_Solped.json`, del tablero export-only `gestioncompras`) estén también como **tablas** en la DB PostgreSQL `compras`, con refresco cada ~3 h.
+
+### Descubrimientos
+- La DB `compras` (Metabase id 258 "Compras") ya tenía `Promedio_dias_Circuito_Compras` (8.881) y `Promedio_dias_Circuito_Compras-SOLPED` (143); faltaba la tabla de "Entrada de mercadería + Pedido+ Solped" (46.911 filas en el JSON de Drive; 47.726 en la carga SAP del día: LESA 39.850 · RUTA6 2.686 · MMSA 4.458 · MELL 732).
+- Ninguna de las 3 queries tiene parámetros `[%0]/[%1]` → no admiten incremental real; cualquier "incremental" sería un DELETE+append por fecha inexistente. Deben ser FULL.
+- `lib/etl_sap.py` aplica `atomic_refresh` por **default** (opt-out con `"atomic_refresh": false`): las cargas full van a `<tabla>__stg` + swap, así que la ventana sin tabla (el viejo "race DROP/CREATE" que reportaba el validador) ya no existe.
+- `lib/etl_pg.py::sync_database_tables()` dropea toda tabla que no esté declarada en el `config.json` y `DROP CASCADE` arrastra las vistas: una tabla "espejo" del JSON combinado se borraría sola. Por eso se modeló como 3 tablas independientes (una por query), no como espejo del JSON.
+- `compras` no está en `LOCK_MAP`: el job `main.py compras sap` corre bajo el lock genérico del source (`etl_sap.lock`), igual que ventas/comex.
+- El `config.json` de `compras` estaba en latin-1; la edición lo dejó en **UTF-8** (verificado con bytes).
+
+### Logrado
+- **`tableros/compras/config.json`**: 3ª entrada `{"query": "Entrada de mercadería + Pedido+ Solped", "table_name": "Entrada_de_mercaderia_Pedido_Solped"}` (misma query que usa `gestioncompras`); se mantienen `freshness_class: operativo` y `use_checkpoint: true` (inerte para SAP).
+- **`scheduler.py`**: job `compras_inc` de `interval: 3600` → `10800` (3 h), prio 3, 24/7, `main.py compras sap` → `cron_compras.log`. Un solo job cubre las 3 queries. SCHEDULE sigue en 66 entradas.
+- **Verificación 15:12** (`python main.py compras sap`, ~50 s, exit 0): 3 tablas cargadas con `[ATOMIC] ... Swap completado`, sin `__stg` remanentes; DB `compras` = `Entrada_de_mercaderia_Pedido_Solped` (47.726), `Promedio_dias_Circuito_Compras` (8.881), `Promedio_dias_Circuito_Compras-SOLPED` (143) + `etl_freshness`.
+- **Validador 15:13** (`main_validador.py compras`): ROW COUNT 8.881 = 8.881 / 143 = 143 / 47.726 = 47.726; 14 columnas OK, 0 no validadas, **TODO COINCIDE**.
+- **QA**: los subagentes `config-guardian` / `code-guardian` / `scheduler-auditor` / `memory-keeper` **no están cargados** en esta sesión (solo `.opencode/agent/` se lee; las definiciones viven en `.opencode/agents/`, plural) → se aplicaron sus checklists a mano leyendo sus `.md`: config JSON v3 OK (claves permitidas, query+table_name, tablas únicas, sin `incremental` → regla 5 no aplica, `use_checkpoint` bool), código sin cambios en `lib/` (solo `scheduler.py`, sin secrets, sin `to_sql` nuevo), scheduler con 1 sola instancia viva (las demás salen con `[LOCK] Otro scheduler ejecutandose`), `scheduler_state.json` parseable y `compras_inc` con última corrida 13:29 → próxima ~16:29.
+- **Diagrama**: §1/§2.1 (job 18: 10800s + 3 queries), §9 (mapa de `compras/config.json` = 3 SAP queries), §8/§9 (nota de latin-1 corregida a UTF-8) y bloque `NUEVO 2026-12-10` en §9.
+
+### Próximos pasos
+- Confirmar la próxima corrida automática de `compras_inc` (~16:29) y que Metabase vea la tabla nueva (sync de esquema en Metabase es del lado de la app).
+- Decidir si se agrega `'compras': .locks/etl_compras.lock` a `LOCK_MAP` (hoy corre bajo `etl_sap.lock`; un lock propio evitaría que una corrida manual de `compras` se salte por un `sap_full` en curso, y viceversa).
+- Commit/push a Gitea (`origin/master`, repo `aabeijon/ETL`) **pendiente de aprobación explícita del humano**; el working tree ya tenía otros cambios previos no relacionados.
+
+### Archivos relevantes
+- /srv/etl/tableros/compras/config.json — config del tablero, ahora 3 queries SAP (UTF-8)
+- /srv/etl/scheduler.py — `compras_inc` interval 10800
+- /srv/etl/lib/etl_sap.py — `atomic_refresh` default true (full con staging + swap)
+- /srv/etl/lib/etl_pg.py — `sync_database_tables()` (dropea tablas no declaradas), `record_load`
+- /srv/etl/lib/etl_cli.py — `LOCK_MAP` (sin entrada `compras`)
+- /srv/etl/tableros/gestioncompras/config.json — export 3 queries → 3 pestañas + 2 JSON en Drive (sin cambios)
+- /srv/etl/cron_compras.log — log del job (corridas 11:26 y 13:29 OK)
+- /srv/etl/docs/diagrama_de_entendimiento.md (§1, §2.1, §8, §9), /srv/etl/docs/MEMORIA.md

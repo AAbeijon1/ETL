@@ -202,7 +202,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     ├── 15. unificacion_inc     (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 16. series_inc          (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 17. repuestos_inc       (3600s,  prio=3, ventana=24/7)                             │
-│    │     ├── 18. compras_inc         (3600s,  prio=3, ventana=24/7)                             │
+│    │     ├── 18. compras_inc         (10800s, prio=3, ventana=24/7)  ▲ 2026-12-10: 3 queries SAP → PG (3ª "Entrada de mercadería + Pedido+ Solped" → Entrada_de_mercaderia_Pedido_Solped, 47.726 filas); antes 3600s      │
 │    │     ├── 19. maestros            (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 20. comex_inc          (3600s,  prio=3, ventana=24/7)                             │
 │    │     ├── 21. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200, max_delay=7200) ▲ 2026-10-30: max_delay=7200 = deadline duro (intervalo + 2h)   │
@@ -2545,7 +2545,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   │                                              y se refrescan cada 30 min con el job           │
 │  │   │                                              calidad_series (1800s/prio2/timeout900 desde     │
 │  │   │                                              2026-11-18; antes 1 h; antes 1 vez/día).        │
-│  │   ├── compras/config.json + transformer.py      ← 1 query SAP                                │
+│  │   ├── compras/config.json + transformer.py      ← 3 SAP queries (2026-12-10: + "Entrada de mercadería + Pedido+ Solped" → Entrada_de_mercaderia_Pedido_Solped; las 3 FULL sin params, job compras_inc 10800s)   │
 │  │   ├── comex/config.json + transformer.py        ← 4 SAP queries (NUEVO 2026-09-01,          │
 │  │   │                                              ampliado 2026-09-30 + "Despachos de         │
 │  │   │                                              Importacion"; las de transferencias y       │
@@ -3582,7 +3582,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ╔═══════════════════════════════════════════════════════════════════════════════════════════╗   │
 │  ║  DEUDAS TÉCNICAS (2026-08-03): use_checkpoint NO implementado (flag en config, sin lógica);  ║   │
 │  ║  fix_date_columns_in_db nunca se llama (fechas quedan en TEXT en PostgreSQL); configs         ║   │
-│  ║  config de compras sigue en latin-1 (fallback) — gestioncompras ya UTF-8 (2026-08-14)            ║   │
+│  ║  config de compras quedó UTF-8 el 2026-12-10 (antes latin-1); gestioncompras ya UTF-8 (2026-08-14)  ║   │
 │  ║  (2026-08-06) manejo de credenciales RESUELTO: secretos hardcodeados removidos de 11 archivos;   ║   │
 │  ║  ahora SOLO en conf/*.env y monitor/.env (load_dotenv('conf/*.env') + os.getenv).                 ║   │
 │  ║  (2026-08-13) FIX validador APLICADO: crash por columnas duplicadas RESUELTO. lib/validador_     ║   │
@@ -3685,6 +3685,14 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 > - `main_validador.py` — sin cambios de código; la validación filtrada (`ameller "Universo de Cobranzas"`) dio TODO COINCIDE (7 columnas OK, 2 date SKIP, 0 no validadas).
 > - `scheduler.py` — sin cambios: SCHEDULE sigue en **55** (la query nueva corre dentro del job `ameller`).
 > - ⚠ El lock propio no resuelve la concurrencia dentro del scheduler (sincrónico): `programa_produccion` sigue esperando si el scheduler está ocupado con `sap_full`; ver §4.
+
+> **NUEVO 2026-12-10 — tablero `compras`: 3 queries SAP en PostgreSQL y cadencia de 3 h:**
+> - `tableros/compras/config.json` — **+1 query** (ahora 3) alineada con lo que `gestioncompras` ya exporta a Drive: `{"query": "Entrada de mercadería + Pedido+ Solped", "table_name": "Entrada_de_mercaderia_Pedido_Solped"}`. DB `compras` queda con `Promedio_dias_Circuito_Compras` (8.881 filas), `Promedio_dias_Circuito_Compras-SOLPED` (143) y la nueva (47.726 filas: LESA 39.850 · RUTA6 2.686 · MMSA 4.458 · MELL 732; 10 columnas con `CompanyDB`). Las 3 queries **no** tienen `[%0]/[%1]` → siempre FULL (`use_checkpoint: true` es inerte para SAP). `freshness_class: operativo` (SLO 6 h). El JSON quedó guardado en **UTF-8** (antes latin-1; deuda técnica de §8/§9 corregida).
+> - `scheduler.py` — `compras_inc` pasa de `interval: 3600` a **`10800`** (3 h) para que las 3 tablas se refresquen juntas; sigue `priority: 3`, 24/7, `main.py compras sap` → `cron_compras.log`. **SCHEDULE sigue en 66** (no se agregó job). ⚠ El sufijo `_inc` es engañoso: el comando no lleva flag `incremental`, es un full con `atomic_refresh` (default `true` en `lib/etl_sap.py`, opt-out por query/config).
+> - **No** se creó tabla espejo del JSON de Drive: `lib/etl_pg.py::sync_database_tables()` dropea toda tabla no declarada en el config y las vistas caerían con `DROP CASCADE`; los JSON siguen siendo responsabilidad de `gestioncompras` (export-only, 3600s).
+> - Red de seguridad: `sap_full` (28800s) recorre `compras` completo igual que antes.
+> - **Verificación 2026-12-10:** corrida manual `python main.py compras sap` (~50 s) con `[ATOMIC] ... Swap completado` en las 3 tablas y 0 `__stg` remanentes; `main_validador.py compras` → ROW COUNT 8.881 = 8.881 / 143 = 143 / 47.726 = 47.726, 14 columnas OK, 0 no validadas, **TODO COINCIDE**; `etl_freshness` con `last_status='ok'` y `rows_last` correcto en las 3.
+> - ⚠ `compras` **no** está en `LOCK_MAP` (`lib/etl_cli.py`): corre protegido por el lock genérico del source (`main.py compras sap` → `etl_sap.lock`), así que una corrida manual concurrente con `sap_full` se salta con `[SKIP]`, pero no hay lock propio por tablero (igual que ventas/comex).
 
 > **NUEVO 2026-12-07 — tablero `contables`: query "Iva compras LG" con 3 bajadas diarias (06/12/15):**
 > - `tableros/contables/config.json` — `{"query": "Iva compras LG", "table_name": "iva_compras_lg", "atomic_refresh": true}`. Full (la query trae `[%0]/[%1]` sobre `DocDate`, 2021-06-01→hoy); `UNION ALL` de `OPCH` (FC/ND) y `ORPC` (NC), `CANCELED='N'`. **No** incremental: es una réplica de comprobantes contabilizados y los docs cancelados deben desaparecer; 98.038 filas y ~13 s de carga lo hacen barato. `atomic_refresh` (ya usado en `calidad`) evita la ventana sin tabla durante el refresh.

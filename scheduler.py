@@ -339,7 +339,7 @@ SCHEDULE = [
     },
     {
         "name": "compras_inc",
-        "interval": 3600,
+        "interval": 10800,
         "priority": 3,
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "compras", "sap"],
         "log": os.path.join(BASE_DIR, "cron_compras.log"),
