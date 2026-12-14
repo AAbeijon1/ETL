@@ -19,7 +19,12 @@ REST_SECONDS = 30
 # Presupuesto por invocacion cron: mientras haya tareas vencidas que quepan en
 # este presupuesto, se ejecutan en cadena (1 pipeline por invocacion era la
 # causa de la inanicion de fulls/sap_full). Cron relanza cada 60s.
-TICK_BUDGET_SECONDS = 55
+# 2026-12-11: 55s -> 300s. Con 55s la mayoria de las corridas terminaba en 1
+# tarea y esperaba al proximo cron (~1 min de hueco por tarea), lo que dejaba
+# ~40% de capacidad ociosa: las tareas del final del SCHEDULE se atrasaban 1-2h
+# y `bicicletas_inc` quedo 34h sin correr. Con 300s se encadenan varias tareas
+# por tick y el lock del scheduler evita que los cron de mas se superpongan.
+TICK_BUDGET_SECONDS = 300
 DRY_RUN = "--dry-run" in sys.argv
 # Timeout por pipeline: evita que un main.py colgado bloquee el scheduler
 # indefinidamente (caso crediticios, 8 días colgado). Se matará el grupo de
@@ -463,6 +468,9 @@ SCHEDULE = [
         "name": "bicicletas_inc",
         "interval": 86400,
         "priority": 3,
+        # Sin ventana quedaba al final del SCHEDULE y podia pasar dias sin ser
+        # elegido (atraso normalizado < 2x). Ventana diaria = prioridad absoluta.
+        "window": {"start": 1, "end": 6},
         "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "bicicletas", "sap", "incremental"],
         "log": os.path.join(BASE_DIR, "cron_bicicletas.log"),
     },
@@ -477,7 +485,7 @@ SCHEDULE = [
         "name": "tiers_inc",
         "interval": 3600,
         "priority": 3,
-        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "tiers", "incremental"],
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "tiers", "sap", "incremental"],
         "log": os.path.join(BASE_DIR, "cron_tiers.log"),
     },
     {
@@ -529,6 +537,9 @@ SCHEDULE = [
 ]
 
 SCHEDULE_LOG = os.path.join(BASE_DIR, "cron_scheduler.log")
+# Los --dry-run van a un log aparte: no deben mezclarse con el registro real de
+# ejecuciones (un `✓ duracion 0.0m` en cron_scheduler.log se lee como corrida).
+SCHEDULE_DRYRUN_LOG = os.path.join(BASE_DIR, "cron_scheduler_dryrun.log")
 
 
 def load_state():
@@ -623,10 +634,13 @@ def log(msg):
     # Bajo cron el stdout ya se redirige a SCHEDULE_LOG; si además escribimos
     # el archivo explícitamente, cada línea se duplica. Solo imprimir en TTY
     # (ejecución manual) y guardar SIEMPRE por f.write.
+    # En --dry-run se escribe en SCHEDULE_DRYRUN_LOG para no contaminar el
+    # registro real de ejecuciones.
+    target = SCHEDULE_DRYRUN_LOG if DRY_RUN else SCHEDULE_LOG
     if sys.stdout.isatty():
         print(line, flush=True)
     try:
-        with open(SCHEDULE_LOG, "a") as f:
+        with open(target, "a") as f:
             f.write(line + "\n")
     except Exception:
         pass

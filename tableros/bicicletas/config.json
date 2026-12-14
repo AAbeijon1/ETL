@@ -46,11 +46,6 @@
     {
       "query": "Control Carga de Pedidos Bicis",
       "table_name": "Control_Carga_de_Pedidos_Bicis"
-    },
-    {
-      "querygsheet_sap": "Control Carga de Pedidos Bicis",
-      "gsheet": "17HiwEy4kLM_hy_qcsscaTgXhW2su9K6s",
-      "file_name": "Bicicletas-Control Carga de Pedidos"
     }
   ]
 }

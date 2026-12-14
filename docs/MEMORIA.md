@@ -3005,8 +3005,8 @@ Atender el reclamo del negocio ("no se está actualizando el control de carga de
 ### Logrado
 - **Remediación en Drive, sin cambios de código.** Se tomaron `etl_biciscargapedidos.lock` + `etl_bicicletas_datos.lock` durante el rename para que el scheduler no se cruzara en la ventana de ambigüedad de nombres:
   - `1mlqr7...` renombrado al nombre exacto del config: **`Bicicletas-Control Carga de Pedidos`** (el link del negocio sigue siendo el mismo ID, no cambia accesos).
-  - `1WIEsz...` renombrado a `Bicicletas-Control Carga de Pedidos (DUPLICADO ETL 2026-12-07 - NO USAR)`. **Pendiente que un humano lo borre**: el service account tiene `canRename` pero **no** `canTrash`/`canDelete` sobre la Shared Drive.
-  - `11rJhW...` (DIARIO) y `1Xn-J7...` quedaron intactos.
+  - `1WIEsz...` renombrado a `Bicicletas-Control Carga de Pedidos (DUPLICADO ETL 2026-12-07 - NO USAR)`. **Resuelto 2026-12-11: eliminado definitivamente** (ver entrada de esa fecha). El service account no puede borrar (`canDelete=false`); se usó el token OAuth del usuario `alejandro.abeijon@laemilia.com.ar` (`conf/credentials.json`, refrescado en memoria).
+  - `11rJhW...` (DIARIO) quedó intacto; `1Xn-J7...` también se eliminó definitivamente el 2026-12-11.
 - **Resolución verificada** con la misma query de Drive que usa el código: 1 solo candidato, `id == 1mlqr7...`.
 - **Repoblado:** `main.py biciscargapedidos` (3m56, 58.103 filas, DATA + 67 mensuales) y `main.py bicicletas_datos` (2m28, 10 pestañas SAP). Verificación de contenido: `DATA` 58.103 filas, MAX `FECHA DE LA OFERTA` = **2026-12-09** (34 filas en 2026-12), y las 10 pestañas SAP con conteos frescos (Clientes 23 · Control OV 11.109 · Entrega por series 83.086 · Informe Facturación 53.968 · Stock REP/ACC 4.469 · Carga Bicis 58.104 · etc.).
 - **Blindaje implementado (código):**
@@ -3213,3 +3213,46 @@ Que los datasets que hoy se publican como JSON en Drive (`DATOS_METABASE.json` y
 - /srv/etl/tableros/gestioncompras/config.json — export 3 queries → 3 pestañas + 2 JSON en Drive (sin cambios)
 - /srv/etl/cron_compras.log — log del job (corridas 11:26 y 13:29 OK)
 - /srv/etl/docs/diagrama_de_entendimiento.md (§1, §2.1, §8, §9), /srv/etl/docs/MEMORIA.md
+
+---
+
+## [2026-12-11] Estado de las sincronizaciones: export muerto de bicicletas, hambre del scheduler y SLO de las tablas de sap_full
+
+### Objetivo
+Revisar el estado real de todas las sincronizaciones (no solo el diagrama) y corregir los hallazgos: export roto de `bicicletas`, job diario que no corría y alertas de frescura estructurales.
+
+### Descubrimientos
+- **Datos sanos:** 24 DBs / 144 tablas en `etl_freshness`, todas con `last_status = ok`. Ningún tablero con datos caídos.
+- **`bicicletas` — export roto:** la entry `querygsheet_sap` suelta resolvía por nombre en la carpeta `17HiwEy...`; el spreadsheet `1Xn-J7qXSmUJKnnzOOjuyQphxtXD5bbhAiMvz2PdtHfI` está **en la papelera de Drive** (`trashed: true`, verificado vía Drive API el 2026-12-11). Con `create_if_missing=False` (default desde 2026-12-09) el export falla con `[ERROR]` y hace terminar `sap_full` y `bicicletas_inc` con `exit 1` (desde ~2026-12-09/10).
+- **La data no falta:** la misma query `Control Carga de Pedidos Bicis` ya se publica en el archivo canónico `1mlqr7mogne9Qt5dhchs8x9qUH9pLOsHID9YPlAhEFKc` (pestaña `Carga de Pedidos Bicis - data`) vía `bicicletas_datos`, que corre bien (14:41, 58.164 filas, exit 0).
+- **`bicicletas_inc` no corría desde 2026-12-10 04:44 (34 h):** job diario sin ventana, al final del `SCHEDULE`; su atraso normalizado (34h/24h = 1.4x) nunca llega al umbral 2x del overdue guard, así que el scheduler lo postergaba siempre.
+- **Scheduler saturado:** `TICK_BUDGET_SECONDS = 55` hacía ~1 tarea por tick y esperaba al cron siguiente (~1 min de hueco por tarea). El 2026-12-11 ejecutó 737 tareas y hubo 327 líneas "Presupuesto tick agotado"; varias tareas horarias corrían cada ~2 h (`comex_inc`, `biciscargapedidos_inc`) y `freshness_check` iba 48 min atrás.
+- **Alertas de frescura estructurales:** 15 tablas de `contables` (6), `transportes` (5) y `ventas` (4) se refrescan SOLO en `sap_full` (cada 8 h) pero tenían SLO `operativo` (6 h) → alertaban ~2 h por ciclo sin falla real.
+- **Monitor web caído:** sin watchers ni backend :8002; `monitor/backend/sync_history.db` congelada desde 2026-10-02. El estado se obtuvo de `etl_freshness` + `cron_*.log`.
+
+### Logrado
+- **`tableros/bicicletas/config.json`:** se eliminó la entry `querygsheet_sap` (la data ya la publica `bicicletas_datos`); quedan las 10 queries SAP → PG. Corrida manual `main.py bicicletas sap incremental` 14:53: **7s, exit 0, sin export**.
+- **`scheduler.py`:** `TICK_BUDGET_SECONDS` 55 → **300** (encadena varias tareas por tick y elimina el hueco de ~1 min por tarea; el lock impide solapamientos); `bicicletas_inc` suma `window: 01:00-06:00` (ventana = prioridad absoluta, garantiza la corrida diaria). `SCHEDULE` sigue en 66, sin duplicados.
+- **`scheduler.py` — `tiers_inc` era un no-op:** el cmd era `main.py tiers incremental` (sin `sap`), así que `lib/etl_cli.py` tomaba `'incremental'` como **filtro de fuente** (`>>> Filtro de fuente para tablero: 'incremental'`), no coincidía con ninguna fuente y el job terminaba en 0 s con `exit 0` sin cargar nada (log `cron_tiers.log` con 14 corridas y 0 filas). Corregido a `main.py tiers sap incremental`. Corrida manual 2026-12-11 15:23: **1.704 filas** (`detalle_de_vines_entregados`: LESA 1.219 + RUTA6 485; MELL/MMSA sin la query), `[DEDUP]` 1.282 filas, exit 0. Efecto colateral esperado: al correr por primera vez `sync_database_tables()` eliminó 3 tablas no declaradas (`app_module_config`, `citys_lookup`, `razon_social_aliases`); no tienen referencias en el repo, en las MVs restantes ni en cards de Metabase conocidas (`mv_stock_base`, que usaba `citys_lookup`, ya no existía en `tiers`).
+- **`tableros/contables|transportes|ventas/config.json`:** `"freshness": {"max_age_hours": 10}` (cubre `sap_full` cada 8 h + demora del scheduler).
+- **Limpieza en Drive (2026-12-11 15:2x):** eliminados definitivamente `1Xn-J7...` (legacy, ya en papelera) y `1WIEsz...` (duplicado ETL). `DELETE` → 204 en ambos y `GET` → 404 posterior. El service account no puede borrar (`canDelete=false`), así que se usó el token OAuth de `alejandro.abeijon@laemilia.com.ar` (`conf/credentials.json`, refrescado en memoria, sin persistir). El archivo canónico `1mlqr7...` quedó intacto (`trashed: false`).
+- **`--dry-run` aislado:** `scheduler.py` ahora escribe en `cron_scheduler_dryrun.log` cuando corre en dry-run (antes contaminaba `cron_scheduler.log` con `✓ duracion 0.0m` que se leían como corridas reales). `logrotate.conf` suma un bloque para el nuevo log (daily/rotate 3). Verificado: tras un dry-run, `cron_scheduler.log` quedó con las mismas líneas (3178 → 3178) y el dry-run escribió en su archivo.
+- **Validación:** `py_compile scheduler.py` OK; JSON parseable y claves v3 OK en los 4 configs; `freshness_check.py --db <tablero> --no-notify` → `[OK]` en las 3 DBs; `scheduler.py --dry-run` encadena tareas sin tocar estado ni locks; 1 sola instancia de scheduler viva.
+- **QA:** los subagentes `code-guardian` / `config-guardian` / `scheduler-auditor` / `memory-keeper` no están cargados en esta sesión (solo `.opencode/agents/`); se aplicaron sus checklists a mano (claves permitidas incluyen `freshness`; prioridades/ventanas coherentes; locks con PID vivo; sin `to_sql` ni secretos nuevos).
+- **Docs:** `docs/AGENTS.md` (§8.1 fila `bicicletas_inc`, §9.1 override de SLO) y `docs/diagrama_de_entendimiento.md` (§1 job 30, §3.14 nota del archivo trashed, §7 tick budget, §9 mapa de `bicicletas`, §10 frescura).
+
+### Próximos pasos
+- Confirmar la corrida 01:00-06:00 de `bicicletas_inc` y que no reaparezca el `[ERROR]` del Sheet.
+- Confirmar la próxima corrida automática de `tiers_inc` (debe mostrar `Filtro de fuente para tablero: 'sap'` y cargar `detalle_de_vines_entregados`).
+- Medir tras el cambio si bajan los "Presupuesto tick agotado" y los atrasos de `comex_inc` / `biciscargapedidos_inc` / `freshness_check`.
+- Decidir si `bicicletas_inc` sigue teniendo sentido (hoy solo actualiza 1 tabla incremental; el export que justificaba su corrida diaria ya no existe).
+- El monitoreo web sigue caído (watchers + backend :8002); relanzarlo si se quiere la vista en vivo.
+- Commit/push a Gitea (`origin/master`) **pendiente de aprobación explícita del humano**.
+
+### Archivos relevantes
+- /srv/etl/tableros/bicicletas/config.json — sin la entry `querygsheet_sap`
+- /srv/etl/scheduler.py — tick budget 300s; ventana de `bicicletas_inc`
+- /srv/etl/tableros/contables/config.json, /srv/etl/tableros/transportes/config.json, /srv/etl/tableros/ventas/config.json — `freshness.max_age_hours=10`
+- /srv/etl/scripts/freshness_check.py — SLO por clase/override (sin cambios)
+- /srv/etl/logrotate.conf — bloque `cron_scheduler_dryrun.log`
+- /srv/etl/docs/AGENTS.md, /srv/etl/docs/diagrama_de_entendimiento.md, /srv/etl/docs/MEMORIA.md

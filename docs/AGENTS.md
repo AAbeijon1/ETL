@@ -217,6 +217,7 @@ El scheduler (`scheduler.py`) es un orquestador interno que reemplaza el crontab
 | ameller | 3600s (1 hora) | 3 | 24/7 | `cron_ameller.log` |
 | programa_produccion | 600s (10 min) | 2 | 24/7 | `cron_ameller.log` (compartido con `ameller`; `main.py ameller sqlserver`, timeout 900, lock propio `etl_programa_produccion.lock` desde 2026-11-27) |
 | freshness_check | 3600s (1 hora) | 3 | 24/7 | `cron_freshness.log` (`scripts/freshness_check.py`: lee `etl_freshness` de cada DB; exit 1 si una tabla supera 26h de proceso o 3d de dato) |
+| bicicletas_inc | 86400s (24 horas) | 3 | 01:00-06:00 | `cron_bicicletas.log` (SAP incremental; ventana 01-06 desde 2026-12-11: sin ventana quedaba al final del SCHEDULE y podía pasar días sin correr) |
 
 ### 8.2 Mecanismo
 - **Lock único**: `etl_scheduler.lock` evita ejecuciones concurrentes
@@ -247,6 +248,10 @@ monitor lo detecte. El SLO se define por clase en el `config.json` del tablero:
 `"maestro"` (72h / 7d); se puede afinar por tablero con `"freshness": {"max_age_hours": N,
 "max_data_days": M}`. Precedencia: CLI > `freshness` > `freshness_class` > default. Es la métrica que distingue "el proceso
 corrió" de "el dato está fresco" (caso `repuestos`, que corría en 0s sin cargar nada).
+**Override 2026-12-11:** `contables`, `transportes` y `ventas` llevan `"freshness": {"max_age_hours": 10}` porque
+varias de sus tablas se refrescan SOLO en `sap_full` (cada 8 h) y con el SLO `operativo` de 6 h alertaban ~2 h
+por ciclo sin que hubiera falla (15 tablas: stocks, intercompany, pendientes de entrega, etc.). Con 10 h se cubre
+el intervalo de 8 h + demora del scheduler; el resto de las tablas de esos tableros se sigue refrescando cada hora.
 
 **Notificaciones (opcional, sin secretos en el repo):** `lib/notify.py` envía las alertas por
 webhook (`NOTIFY_WEBHOOK`) o SMTP (`SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`,

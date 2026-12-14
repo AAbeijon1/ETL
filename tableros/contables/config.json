@@ -1,5 +1,8 @@
 {
   "freshness_class": "operativo",
+  "freshness": {
+    "max_age_hours": 10
+  },
   "use_checkpoint": true,
   "google_sheets": [
     {
