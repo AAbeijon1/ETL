@@ -3256,3 +3256,36 @@ Revisar el estado real de todas las sincronizaciones (no solo el diagrama) y cor
 - /srv/etl/scripts/freshness_check.py — SLO por clase/override (sin cambios)
 - /srv/etl/logrotate.conf — bloque `cron_scheduler_dryrun.log`
 - /srv/etl/docs/AGENTS.md, /srv/etl/docs/diagrama_de_entendimiento.md, /srv/etl/docs/MEMORIA.md
+
+---
+
+## [2026-12-16] auditoria: +2 queries SAP "(Tablero INV) Automatización Aging ..." + rename carpeta Drive
+
+### Objetivo
+Agregar al tablero `auditoria` las queries SAP "(Tablero INV) Automatización Aging de Socks (TODOS)" y "(Tablero INV) Automatización Aging de Stocks SERIADOS", exportando cada una como un único CSV consolidado de las 4 empresas a la carpeta compartida, y renombrar esa carpeta a "Queries para Tableros de Control de Inventario".
+
+### Descubrimientos
+- La carpeta Drive `1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK` se llamaba "Queries para Tablero de Control de Inventario (MOT y VEH)" y contenía los 4 CSV de las queries "(Tablero INV) Procesos LOGÍSTICOS - VINES ...".
+- Ambas queries nuevas existen en LESA, RUTA6, MELL y MMSA; SQL idéntico entre empresas y sin parámetros `[%0]`/`[%1]`.
+- Drift de conteo: el `config.json` de `auditoria` tenía **19** queries (15 "(Tablero A)" + 4 "(Tablero INV)"), no 18 como decía la doc/MEMORIA. Quedó en **21** (15 + 6).
+- El flujo CSV de `lib/etl_sap.py` ya exporta un archivo consolidado por query (concatena chunks de las 4 empresas con columna `CompanyDB`) y actualiza el archivo si ya existe en la carpeta.
+
+### Logrado
+- **`tableros/auditoria/config.json`**: agregadas 2 entries al final con `csv_drive_folder` = `1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK`:
+  - `(Tablero INV) Automatización Aging de Socks (TODOS)` → `tablero_inv_automatizacion_aging_socks`
+  - `(Tablero INV) Automatización Aging de Stocks SERIADOS` → `tablero_inv_automatizacion_aging_stocks_seriados`
+- **Drive**: carpeta `1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK` renombrada a **"Queries para Tableros de Control de Inventario"** (el ETL usa el ID, no requiere cambio de config).
+- **Verificación manual 2026-12-16 08:43** (`python main.py auditoria sap "Aging"`, ~40 s, exit 0):
+  - `tablero_inv_automatizacion_aging_socks`: 20.743 filas — LESA 11.254 / RUTA6 4.938 / MELL 246 / MMSA 4.305; 24 columnas.
+  - `tablero_inv_automatizacion_aging_stocks_seriados`: 16.726 filas — LESA 7.521 / RUTA6 2.353 / MELL 354 / MMSA 6.498; 20 columnas.
+  - CSV en Drive con mismas filas y 4 empresas: `(Tablero INV) Automatización Aging de Socks (TODOS).csv` (20.743, ID `1q9atZuEid851Hy8uZBVleVDnf7AqT1ye`) y `(Tablero INV) Automatización Aging de Stocks SERIADOS.csv` (16.726, ID `1xyKQE_Q4uKRoHX4W4PI1VGB6kGe_2Sxv`). La carpeta contiene 6 CSV (4 viejos + 2 nuevos).
+- **Docs**: sección 3.10 del diagrama, conteo 21 queries, rename de carpeta y nota de drift 18→19→21; este registro en MEMORIA.
+- **Link carpeta**: https://drive.google.com/drive/folders/1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK
+
+### Próximos pasos
+- Fase 3 (cuando el usuario confirme): retirar las 4 queries viejas "(Tablero INV) Procesos LOGÍSTICOS - VINES ..." del config (y de SAP Query Manager / borrar CSV viejos). Antes, auditar vistas/cards de Metabase por `DROP CASCADE` de `tablero_inv_vines_*`.
+- Commit/push a Gitea (`origin/master`) **pendiente de aprobación explícita del humano**.
+
+### Archivos relevantes
+- /srv/etl/tableros/auditoria/config.json
+- /srv/etl/docs/diagrama_de_entendimiento.md, /srv/etl/docs/MEMORIA.md

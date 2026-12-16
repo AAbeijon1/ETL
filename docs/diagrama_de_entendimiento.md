@@ -208,7 +208,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │     ├── 21. sap_full            (28800s, prio=4, ventana=24/7, timeout=7200, max_delay=7200) ▲ 2026-10-30: max_delay=7200 = deadline duro (intervalo + 2h)   │
 │    │     ├── 22. siomaa              (86400s, prio=3, ventana=00:00-06:00)   ▲ fix 2026-08-25: pasó de prio=5 a 3 (starvation)   │
 │    │     ├── 22b. dario_gomez        (86400s, prio=3, ventana=02:00-06:00, timeout=900)  ▲ 2026-11-24: NUEVO main.py dario_gomez (6 SAP full LESA/RUTA6 + copia full Siomaa) → cron_dario_gomez.log; lock propio etl_dario_gomez.lock; entrada 23 del SCHEDULE real (se rotula 22b para no renumerar) │
-│    │     ├── 23. auditoria           (3600s,  prio=3, ventana=24/7)  ▲ 2026-10-08: +4 queries "(Tablero INV)"; 18 queries total   │
+│    │     ├── 23. auditoria           (3600s,  prio=3, ventana=24/7)  ▲ 2026-10-08: +4 queries "(Tablero INV)"; 2026-12-16: +2 Aging (Socks / Stocks SERIADOS) → 21 queries total   │
 │    │     ├── 24. siomaa_full         (604800s, prio=4, ventana=00:00-06:00, timeout=7200)  ▲ 2026-10-01: runner semanal de full reload de la cadena Siomaa → cron_siomaa_full.log   │
 │    │     ├── 25. carros              (1800s,  prio=3, ventana=24/7)  ▲ 2026-10-27: pasó de 14400s a 1800s (30 min, full DEPC) — la frescura de Pedidos_Detalle se implementó así; NO existe job "carros_inc" separado (drift corregido 2026-10-30)│
 │    │     ├── 26. transporteplanta    (3600s,  prio=3, ventana=24/7)                             │
@@ -1684,18 +1684,19 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │                 TABLERO AUDITORÍA: PROCESOS SAP 18 QUERIES + EXPORT CSV                           │
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                   │
-│  config.json: 18 queries SAP (14 "(Tablero A) Procesos..." + 4 "(Tablero INV) Procesos...")      │
-│  → PostgreSQL DB "auditoria"                                                                      │
+│  config.json: 21 queries SAP (15 "(Tablero A) Procesos..." + 4 "(Tablero INV) Procesos..."    │
+│  + 2 "(Tablero INV) Automatización Aging ..." desde 2026-12-16) → PostgreSQL DB "auditoria"    │
 │  + csv_drive_folder global: "15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT" (2026-10-08)                     │
-│  + csv_drive_folder por query en las 4 "(Tablero INV)": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"     │
-│    (2026-10-08: per-query csv_drive_folder tiene prioridad sobre el global)                       │
+│  + csv_drive_folder por query en las 6 "(Tablero INV)": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"    │
+│    (carpeta renombrada 2026-12-16 a "Queries para Tableros de Control de Inventario";           │
+│     per-query csv_drive_folder tiene prioridad sobre el global)                                  │
 │                                                                                                   │
 │  transformer.py: pass-through (devuelve df sin modificar)                                        │
 │                                                                                                   │
 │  FLUJO INTERNO (process_sap_tablero en lib/etl_sap.py):                                          │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
 │  │                                                                                           │    │
-│  │  1. Load config.json → 18 queries SAP multi-empresa (LESA, RUTA6, MELL, MMSA)            │    │
+│  │  1. Load config.json → 21 queries SAP multi-empresa (LESA, RUTA6, MELL, MMSA)            │    │
 │  │     Todas son full load (SIN incremental; sin [%0]/[%1])                                  │    │
 │  │  2. POR CADA QUERY (loop normal SAP → PG):                                                │    │
 │  │     ├─▶ Obtener esquema (OUQR/OWTR)                                                      │    │
@@ -1761,8 +1762,17 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  NINGUNA en MELL/MMSA → [SKIP] esas empresas (comportamiento genérico). Cada una exporta          │
 │  su CSV a la carpeta Drive 1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK via csv_drive_folder por query.      │
 │                                                                                                   │
-│  NOTA (2026-10-08): El tablero ahora tiene 18 queries totales (14 Tablero A + 4 Tablero INV)      │
-│  en config.json → 18 tablas PG en DB "auditoria".                                                 │
+│  NOTA (2026-10-08): El tablero tiene 19 queries (15 Tablero A + 4 Tablero INV) en el        │
+│  config.json original; la doc previa decía 18 (drift).                                         │
+│                                                                                                   │
+│  NOTA (2026-12-16): +2 queries "(Tablero INV) Automatización Aging de Socks (TODOS)" y          │
+│  "(Tablero INV) Automatización Aging de Stocks SERIADOS" → existen en las 4 empresas (SQL        │
+│  idéntico, sin params [%0]/[%1]) → tablas tablero_inv_automatizacion_aging_socks (20.743 filas:  │
+│  LESA 11.254/RUTA6 4.938/MELL 246/MMSA 4.305) y tablero_inv_automatizacion_aging_stocks_seriados│
+│  (16.726: 7.521/2.353/354/6.498). CSV consolidado por query en la carpeta 1l8OF..., renombrada  │
+│  a "Queries para Tableros de Control de Inventario". Total config: 21 queries (15 A + 6 INV).    │
+│  Pendiente Fase 3: retirar las 4 queries viejas "(Tablero INV) Procesos LOGÍSTICOS - VINES..."  │
+│  cuando el usuario confirme (incluye auditar dependencias PG/Metabase antes del DROP CASCADE).   │
 │                                                                                                   │
 ### 3.11 Backfill AD (one-shot manual) → scripts/ad_activity_backfill.py → lib/etl_ad_activity.py
 
@@ -2571,8 +2581,9 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │                                                  grupos_de_articulos, marca, modelo,           │
 │  │                                                  pais_de_origen, rodado, rubro, subfamilia,    │
 │  │                                                  subrubros, talle, unidad_de_negocios          │
-│  │   ├── auditoria/config.json + transformer.py    ← 2026-10-08: 18 queries SAP full load   │
-│  │                                                  (14 "(Tablero A)" + 4 "(Tablero INV)") → │
+│  │   ├── auditoria/config.json + transformer.py    ← 2026-10-08: queries SAP full load      │
+│  │                                                  (2026-12-16: 21 queries = 15 A + 6 INV,│
+│  │                                                  +2 Aging Socks/Stocks SERIADOS) →      │
 │  │                                                  PG + CSV export a Drive (csv_drive_folder│
 │  │                                                  global + per-query); pass-through       │
 │  │   ├── imrp/config.json                           ← NUEVO 2026-10-30: 1 SQL Server query   │
@@ -2682,7 +2693,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  ├── cron_tiers.log, cron_vinnes.log, cron_siomaavs.log, cron_javi.log (4 marcas)   │
 │  ├── cron_comex.log                               ← Log de comex_inc (SAP incremental, 2026-09-01)     │
 │  ├── cron_maestros.log                            ← Log de maestros (SAP full 13 queries, 2026-09-30)  │
-│  ├── cron_auditoria.log                           ← Log de auditoría (SAP 18 queries + CSV export, 2026-10-08) │
+│  ├── cron_auditoria.log                           ← Log de auditoría (SAP 21 queries + CSV export, 2026-12-16) │
 │  ├── cron_imrp.log                                ← Log de imrp (SQL Server IMRP "Takt time", full replace, 2026-10-30; rotado en logrotate.conf) │
 │  │                                                                                                │
 │  │  ⚠ BACKFILL AD (2026-11-03): `scripts/ad_activity_backfill.py` NO escribe `cron_*.log`;        │

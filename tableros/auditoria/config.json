@@ -20,7 +20,9 @@
     {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES MOTOS con antiguedad en PRODUCCI\u00d3N", "table_name": "tablero_inv_vines_motos_produccion", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"},
     {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES MOTOS con antiguedad en RETENIDAS", "table_name": "tablero_inv_vines_motos_retenidas", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"},
     {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES MOTOS con antiguedad en TR\u00c1NSITOS", "table_name": "tablero_inv_vines_motos_transitos", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"},
-    {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES VEH\u00cdCULOS con antiguedad en TR\u00c1NSITOS Int. y Ext.", "table_name": "tablero_inv_vines_vehiculos_transitos", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"}
+    {"query": "(Tablero INV) Procesos LOG\u00cdSTICOS - VINES VEH\u00cdCULOS con antiguedad en TR\u00c1NSITOS Int. y Ext.", "table_name": "tablero_inv_vines_vehiculos_transitos", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"},
+    {"query": "(Tablero INV) Automatizaci\u00f3n Aging de Socks (TODOS)", "table_name": "tablero_inv_automatizacion_aging_socks", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"},
+    {"query": "(Tablero INV) Automatizaci\u00f3n Aging de Stocks SERIADOS", "table_name": "tablero_inv_automatizacion_aging_stocks_seriados", "csv_drive_folder": "1l8OFrN5TvrOpCcmHiLyFPrjr9LbX6eNK"}
   ],
   "csv_drive_folder": "15ZD_7VHg-Ry2um6mtL2ZKU7lID8kZLcT"
 }
