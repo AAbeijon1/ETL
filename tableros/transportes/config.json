@@ -84,6 +84,17 @@
       "table_name": "DocumentosRuteados",
       "gsheet": "1OvBOPYIaRBZrb21GQdCck3P0A5FKt107",
       "file_name": "Documentos ruteados"
+    },
+    {
+      "query": "Movimientos Picking WMS",
+      "connection": "wms",
+      "sql": "SELECT m.MovId AS MOV_ID, m.MovFecI AS INICIO, m.MovFecF AS FIN, LTRIM(RTRIM(m.MovOpe)) AS OPERARIO, LTRIM(RTRIM(a.ArtEtaId1)) AS ARTICULO, LTRIM(RTRIM(a.ArtNom)) AS DESCRIPCION, m.MovArtFP AS FP, m.MovPal AS PALLET, LTRIM(RTRIM(m.MovLotNro)) AS LOTE, LTRIM(RTRIM(uo.DepPosC)) AS POS_O, LTRIM(RTRIM(ud.DepPosC)) AS POS_D, m.MovCnt AS BULTOS, m.MovCnt2 AS UNI, m.MovDoc AS TAREA, m.MovDepO AS DEPOSITO, CASE WHEN m.MovDepO = 9 THEN 'Magny' ELSE 'Resto' END AS EMPRESA, m.MovDur AS DURACION_MIN, LTRIM(RTRIM(s.ArmEstado)) AS ARM_ESTADO, s.ArmEmpId AS EMPRESA_ID FROM VKM_PROD.dbo.LOMOV m LEFT JOIN VKM_PROD.dbo.ART a ON a.ARTID = m.MovArt LEFT JOIN VKM_PROD.dbo.DEPUBI uo ON uo.DEPID = m.MovDepO AND uo.DepSecCod = m.MovSecO AND uo.DepPosi = m.MovPosO LEFT JOIN VKM_PROD.dbo.DEPUBI ud ON ud.DEPID = m.MovDepD AND ud.DepSecCod = m.MovSecD AND ud.DepPosi = m.MovPosF LEFT JOIN VKM_PROD.dbo.SARM s ON s.ArmId = m.MovDoc WHERE m.MovTip = 'PI' AND m.MovDepO IN (9, 10) AND m.MovFecF > '1753-01-01' AND m.MovFecF >= '2026-01-01'",
+      "table_name": "MovimientosPickingWMS",
+      "incremental": {
+        "date_column": "FIN",
+        "lookback_minutes": 1,
+        "start_date": "2026-01-01"
+      }
     }
   ],
   "sqlite_queries": [

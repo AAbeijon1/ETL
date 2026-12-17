@@ -33,6 +33,7 @@ load_dotenv('conf/sqlserver.env')
 
 from lib.etl_shared import EMPRESAS, TABLEROS_DIR, clean_name
 from lib.etl_config import load_tablero_config, filter_tableros_by_source
+from lib.etl_sqlserver import resolve_sqlserver_sql
 
 VALIDATION_TOLERANCE = 0.01
 
@@ -683,7 +684,7 @@ def validate_sqlserver(tablero_name, engine, sqlserver_queries, query_filter):
     for sq in sqlserver_queries:
         query_name = sq["query"] if isinstance(sq, dict) else sq
         table_name = sq.get("table_name", clean_name(query_name)) if isinstance(sq, dict) else clean_name(query_name)
-        sql = sq.get("sql", "") if isinstance(sq, dict) else ""
+        sql = resolve_sqlserver_sql(sq)
 
         if query_filter and query_filter.lower() not in query_name.lower():
             print(f"  * [SKIP] {query_name} no coincide con filtro '{query_filter}'")

@@ -100,7 +100,7 @@ Este archivo proporciona una visión profunda y técnica del ecosistema ETL para
 | **Pipeline Sheets** | `lib/etl_sheets.py` | Manejo de Google Drive, Excels y limpieza de headers. |
 | **Pipeline Siomaa** | `lib/etl_siomal.py` | Extracción de API REST y enriquecimiento `siomaavs`. |
 | **Pipeline DEPC** | `lib/etl_depc.py` | Extracción de API de pedidos (Motomel). |
-| **Pipeline SQL Server** | `lib/etl_sqlserver.py` | Extracción de base SQL Server remana. |
+| **Pipeline SQL Server** | `lib/etl_sqlserver.py` + `lib/sqlserver_conn.py` | Extracción de bases SQL Server. Conexiones en `ENV_FILES`: `default` (`conf/sqlserver.env`), `imrp` (`conf/imrp.env`) y `wms` (`conf/wms.env`, base `SYNC_PROD` en `172.26.3.9`). En `sqlserver_queries`, `connection` elige la conexión; `sql` es SQL libre y `table`/`view` es atajo para `SELECT * FROM [esquema].[objeto]`. Incremental opcional por query: `"incremental": {"date_column", "lookback_minutes", "start_date"}` (solo al correr con `incremental` en el CLI): watermark `MAX(date_column)` en PG − lookback, `DELETE` del rango + `INSERT` (preserva el histórico). Errores → `errors[]` + `etl_freshness` + `exit 1`. |
 | **Pipeline SQLite** | `lib/etl_sqlite.py` | Extracción de bases SQLite locales. |
 | **Backfill AD (one-shot)** | `lib/etl_ad_activity.py` + `lib/ad_conn.py` | Extracción LDAP de usuarios/equipos de AD → PostgreSQL externo `activity-user`. Manual (`scripts/ad_activity_backfill.py`), NO está en `etl_cli.py` ni en el scheduler. |
 | **PostgreSQL** | `lib/etl_pg.py` | Implementación de `COPY FROM STDIN` y limpieza de tablas. |

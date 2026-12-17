@@ -1014,7 +1014,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 ├─────────────────────────────────────────────────────────────────────────────────────────────────┤
 │                                                                                                   │
 │  ┌───────────────────────────────────────────────────────────────────────────────────────────┐    │
-│  │  ENTRADA: engine, config, tablero_name, incremental_mode=False                             │    │
+│  │  ENTRADA: engine, config, tablero_name, query_filter=None, incremental_mode=False       │    │
 │  └───────────────────────────────────────────────────────────────────────────────────────────┘    │
 │    │                                                                                             │
 │    ├─▶ siomaa_queries = config.get("siomaa_queries", [])                                       │
@@ -1312,31 +1312,49 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │    │                                                                                             │
 │    └─▶ POR CADA sq en sqlserver_queries[]:                                                      │
 │          │                                                                                       │
-│          ├─▶ Extraer: query_name, table_name, sql_query, connection                            │
-│          │     └─▶ connection = sq.get("connection", "default")  (2026-10-30)                  │
+│          ├─▶ Extraer: query_name, table_name, connection + SQL                           │
+│          │     ├─▶ connection = sq.get("connection", "default")  (2026-10-30)                  │
+│          │     └─▶ SQL = resolve_sqlserver_sql(sq)  (2026-12-17):                               │
+│          │           - "sql" (texto libre) tiene prioridad                                      │
+│          │           - atajo "table"/"view" (ej. "dbo.LineasEnPreparacion_v2")                  │
+│          │             → "SELECT * FROM [dbo].[...]"                                            │
+│          │           - si no hay ninguno → error explícito (errors[] + etl_freshness)           │
 │          │                                                                                       │
 │          ├─▶ get_sqlserver_engine(connection) → conexión a SQL Server via mssql+pymssql        │
-│          │     └─▶ MULTI-CONEXIÓN (2026-10-30): ENV_FILES = {                                   │
+│          │     └─▶ MULTI-CONEXIÓN: ENV_FILES = {                                               │
 │          │           "default": "conf/sqlserver.env",  ← transportes (contables ya NO usa SQL Server, 2026-10-30) │
-│          │           "imrp":    "conf/imrp.env" }      ← tablero imrp (permisos 600, NO git)    │
+│          │           "imrp":    "conf/imrp.env",       ← tablero imrp (permisos 600, NO git)    │
+│          │           "wms":     "conf/wms.env" }       ← WMS SYNC_PROD 172.26.3.9 (2026-12-17; │
+│          │                                               usada por transportes → MovimientosPickingWMS)   │
 │          │         Cada archivo se lee con dotenv_values() (independiente por conexión);        │
 │          │         variables: SQLSERVER_ADDRESS, USER, PASSWORD, DATABASE.                     │
 │          │         Falla EXPLÍCITO si la conexión no existe en ENV_FILES o si falta alguna       │
 │          │         variable. user/password se escapan con urllib.parse.quote(..., safe='').      │
 │          │         Backward compatible: get_sqlserver_engine() sin args = "default".             │
 │          │                                                                                       │
-│          ├─▶ fetch_sqlserver_to_dataframe(engine, sql_query)                                    │
-│          │     └─▶ pd.read_sql(text(query), conn)                                               │
-│          │                                                                                       │
-│          ├─▶ ¿df vacío? → SKIP                                                                  │
-│          │                                                                                       │
+│          ├─▶ inc = sq.get("incremental") SOLO si incremental_mode (2026-12-17)                  │
+│          │     ├─▶ date_column (obligatoria) + lookback_minutes (def. 1) + start_date           │
+│          │     ├─▶ since = MAX(date_column) en PG - lookback; si no hay tabla → start_date      │
+│          │     └─▶ SQL = SELECT * FROM ( <sql base> ) AS wms_inc WHERE [date_column] >= :since  │
+│          │                                                                                      │
+│          ├─▶ fetch_sqlserver_to_dataframe(engine, query, params={"since": since})               │
+│          │     └─▶ pd.read_sql(text(query), conn, params=params)                                │
+│          │                                                                                      │
+│          ├─▶ ¿df vacío? → SKIP (WARN; en incremental record_load ok sin borrar)                 │
+│          │                                                                                      │
 │          ├─▶ df.columns = [c.upper() for c in df.columns]                                       │
-│          ├─▶ local_transform(df) si existe                                                       │
-│          │                                                                                       │
-│          └─▶ to_sql(if_exists='replace', method=psql_insert_copy) → COPY FROM STDIN            │
-│                └─▶ (dentro de transacción engine.begin())                                        │
+│          ├─▶ local_transform(df) si existe                                                      │
+│          │                                                                                      │
+│          ├─▶ MODO INCREMENTAL (2026-12-17):                                                     │
+│          │     └─▶ DELETE FROM tabla WHERE date_column >= :since + to_sql(append)               │
+│          │           → conserva el histórico anterior ("no perder los viejos")                  │
+│          │                                                                                      │
+│          └─▶ MODO FULL: to_sql(if_exists='replace') → COPY FROM STDIN                           │
+│                └─▶ (dentro de transacción engine.begin())                                       │
+│                └─▶ record_load(status="ok", max_date=...) / record_load(status="error")         │
 │                                                                                                   │
-│          RETORNA: {'tables': N, 'rows': 0, 'elapsed': 'Xs', 'errors': []}                       │
+│          RETORNA: {'tables': N, 'rows': 0, 'elapsed': 'Xs', 'errors': [...]}                    │
+│            └─▶ etl_cli.py propaga errors[] a _TABLERO_ERRORS → exit 1 (2026-12-17, regla #9)    │
 │                                                                                                   │
 └─────────────────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -1616,6 +1634,15 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │             write grande 198.356 filas OK (chunking 10k + two-step grid resize + serialización,     │
 │             ver gsheet secc9); en process_sqlserver_tablero (lib/etl_sqlserver.py); carga PG a      │
 │             DocumentosRuteados INTACTA (psql_insert_copy). Transportes_sqlserver (sin cambio).      │
+│  ├─▶ "Movimientos Picking WMS" (2026-12-17) → VKM_PROD.dbo.LOMOV vía conexión wms                 │
+│  │     → MovimientosPickingWMS (INCREMENTAL sobre FIN, lookback 1 min, start 2026-01-01)          │
+│  │     filtros fijos: MovTip='PI' (picking orden de armado) + MovFecF > '1753-01-01'              │
+│  │     (finalizado) + MovDepO IN (9,10) → 9 = Magny, 10 = resto; joins ART (ArtEtaId1,            │
+│  │     ArtNom), DEPUBI x2 (Pos. O/D) y SARM (estado/empresa de la orden de armado).               │
+│  │     3.809 filas 2026 (913 Magny + 2.896 resto); columnas MOV_ID, INICIO, FIN, OPERARIO,        │
+│  │     ARTICULO, DESCRIPCION, FP, PALLET, LOTE, POS_O, POS_D, BULTOS, UNI, TAREA,                 │
+│  │     DEPOSITO, EMPRESA (Magny/Resto), DURACION_MIN, ARM_ESTADO, EMPRESA_ID.                     │
+│  │     Reporte "Monitor de Movimientos" (WMOV011) → Metabase (DB PG transportes).                 │
 │  ⚠ (2026-09-01) export a Sheets de "Informe de Remitos generados" (querygsheet_sap, 439.700 filas)  │
 │     × 15 cols: fallaba 3 veces "Range (Sheet1!A10001:O20000) exceeds grid limits" (grid default     │
 │     10000×26 → 439700×26 = 11,43M celdas > límite 10M de Google Sheets). Fix en gsheet_write:       │
@@ -1656,7 +1683,8 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  Sheet: 3 pipelines para este tablero si:SAP/sheets (job global sheets)                            │
 │  Scheduler (3 pipelines):                                                                          │
 │  ├─▶ transportes_inc   → main.py transportes sap incremental → cron_transportes.log               │
-│  ├─▶ transportes_sqlserver → main.py transportes sqlserver      → cron_transportes_sqlserver.log  │
+│  ├─▶ transportes_sqlserver → main.py transportes sqlserver incremental (2026-12-17)               │
+│  │     → cron_transportes_sqlserver.log (cada 1 h)                                                │
 │  └─▶ transportes_sqlite → main.py transportes sqlite            → cron_transportes_sqlite.log     │
 │  (las hojas de Google Sheets se procesan vía el job global `sheets`, NUEVO job explícito)             │
 │                                                                                                   │
@@ -2217,6 +2245,8 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │    'cifs':             .locks/etl_cifs.lock,                                          │    │
 │  │    'auditoria':        .locks/etl_auditoria.lock,  (agregado 2026-10-08)            │    │
 │  │    'imrp':             .locks/etl_imrp.lock,  (agregado 2026-10-30)                  │    │
+│  │    'wms':              .locks/etl_wms.lock,  (agregado 2026-12-17; reservado para el  │    │
+│  │                         futuro tablero wms — conexión armada, sin config aún)         │    │
 │  │    'carros':           .locks/etl_carros.lock,  (agregado 2026-10-30)                 │    │
 │  │    'contables':        .locks/etl_contables.lock,  (agregado 2026-10-30)              │    │
 │  │    'transportes':      .locks/etl_transportes.lock,  (agregado 2026-10-30)            │    │
@@ -2392,7 +2422,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   │                                              Motomel + Magny vía base_url, X-API-KEY)       │
 │  │   ├── etl_depc.py                              ← Pipeline DEPC (multi-empresa vía "companies")  │
 │  │   ├── sqlserver_conn.py                        ← Conexión SQL Server                          │
-│  │   ├── etl_sqlserver.py                         ← Pipeline SQL Server                          │
+│  │   ├── etl_sqlserver.py                         ← Pipeline SQL Server (full + incremental)     │
 │  │   ├── etl_sqlite.py                            ← Pipeline SQLite (archivos .db locales)      │
 │  │   ├── etl_cifs.py                              ← Pipeline CIFS (exporta TXT a share SMB via smbclient, fallback local)│
 │  │   ├── ad_conn.py                               ← Conexión LDAP de Active Directory (ldap3, 2026-11-03): SIMPLE bind│
@@ -2512,7 +2542,7 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   │                                              00000000 en importaciones → 1.079 colisiones de CUIT+comprobante). │
 │  │   │                                              Validador filtrado: ROW COUNT 98.038 = 98.038, 6 columnas OK,      │
 │  │   │                                              TODO COINCIDE.                                                       │
-│  │   ├── transportes/config.json                   ← 8 SAP (2 inc) + 1 SQL Server + 9 SQLite + 5 exports gsheet (migrado legacy motomel 2026-08-03)           │
+│  │   ├── transportes/config.json                   ← 8 SAP (2 inc) + 2 SQL Server (WMS inc) + 9 SQLite + 5 exports gsheet (migrado legacy motomel 2026-08-03) │
 │  │   ├── crediticios/config.json                   ← 2 exportaciones SAP → Google Sheets           │
 │  │   ├── transporteplanta/config.json               ← 1 query SAP + export                          │
 │  │   ├── vendedores/config.json                    ← 5 queries SAP                               │
@@ -2610,6 +2640,8 @@ El sistema tiene 3 entry points del ETL + 1 entry point ONE-SHOT MANUAL (backfil
 │  │   ├── depc.env                                  ← API DEPC (X-API-KEY): DEPC_API_KEY (Motomel) + DEPC_MAGNY_API_KEY (Magny, 2026-08-31) │
 │  │   ├── sqlserver.env                             ← SQL Server default (address, user, password) — transportes (contables ya NO usa SQL Server desde 2026-10-30) │
 │  │   ├── imrp.env                                  ← SQL Server IMRP (imrp-mssql.lesa.ba:1433, base Motomel; credenciales en conf/imrp.env, permisos 600, NO versionado; 2026-10-30) │
+│  │   ├── wms.env                                   ← SQL Server WMS (172.26.3.9:1433, base SYNC_PROD, usuario MotoReadOnly; permisos 600, NO versionado;                                   │
+│  │   │                                              2026-12-17; usada por transportes → MovimientosPickingWMS sobre VKM_PROD.dbo.LOMOV)                                                    │
 │  │   ├── cifs.env                                  ← CIFS/SMB (CIFS_USER, CIFS_PASSWORD)         │
 │  │   ├── metabase.env                              ← Metabase: URLs no secretas + credenciales de migración (MB_SRC_*/MB_DST_*); METABASE_URL/USER/PASSWORD (scripts); ya no hay secretos en el código (2026-08-06) │
 │  │   ├── ad.env                                    ← LDAP Active Directory (2026-11-03): AD_SERVERS, AD_PORT, AD_USE_SSL, AD_START_TLS, AD_BASE_DN, AD_BIND_DN, AD_BIND_PASSWORD, AD_PAGE_SIZE, AD_TIMEOUT (permisos 600, NO versionado) │

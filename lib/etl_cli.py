@@ -48,6 +48,7 @@ LOCK_MAP = {
     'cifs': LOCK_DIR / "etl_cifs.lock",
     'transportes': LOCK_DIR / "etl_transportes.lock",
     'auditoria': LOCK_DIR / "etl_auditoria.lock",
+    'wms': LOCK_DIR / "etl_wms.lock",
     'ameller': LOCK_DIR / "etl_sap.lock",
     'programa_produccion': LOCK_DIR / "etl_programa_produccion.lock",
     'dario_gomez': LOCK_DIR / "etl_dario_gomez.lock",
@@ -255,7 +256,14 @@ def _run_tablero(tablero_name, source_filter=None, query_filter=None, incrementa
 
     if source_filter is None or source_filter == 'sqlserver':
         if sqlserver_queries:
-            process_sqlserver_tablero(engine, config, tablero_name, incremental_mode=incremental_mode)
+            result = process_sqlserver_tablero(engine, config, tablero_name,
+                                               query_filter=query_filter,
+                                               incremental_mode=incremental_mode)
+            if isinstance(result, dict) and result.get("errors"):
+                print(f"    - [ERROR] {len(result['errors'])} fallo(s) en el pipeline SQL Server de '{tablero_name}':")
+                for err in result["errors"]:
+                    print(f"        * {err}")
+                _TABLERO_ERRORS.extend(f"{tablero_name}: {err}" for err in result["errors"])
         if source_filter == 'sqlserver' and not cifs_queries:
             return
 

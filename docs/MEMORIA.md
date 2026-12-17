@@ -3289,3 +3289,76 @@ Agregar al tablero `auditoria` las queries SAP "(Tablero INV) Automatización Ag
 ### Archivos relevantes
 - /srv/etl/tableros/auditoria/config.json
 - /srv/etl/docs/diagrama_de_entendimiento.md, /srv/etl/docs/MEMORIA.md
+
+## [2026-12-17] WMS: conexión SQL Server registrada (sin tablero ni schedule todavía)
+
+### Objetivo
+Dejar armada la infraestructura para conectar el ETL a la base WMS (`SYNC_PROD` en `172.26.3.9:1433`, usuario `MotoReadOnly`), reutilizando el pipeline SQL Server existente, sin traer datos ni crear tablero/scheduler todavía.
+
+### Descubrimientos
+- La base WMS responde desde el servidor: SQL Server 2016 SP3-CU1, **53 tablas + 6 vistas** (`LineasEnPreparacion_v2`, `Serie_armada_sin_remitir`, `Documentos_ruteados`, `Inventario`, `COCINERO`, `DocumentosAgrupados`). Datos vivos al 2026-12-17.
+- `lib/etl_sqlserver.py` ya soporta multi-conexión (`connection` por query), pero no propagaba errores (logueaba `[ERR]` y devolvía `errors: []` → exit 0, contra la regla #9) y exigía `sql` siempre.
+- Las vistas WMS tienen columnas con espacios/acentos (`Fecha Armado`, `Descripción`, `N° PCC`); el pipeline las pasa a mayúsculas sin limpiar (`"FECHA ARMADO"`). No se sanitizan automáticamente para no romper columnas de `imrp`/Metabase; en configs futuros conviene usar SQL con alias ASCII.
+
+### Logrado
+- **`conf/wms.env`** (permisos 600, gitignored): `SQLSERVER_ADDRESS=172.26.3.9`, `PORT=1433`, `USER=MotoReadOnly`, `DATABASE=SYNC_PROD`.
+- **`lib/sqlserver_conn.py`:** `ENV_FILES` suma `"wms": "conf/wms.env"` (tercera conexión junto a `default` e `imrp`).
+- **`lib/etl_sqlserver.py`:** nuevo `resolve_sqlserver_sql(sq)` (`sql` libre con prioridad, o atajo `table`/`view` → `SELECT * FROM [esquema].[objeto]`); errores de conexión/SQL/query se acumulan en `errors[]` y se registran con `record_load(status="error", source="sqlserver")`; `record_load(ok)` se mantiene.
+- **`lib/etl_cli.py`:** `process_sqlserver_tablero` ahora propaga `errors[]` a `_TABLERO_ERRORS` → `exit 1`; `LOCK_MAP` suma `'wms': .locks/etl_wms.lock`.
+- **`main_validador.py`:** `validate_sqlserver` usa `resolve_sqlserver_sql(sq)` para validar también configs con `table`/`view`.
+- **Docs:** `docs/AGENTS.md` §3 (conexiones SQL Server + atajo), `.env.template` (bloque WMS), `docs/diagrama_de_entendimiento.md` §3.5 / §4 / §9.
+- **Verificación:** `py_compile` OK en los 4 .py; `get_sqlserver_engine("wms")` conecta y devuelve `SYNC_PROD` con 53 tablas; conexión inexistente → `None`; `resolve_sqlserver_sql` OK en 6 casos; `process_sqlserver_tablero` con conexión inválida y con entrada sin SQL devuelve 2 errores; `conf/wms.env` no aparece en `git status`.
+
+### Próximos pasos
+- Cuando el usuario defina alcance: crear `tableros/<nombre>/config.json` con `"sqlserver_queries"` y `"connection": "wms"`, crear la DB PostgreSQL del tablero, agregar job en `scheduler.py` + `logrotate.conf`, watcher en `monitor/watchers/` y validar con `main_validador.py`.
+- Definir si se necesita incremental (hoy el pipeline SQL Server es full replace) para tablas grandes (`IntSalOUT` 919k, `INTSalIn` 487k, `IntTrfOut` 815k, `IntTrfIN` 845k).
+- Commit/push a Gitea pendiente de aprobación explícita del humano.
+
+### Archivos relevantes
+- /srv/etl/conf/wms.env (nuevo, no versionado)
+- /srv/etl/lib/sqlserver_conn.py
+- /srv/etl/lib/etl_sqlserver.py
+- /srv/etl/lib/etl_cli.py
+- /srv/etl/main_validador.py
+- /srv/etl/.env.template
+- /srv/etl/docs/AGENTS.md
+- /srv/etl/docs/diagrama_de_entendimiento.md
+- /srv/etl/docs/MEMORIA.md
+
+## [2026-12-17] WMS: tablero transportes suma "Movimientos Picking WMS" (incremental)
+
+### Objetivo
+Publicar en PostgreSQL (DB `transportes`, para Metabase) el reporte "Monitor de Movimientos" (WMOV011) de VKM Warehouse: movimientos de picking (`PI-PIKCING - ORDEN DE ARMADO`) finalizados de los depósitos 9 (Magny) y 10 (resto), desde 2026 en adelante, actualizados cada 1 hora sin perder el histórico.
+
+### Descubrimientos
+- El reporte NO sale de `SYNC_PROD` (base de integración SAP): los movimientos viven en **`VKM_PROD.dbo.LOMOV`** (misma IP/usuario, permiso OK). `MovTip='PI'` = "PIKCING - ORDEN DE ARMADO" (`LOTMOV.TMovDes`); finalizado = `MovFecF > '1753-01-01'`; depósito = `MovDepO IN (9,10)`.
+- Mapeo verificado: `MovFecI`=Inicio, `MovFecF`=Fin, `MovOpe`=Operario, `ART.ArtEtaId1`/`ART.ArtNom`=Artículo/Descripción (join `ART.ARTID=MovArt`), `MovArtFP`=FP, `MovPal`=Pallet, `MovLotNro`=Lote, `DEPUBI.DepPosC`=Pos. O/D (join por DepId+DepSecCod+DepPosi), `MovCnt`=Bultos, `MovCnt2`=Uni, `MovDoc`=Tarea (`SARM.ArmId`, estado en `ArmEstado`).
+- `MovBul` (bultos) está SIEMPRE en 0 para PI en esta base y `MovCnt2` también en todos los finalizados 2026 → se mapea BULTOS=`MovCnt` y UNI=`MovCnt2` (así coincide con la pantalla: Bultos=1, Uni vacío).
+- Volumen: 3.809 filas 2026 (913 Magny + 2.896 resto), arranca 2026-09-18; query completa con joins < 1 s (~150 filas/día).
+- `lib/etl_sqlserver.py` era full replace: no servía para "actualizar sin perder los viejos" ni para el arranque "1 minuto después del día anterior".
+
+### Logrado
+- **`lib/etl_sqlserver.py`**: soporte incremental genérico por query (`incremental: {date_column, lookback_minutes, start_date}`), activo SOLO con `incremental` en el CLI: `since = MAX(date_column)` en PG − `lookback_minutes` (def. 1; si la tabla no existe/está vacía → `start_date`), SQL envuelto `SELECT * FROM (<sql base>) AS wms_inc WHERE [date_column] >= :since`, y en PG `DELETE WHERE date_column >= :since` + `INSERT` (append) en una transacción → conserva el histórico. `record_load(ok, max_date=...)`; df vacío en incremental marca `ok` sin borrar.
+- **`lib/etl_cli.py`**: pasa `query_filter` a `process_sqlserver_tablero` (permite correr una sola query).
+- **`tableros/transportes/config.json`**: nueva entrada en `sqlserver_queries` (`connection: "wms"`, `table_name: "MovimientosPickingWMS"`, `incremental` sobre `FIN`, `start_date 2026-01-01`). SQL con alias ASCII y filtros fijos (`MovTip='PI'`, `MovFecF > '1753-01-01'`, `MovDepO IN (9,10)`, `MovFecF >= '2026-01-01'`). 19 columnas: MOV_ID, INICIO, FIN, OPERARIO, ARTICULO, DESCRIPCION, FP, PALLET, LOTE, POS_O, POS_D, BULTOS, UNI, TAREA, DEPOSITO, EMPRESA (CASE 9→Magny/resto), DURACION_MIN, ARM_ESTADO, EMPRESA_ID.
+- **`scheduler.py`**: `transportes_sqlserver` pasa a `main.py transportes sqlserver incremental` (sigue cada 3600 s, prio 3, log `cron_transportes_sqlserver.log`; `Documentos_ruteados` no tiene bloque `incremental`, sigue full replace).
+- **Docs**: `docs/AGENTS.md` §3 (incremental SQL Server), `docs/diagrama_de_entendimiento.md` §3.5 (flujo incremental) y §3.9 (nueva query + scheduler), §9 (mapa de archivos).
+
+### Verificación
+- Backfill: `main.py transportes sqlserver "Movimientos Picking WMS"` → 3.809 filas, 1 s, exit 0.
+- Incremental: `main.py transportes sqlserver incremental "Movimientos Picking WMS"` → "desde 2026-12-17 12:03:56", 1 fila; tabla queda en 3.809 filas, 0 duplicados de MOV_ID, rango 2026-09-18 → 2026-12-17 12:04.
+- `main_validador.py transportes sqlserver "Movimientos Picking WMS"` → ROW COUNT 3.809 = 3.809, 9 columnas OK, 0 no validadas, TODO COINCIDE.
+- `freshness`: `MovimientosPickingWMS` status ok, `max_date` 2026-12-17 12:04:56.
+
+### Próximos pasos
+- Dejar que el scheduler corra `transportes_sqlserver` (cada 1 h) y revisar `cron_transportes_sqlserver.log` en la primera corrida automática.
+- Commit/push a Gitea (`origin/master`) **pendiente de aprobación explícita del humano**.
+
+### Archivos relevantes
+- /srv/etl/tableros/transportes/config.json
+- /srv/etl/lib/etl_sqlserver.py
+- /srv/etl/lib/etl_cli.py
+- /srv/etl/scheduler.py
+- /srv/etl/docs/AGENTS.md
+- /srv/etl/docs/diagrama_de_entendimiento.md
+- /srv/etl/docs/MEMORIA.md

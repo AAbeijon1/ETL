@@ -5,6 +5,7 @@ from urllib.parse import quote
 ENV_FILES = {
     "default": "conf/sqlserver.env",
     "imrp": "conf/imrp.env",
+    "wms": "conf/wms.env",
 }
 
 def get_sqlserver_engine(connection="default"):

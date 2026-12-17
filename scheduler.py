@@ -275,7 +275,7 @@ SCHEDULE = [
         "name": "transportes_sqlserver",
         "interval": 3600,
         "priority": 3,
-        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "transportes", "sqlserver"],
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "transportes", "sqlserver", "incremental"],
         "log": os.path.join(BASE_DIR, "cron_transportes_sqlserver.log"),
     },
     {
