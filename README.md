@@ -2,6 +2,16 @@
 
 Sistema de extracción, transformación y carga (ETL) para centralizar datos de SAP HANA, Google Sheets y Siomaa API en PostgreSQL.
 
+## 📚 Documentación
+
+Documentación completa en la **[Wiki del proyecto](https://github.com/AAbeijon1/ETL/wiki)**:
+
+- [Arquitectura](https://github.com/AAbeijon1/ETL/wiki/Arquitectura) · [Pipelines](https://github.com/AAbeijon1/ETL/wiki/Pipelines) · [Tableros](https://github.com/AAbeijon1/ETL/wiki/Tableros)
+- [Skills y Competencias](https://github.com/AAbeijon1/ETL/wiki/Skills-y-Competencias) · [Ahorro de Tiempo y Procesos](https://github.com/AAbeijon1/ETL/wiki/Ahorro-de-Tiempo)
+- [Operación y Monitoreo](https://github.com/AAbeijon1/ETL/wiki/Operacion-y-Monitoreo) · [Validación](https://github.com/AAbeijon1/ETL/wiki/Validacion) · [Riesgos y Roadmap](https://github.com/AAbeijon1/ETL/wiki/Riesgos-y-Roadmap)
+
+![Arquitectura del ecosistema ETL](https://raw.githubusercontent.com/wiki/AAbeijon1/ETL/images/arquitectura-ecosistema.png)
+
 ## 🚀 Inicio Rápido
 
 ```bash
