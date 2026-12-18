@@ -3362,3 +3362,32 @@ Publicar en PostgreSQL (DB `transportes`, para Metabase) el reporte "Monitor de 
 - /srv/etl/docs/AGENTS.md
 - /srv/etl/docs/diagrama_de_entendimiento.md
 - /srv/etl/docs/MEMORIA.md
+
+---
+
+## [2026-12-18] dario_gomez: 4 jobs de refresco parcial cada 4 h (DB 265 → tablas 1105/1106/1114/1115)
+
+### Objetivo
+Eliminar el atraso de hasta un día en las tablas de PostgreSQL `dario_gomez` que consume la API key Metabase "Dario_Gomez" (DB id 265), agregando al `scheduler.py` 4 jobs parciales cada 4 h sin tocar `config.json` ni `lib/`.
+
+### Descubrimientos
+- La API key Metabase "Dario_Gomez" (DB 265 → PG `dario_gomez`) consulta las tablas 1105 `PENDIENTES_DE_ENTREGA`, 1106 `qy_asignaciones_ov_ofertas`, 1114 `informe_de_ventas` y 1115 `informe_de_facturacion` (además de 1107/1116/1117). Esas tablas solo se refrescaban con el job diario `dario_gomez` (ventana 02-06) → atraso de hasta 1 día.
+- La card 5542 "Asignaciones" del usuario Dario Gomez (dashboard 544) apunta a OTRA conexión: DB Metabase 249 (PG `vendedores`, job `vendedores_inc` horario), no a la DB 265. Se descartó repuntar la card; se eligió Opción 1 (refrescar la copia de DB 265) con cadencia de 4 h pedida por el humano.
+- Los 4 jobs comparten log y lock: el entrypoint sigue siendo `dario_gomez` (args[0]) en `LOCK_MAP`, así que el job diario y los 4 parciales se serializan sobre `.locks/etl_dario_gomez.lock` y escriben el mismo `cron_dario_gomez.log`.
+- Al ser full las 4 queries en `config.json`, cada job parcial hace un full por query (DROP + recarga atómica `atomic_refresh`), NO incremental (los jobs no pasan el flag `incremental`).
+
+### Logrado
+- `scheduler.py`: 4 jobs insertados tras `dario_gomez` — `dario_gomez_pendientes` (`main.py dario_gomez sap "PENDIENTES DE ENTREGA"`), `dario_gomez_asignaciones` (`... "Qy Asignaciones (OV + Ofertas)"`), `dario_gomez_ventas` (`... "INFORME DE VENTAS"`) y `dario_gomez_facturacion` (`... "INFORME DE FACTURACION"`). Todos `interval: 14400` (4 h), `priority: 3`, `timeout: 900`, sin `window` (24/7), `log: cron_dario_gomez.log`. SCHEDULE **66→70** (verificado por import de `scheduler.py`).
+- El job diario `dario_gomez` (86400s/prio3/ventana 02-06/timeout 900) se mantiene para Siomaa patentamientos + `detalle_de_vines_entregados` + `Stock_x_Almacen_Motos` + refresco full diario.
+- Verificación manual 2026-12-18 (9:51-9:52): PENDIENTES_DE_ENTREGA **3.398** (LESA 2.064 + RUTA6 1.334), `qy_asignaciones_ov_ofertas` **2.509** (1.873 + 636), `informe_de_ventas` **162.282** (150.018 + 12.264), `informe_de_facturacion` **136.110** (122.124 + 13.986); todos con swap atómico y `etl_freshness.last_status='ok'`. Validador `main_validador.py dario_gomez sap "<query>"` para las 4: **TODO COINCIDE** (7+16+5+11 columnas, 0 no validadas). Sin tablas `__stg` residuales.
+- Diagrama actualizado en §1 (SCHEDULE 70 + historial), §2.1 (entradas 22c-22f + cmd/log + nota), §3.13, §4 (lock compartido), §5 (log compartido por 5 jobs + logrotate), §6 (nota DB `dario_gomez`), §7 (cadencia full parcial 4 h), §8 (scheduler.py), §9 (scheduler.py, dario_gomez, watcher) y §10 (monitoreo).
+
+### Próximos pasos
+- Dejar que el scheduler ejecute los 4 jobs y verificar en `scheduler_state.json` / `cron_scheduler.log` que corren cada ~4 h (y que el lock compartido no deja `last_run` saltado).
+- Confirmar con el humano si se quiere watcher/log propio para distinguir las corridas parciales de `dario_gomez` en `sync_history.db` (hoy todas se atribuyen a `dario_gomez`).
+- Commit/push a Gitea (`origin/master`) **pendiente de aprobación explícita del humano**. Nota: el repo ya tenía cambios previos sin commitear (docs/, lib/etl_sap.py, lib/etl_sheets.py, lib/gsheet_conn.py, main_validador.py, tableros/transportes/config.json) que NO se tocaron en esta tarea.
+
+### Archivos relevantes
+- /srv/etl/scheduler.py — 4 jobs nuevos `dario_gomez_pendientes/_asignaciones/_ventas/_facturacion` (14400s/prio3/timeout 900/24-7) tras `dario_gomez`; SCHEDULE 66→70.
+- /srv/etl/docs/diagrama_de_entendimiento.md — secciones 1, 2.1, 3.13, 4, 5, 6, 7, 8, 9 y 10 actualizadas.
+- /srv/etl/docs/MEMORIA.md — esta entrada.

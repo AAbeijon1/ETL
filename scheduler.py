@@ -390,6 +390,42 @@ SCHEDULE = [
         "log": os.path.join(BASE_DIR, "cron_dario_gomez.log"),
     },
     {
+        # 2026-12-18: refresco cada 4h de las 4 tablas de DB 265 consumidas por la
+        # API key "Dario_Gomez" (Metabase: asignador/forecast) que antes quedaban
+        # desactualizadas hasta la corrida diaria 02-06. Comparten lock y log con
+        # el job diario (que sigue cubriendo Siomaa + VINES + stock).
+        "name": "dario_gomez_pendientes",
+        "interval": 14400,
+        "priority": 3,
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "dario_gomez", "sap", "PENDIENTES DE ENTREGA"],
+        "log": os.path.join(BASE_DIR, "cron_dario_gomez.log"),
+    },
+    {
+        "name": "dario_gomez_asignaciones",
+        "interval": 14400,
+        "priority": 3,
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "dario_gomez", "sap", "Qy Asignaciones (OV + Ofertas)"],
+        "log": os.path.join(BASE_DIR, "cron_dario_gomez.log"),
+    },
+    {
+        "name": "dario_gomez_ventas",
+        "interval": 14400,
+        "priority": 3,
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "dario_gomez", "sap", "INFORME DE VENTAS"],
+        "log": os.path.join(BASE_DIR, "cron_dario_gomez.log"),
+    },
+    {
+        "name": "dario_gomez_facturacion",
+        "interval": 14400,
+        "priority": 3,
+        "timeout": 900,
+        "cmd": [VENV_PYTHON, os.path.join(BASE_DIR, "main.py"), "dario_gomez", "sap", "INFORME DE FACTURACION"],
+        "log": os.path.join(BASE_DIR, "cron_dario_gomez.log"),
+    },
+    {
         "name": "auditoria",
         "interval": 3600,
         "priority": 3,
